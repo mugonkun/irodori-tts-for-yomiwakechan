@@ -1,20 +1,20 @@
 {
   "v": 1,
   "name": "irodori-tts-ywk",
-  "version": "v2.0.11",
-  "builtAt": "2026-10-12T08:54:01Z",
+  "version": "v2.0.12",
+  "builtAt": "2026-12-22T16:28:15Z",
   "pageUrl": "https://mugonkun.github.io/irodori-tts-for-yomiwakechan/",
-  "note": "v2.0.11: emoji handling (unsupported emoji removed, silence when nothing to read) and the app-side dictionary tab",
+  "note": "v2.0.12: the reading engine now ends together with the app, app parts are no longer placed in the Windows temp folder, and a leftover from an earlier crash is named at start",
   "installers": {
     "cuda": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.0.11/irodori-tts-ywk-setup-v2.0.11-cuda.exe",
-      "sha256": "83256fd986075aab18b04bcd4403e5c4092479614903896c481484b32ec7bd27",
-      "sizeBytes": 58023191
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.0.12/irodori-tts-ywk-setup-v2.0.12-cuda.exe",
+      "sha256": "c07a96078e1be98591eafa28431fd2d5bbebb082caab969cdc8527600fef9d62",
+      "sizeBytes": 57093661
     },
     "radeon": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.0.11/irodori-tts-ywk-setup-v2.0.11-radeon.exe",
-      "sha256": "4660771d7138a2e33594b8579e8afe8d6edeeb727943b0ac63fee3d8123a9507",
-      "sizeBytes": 58024676
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.0.12/irodori-tts-ywk-setup-v2.0.12-radeon.exe",
+      "sha256": "33e77c69790c3c78f00bf5f3cd71789f0ba1d32e1a99c193097389a640add3d1",
+      "sizeBytes": 57095120
     }
   }
 }
