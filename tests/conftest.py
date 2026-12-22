@@ -243,6 +243,9 @@ def baseline() -> Any:
     upstream._synthesis_semaphore_limit = None
     ywk_server._runtime_error = None
     ywk_server._device_logged = False
+    with ywk_server._synthesis_lock:
+        ywk_server._synthesis.clear()
+        ywk_server._synthesis.update(ywk_server._SYNTHESIS_IDLE)
     # 裁定 105: the lifespan starts a background loader thread.  One test's
     # thread must not be alive while the next one reads ``runtime.error``.
     ywk_server.reset_runtime_loader()

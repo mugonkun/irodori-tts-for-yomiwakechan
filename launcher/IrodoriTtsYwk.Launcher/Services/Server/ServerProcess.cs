@@ -126,6 +126,12 @@ public sealed class ServerProcess : IServerProcess
     private readonly IReadinessProbe _readinessProbe;
     private readonly ITorchProbe? _torchProbe;
     private readonly Func<ServerStartRequest, ProcessStartInfo> _startInfo;
+
+    /// <summary>起きた子を道連れの箱へ入れる口（戻り＝入れられなかった理由 1 行・入れば null）。</summary>
+    private readonly Func<Process, string?> _assignToJob;
+
+    /// <summary>塞いでいる個体の親が居るかを見る口（<see cref="ProcessParent.Inspect"/>）。</summary>
+    private readonly Func<int, ParentState> _inspectParent;
     private readonly TimeSpan _pollInterval;
     private readonly TimeSpan _watchInterval;
 
@@ -189,6 +195,15 @@ public sealed class ServerProcess : IServerProcess
     /// 声を読み込んでいる間だけ伸ばせる硬い上限（既定＝<see cref="LoadingHardCap"/>＝600 s）。
     /// <b>試験の継ぎ目</b>＝実機の 600 秒を待たずに「伸ばす／伸ばし切って断る」の両方を釘付けする。
     /// </param>
+    /// <param name="assignToJob">
+    /// 起きた子を<b>道連れの箱</b>へ入れる口（既定＝<see cref="ChildProcessJob.Shared"/>・裁定 2026-12-23）。
+    /// 戻り＝入れられなかった理由 1 行（入れば null）。<b>試験の継ぎ目</b>＝入れられなかった回も
+    /// 起動が続き、理由がログに 1 行出ることを釘付けする。
+    /// </param>
+    /// <param name="inspectParent">
+    /// つなぎ口を塞いでいる個体の<b>親が居るか</b>を見る口（既定＝<see cref="ProcessParent.Inspect"/>）。
+    /// <b>試験の継ぎ目</b>＝「前の回の残り」と名指しするのは親が居ない回だけ、を釘付けする。
+    /// </param>
     public ServerProcess(
         IPortProbe portProbe,
         IReadinessProbe readinessProbe,
@@ -197,7 +212,9 @@ public sealed class ServerProcess : IServerProcess
         ITorchProbe? torchProbe = null,
         Func<ServerStartRequest, ProcessStartInfo>? startInfoFactory = null,
         OsGpuMemorySampler? osGpuMemory = null,
-        TimeSpan? loadingHardCap = null)
+        TimeSpan? loadingHardCap = null,
+        Func<Process, string?>? assignToJob = null,
+        Func<int, ParentState>? inspectParent = null)
     {
         ArgumentNullException.ThrowIfNull(portProbe);
         ArgumentNullException.ThrowIfNull(readinessProbe);
@@ -209,6 +226,8 @@ public sealed class ServerProcess : IServerProcess
         _pollInterval = pollInterval ?? PollInterval;
         _watchInterval = watchInterval ?? WatchInterval;
         _loadingHardCap = loadingHardCap ?? LoadingHardCap;
+        _assignToJob = assignToJob ?? ChildProcessJob.Shared.Assign;
+        _inspectParent = inspectParent ?? ProcessParent.Inspect;
 
         _machine.StateChanged += (_, e) =>
         {
@@ -287,7 +306,7 @@ public sealed class ServerProcess : IServerProcess
         // ⑴ 裁定 52＝塞がっていたら止まって告知する（次のポートを探さない）
         if (!_portProbe.IsFree(request.Host, request.Port))
         {
-            return Fail(started, ServerBindFailure.Message(request.Port));
+            return Fail(started, await DescribeOccupiedPortAsync(request).ConfigureAwait(false));
         }
 
         // **世代の刻印は門より前に置く**（是正・検分）＝門の検分（`python -c import torch`）は
@@ -337,6 +356,18 @@ public sealed class ServerProcess : IServerProcess
                 // 失敗した機体で、その 1 行が画面に 1 度も出なかった）。
                 return Fail(started, "サーバのプロセスを起こせませんでした。")
                     with { Notices = gate.Notices, NoticeTrail = gate.LogLines };
+            }
+
+            // **道連れ**（裁定 2026-12-23）＝このアプリがどう終わっても、この子は一緒に終わる。
+            // 起こす口（`ProcessRunner`）がもう入れているので、ここは「入ったか」の確かめと、
+            // 入れられなかった回の 1 行。**入れられなくても起動は続ける**（親の見張りが 2 つ目の守り）。
+            var jobFailure = _assignToJob(process);
+            if (jobFailure is not null)
+            {
+                LogLine?.Invoke(this, new ServerLogLineEventArgs(new ServerLogEvent(
+                    ServerLogSignal.Other,
+                    "サーバをこのアプリに繋ぎ留められませんでした（" + jobFailure
+                    + "）。このアプリが異常終了すると、サーバが残ることがあります。")));
             }
 
             process.BeginOutputReadLine();
@@ -590,7 +621,7 @@ public sealed class ServerProcess : IServerProcess
     /// 子に渡す起動情報を組む（<b>env は差分だけ</b>＝<see cref="ServerEnvironment.Build"/> が作った物を
     /// 親の env の上に載せる。親の PATH・SystemRoot は要る）。
     /// </summary>
-    private static ProcessStartInfo BuildStartInfo(ServerStartRequest request)
+    public static ProcessStartInfo BuildStartInfo(ServerStartRequest request)
     {
         var info = new ProcessStartInfo
         {
@@ -614,7 +645,43 @@ public sealed class ServerProcess : IServerProcess
             info.Environment[pair.Key] = pair.Value;
         }
 
+        // **親の見張り**（裁定 2026-12-23）＝wrapper はこの pid を待ち、消えたら自分で終わる。
+        info.Environment[ServerEnvironment.ParentPid] =
+            Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+
         return info;
+    }
+
+    /// <summary>塞がっている相手に 1 度だけ訊く期限（HTTP を話さない相手を待ち続けない）。</summary>
+    public static readonly TimeSpan OccupiedPortProbeTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// 塞がっていた回の理由 1 行を決める＝<b>相手に 1 度だけ訊く</b>（<c>GET /ywk/status</c>）。
+    /// 名乗りがこのアプリなら、相手の<b>親が居るか</b>で文を分ける（<see cref="ServerBindFailure.Describe"/>）＝
+    /// 親が居ない回だけ「前の回の残り」と名指しする。もう一方の版が開いているだけの回に
+    /// 「python.exe を終了して」と勧めない（検分の是正）。
+    /// それ以外・答えない・訊けない回は今までの文（<see cref="ServerBindFailure.Message"/>）。
+    /// <b>殺さない・次のポートを探さない</b>（裁定 52 のまま）。
+    /// </summary>
+    private async Task<string> DescribeOccupiedPortAsync(ServerStartRequest request)
+    {
+        try
+        {
+            using var limit = new CancellationTokenSource(OccupiedPortProbeTimeout);
+            var probe = _readinessProbe.ProbeAsync(request.BaseAddress, limit.Token);
+            if (await Task.WhenAny(probe, Task.Delay(OccupiedPortProbeTimeout, CancellationToken.None))
+                    .ConfigureAwait(false) == probe)
+            {
+                var sample = await probe.ConfigureAwait(false);
+                return ServerBindFailure.Describe(request.Port, sample.Status, _inspectParent);
+            }
+        }
+        catch (Exception)
+        {
+            // 訊けなかった＝今までの文で断る（理由を作るために起動の結末を変えない）
+        }
+
+        return ServerBindFailure.Message(request.Port);
     }
 
     private void OnLine(string? line, bool isStandardError)

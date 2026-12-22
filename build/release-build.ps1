@@ -173,12 +173,32 @@ if (-not (Test-Path -LiteralPath $exePath)) {
     Add-Failure ('(b) ' + $exeName + ' is missing.')
 }
 
-# (c) single file: nothing but the exe and its pdb may be produced. A loose dll means the single
-#     file bundle broke, and a loose anything else means something got copied in by accident.
+# (c) single file plus the five WPF native libraries, by name (v2.0.12). Until v2.0.11 these five
+#     were embedded in the exe (IncludeNativeLibrariesForSelfExtract) and extracted to
+#     %TEMP%\.net\IrodoriTtsYwk.Launcher\<hash>\ at every start. A temp cleaner removed the one that
+#     was not loaded yet (PenImc_cor3.dll), and the launcher died with DllNotFoundException the
+#     moment WPF reached for it (2026-12-22). They now sit next to the exe and nothing is extracted.
+#     Any other loose file still means the bundle broke or something got copied in by accident, and
+#     a missing one of the five means the profile went back to self-extraction.
+$nativeNames = @(
+    'D3DCompiler_47_cor3.dll',
+    'PenImc_cor3.dll',
+    'PresentationNative_cor3.dll',
+    'vcruntime140_cor3.dll',
+    'wpfgfx_cor3.dll'
+)
 $produced = @(Get-ChildItem -LiteralPath $publishDir -Recurse -File)
-$unexpected = @($produced | Where-Object { ($_.Name -ne $exeName) -and ($_.Extension -ne '.pdb') })
+$unexpected = @($produced | Where-Object {
+    ($_.Name -ne $exeName) -and ($_.Extension -ne '.pdb') -and ($nativeNames -notcontains $_.Name)
+})
 foreach ($file in $unexpected) {
     Add-Failure ('(c) unexpected file in the artefact: ' + $file.FullName)
+}
+foreach ($native in $nativeNames) {
+    $nativePath = Join-Path $publishDir $native
+    if (-not (Test-Path -LiteralPath $nativePath)) {
+        Add-Failure ('(c) ' + $native + ' is not next to the exe (the launcher would extract it to %TEMP% again).')
+    }
 }
 Write-YwkLog ('produced ' + $produced.Count + ' file(s): ' + (($produced | ForEach-Object { $_.Name }) -join ', '))
 

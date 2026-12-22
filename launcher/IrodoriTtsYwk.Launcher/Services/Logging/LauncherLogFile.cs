@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 
 namespace IrodoriTtsYwk.Launcher.Services.Logging;
 
@@ -85,5 +87,61 @@ public sealed class LauncherLogFile
         {
             // 路が檔名として通らない（開発起動で妙な env を差した等）
         }
+    }
+
+    /// <summary>
+    /// 何行かを<b>1 回の書き込み</b>で足す（未処理の例外の記録＝<see cref="CrashLog"/>）。
+    /// <para>
+    /// 1 行ずつ足すと、別の糸のログ（2 秒ごとの見張りの行）が間に挟まり、檔が掴まれている瞬間に
+    /// 当たった行だけが黙って欠ける＝いちばん要る頭の 1 行が無くなり得る。まとめて書き、掴まれていたら
+    /// <b>短く数回やり直す</b>。<b>投げない</b>＝戻りは書けたか。
+    /// </para>
+    /// </summary>
+    public bool AppendBlock(IReadOnlyList<string> lines, int attempts = 5)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+
+        var now = _clock();
+        var text = new StringBuilder();
+        foreach (var line in lines)
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                text.Append(FormatLine(now, line.Trim())).Append(Environment.NewLine);
+            }
+        }
+
+        if (text.Length == 0)
+        {
+            return true;
+        }
+
+        for (var attempt = 0; attempt < Math.Max(1, attempts); attempt++)
+        {
+            try
+            {
+                lock (_gate)
+                {
+                    Directory.CreateDirectory(_logDir);
+                    File.AppendAllText(PathFor(_logDir, now), text.ToString(), Utf8NoBom);
+                }
+
+                return true;
+            }
+            catch (IOException)
+            {
+                Thread.Sleep(30); // 掴まれている＝少し待ってやり直す
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+            catch (NotSupportedException)
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 }

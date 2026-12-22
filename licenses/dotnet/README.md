@@ -1,7 +1,8 @@
 # licenses/dotnet/ — ランチャの exe に焼かれている第三者物
 
 > **裁定 51 の記帳先**。ランチャは **SelfContained publish の 1 exe**（`launcher/IrodoriTtsYwk.Launcher/Properties/PublishProfiles/win-x64.pubxml`）
-> であり、.NET ランタイムが自作分と一緒に 1 檔へ焼かれる。これは裁定 8「第三者バイナリを配布物に
+> であり、.NET ランタイムが自作分と一緒に 1 檔へ焼かれる（**v2.0.12 からは「1 exe ＋ その隣のネイティブ 5 檔」**＝§1 の註。
+> 5 檔も同じ .NET ランタイムの物で、焼かれていた物が外に出ただけである）。これは裁定 8「第三者バイナリを配布物に
 > 入れない」の**明示された例外**で、趣旨（法解釈が立たない第三者物＝MSVC・LGPL・NVIDIA を避ける）に
 > 反しない＝**.NET ランタイムは MIT** で再配布条項が明確だからである。
 >
@@ -15,6 +16,12 @@
 | WPF／WinForms ランタイム（`Microsoft.WindowsDesktop.App.Runtime.win-x64`） | **10.0.11** | MIT | `windowsdesktop-runtime-LICENSE.txt` |
 | .NET ランタイムが同梱する第三者物の通知 | 10.0.11 | 各記載 | `dotnet-runtime-THIRD-PARTY-NOTICES.txt` |
 | NAudio.WinMM ＋ NAudio.Core（発話テストの再生＝裁定 52） | **2.2.1** | MIT（`<license type="expression">MIT</license>`・© Mark Heath 2023） | 下の §3 |
+
+**v2.0.12 から、WPF／WinForms ランタイムのネイティブ 5 檔は exe の隣に裸で置く**
+（`D3DCompiler_47_cor3.dll`・`PenImc_cor3.dll`・`PresentationNative_cor3.dll`・`vcruntime140_cor3.dll`・
+`wpfgfx_cor3.dll`）。**出所は上の表の 2 行目の runtime pack で、v2.0.11 までは同じ 5 檔を exe の中に焼いて
+配っていた**（起動のたびに `%TEMP%\.net\` へ展開していた＝2026-12-22 の事故の根）。配る中身は増えていない＝
+見える形が変わっただけである。5 檔の名は `build/release-build.ps1` の検分 (c) が名指しで持つ。
 
 **版の出所**＝`launcher/IrodoriTtsYwk.Launcher/obj/project.assets.json` の
 `Microsoft.NETCore.App.Runtime.win-x64` / `Microsoft.WindowsDesktop.App.Runtime.win-x64` が

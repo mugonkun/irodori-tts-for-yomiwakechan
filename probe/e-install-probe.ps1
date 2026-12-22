@@ -610,6 +610,11 @@ function Get-ExpectedAppMap {
     $map = @{}
     Add-ExpectedFile -Map $map -SourcePath (Join-Path $SrcExe 'IrodoriTtsYwk.Launcher.exe') `
         -RelPath 'IrodoriTtsYwk.Launcher.exe'
+    # v2.0.12: the five WPF native libraries ship next to the exe (installer [Files], release-build (c)).
+    foreach ($native in @('D3DCompiler_47_cor3.dll', 'PenImc_cor3.dll', 'PresentationNative_cor3.dll',
+                          'vcruntime140_cor3.dll', 'wpfgfx_cor3.dll')) {
+        Add-ExpectedFile -Map $map -SourcePath (Join-Path $SrcExe $native) -RelPath $native
+    }
     foreach ($branch in @('server', 'licenses', 'voices')) {
         $sub = Get-TreeFileMap -Root (Join-Path $SrcApp $branch) -Prefix $branch -SkipPycache
         foreach ($k in $sub.Keys) { $map[$k] = $sub[$k] }

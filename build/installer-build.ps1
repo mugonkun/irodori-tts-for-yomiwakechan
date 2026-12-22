@@ -126,7 +126,11 @@ trap {
 # 5,391,358 -> 5,421,255 B, measured at the v2.0.11 build). Moved on purpose.
 $ExpectedAppFiles = 100
 # 裁定 160 (2026-09-24): 11 preset wavs (28,739,044 B) left the tree; measured 5,389,166 B at v2.0.7 final (executor bound, 98 files).
-$ExpectedAppBytes = @([int64]5421255)
+# v2.0.12 (2026-12-23): two files grew and nothing else moved (100 files). server\ywk_server.py (the stdio
+# guard, /ywk/status.synthesis, the parent watch) and licenses\README.md + licenses\dotnet\README.md (the
+# note that five native libraries now sit next to the exe). 5,421,255 -> 5,436,515 B, measured at the
+# v2.0.12 build after the review fixes. The five libraries themselves are outside build\out\app.
+$ExpectedAppBytes = @([int64]5436515)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --
@@ -508,6 +512,14 @@ if ($SkipPublish) {
 $exePath = Join-Path $srcExe $exeName
 if (-not (Test-Path -LiteralPath $exePath)) {
     throw ('the launcher exe is missing: ' + $exePath + ' (run without -SkipPublish).')
+}
+# v2.0.12: the five WPF native libraries ship next to the exe (release-build.ps1 check (c) has the
+# why). The .iss names each one, so ISCC would stop on a missing file anyway; this says it first.
+foreach ($native in @('D3DCompiler_47_cor3.dll', 'PenImc_cor3.dll', 'PresentationNative_cor3.dll',
+                      'vcruntime140_cor3.dll', 'wpfgfx_cor3.dll')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $srcExe $native))) {
+        throw ('a launcher native library is missing: ' + (Join-Path $srcExe $native) + ' (run without -SkipPublish).')
+    }
 }
 
 # ------------------------------------------------------------------ tree scan (shared by gate A)
