@@ -129,6 +129,9 @@ public sealed class ServerProcess : IServerProcess
 
     /// <summary>起きた子を道連れの箱へ入れる口（戻り＝入れられなかった理由 1 行・入れば null）。</summary>
     private readonly Func<Process, string?> _assignToJob;
+
+    /// <summary>塞いでいる個体の親が居るかを見る口（<see cref="ProcessParent.Inspect"/>）。</summary>
+    private readonly Func<int, ParentState> _inspectParent;
     private readonly TimeSpan _pollInterval;
     private readonly TimeSpan _watchInterval;
 
@@ -197,6 +200,10 @@ public sealed class ServerProcess : IServerProcess
     /// 戻り＝入れられなかった理由 1 行（入れば null）。<b>試験の継ぎ目</b>＝入れられなかった回も
     /// 起動が続き、理由がログに 1 行出ることを釘付けする。
     /// </param>
+    /// <param name="inspectParent">
+    /// つなぎ口を塞いでいる個体の<b>親が居るか</b>を見る口（既定＝<see cref="ProcessParent.Inspect"/>）。
+    /// <b>試験の継ぎ目</b>＝「前の回の残り」と名指しするのは親が居ない回だけ、を釘付けする。
+    /// </param>
     public ServerProcess(
         IPortProbe portProbe,
         IReadinessProbe readinessProbe,
@@ -206,7 +213,8 @@ public sealed class ServerProcess : IServerProcess
         Func<ServerStartRequest, ProcessStartInfo>? startInfoFactory = null,
         OsGpuMemorySampler? osGpuMemory = null,
         TimeSpan? loadingHardCap = null,
-        Func<Process, string?>? assignToJob = null)
+        Func<Process, string?>? assignToJob = null,
+        Func<int, ParentState>? inspectParent = null)
     {
         ArgumentNullException.ThrowIfNull(portProbe);
         ArgumentNullException.ThrowIfNull(readinessProbe);
@@ -219,6 +227,7 @@ public sealed class ServerProcess : IServerProcess
         _watchInterval = watchInterval ?? WatchInterval;
         _loadingHardCap = loadingHardCap ?? LoadingHardCap;
         _assignToJob = assignToJob ?? ChildProcessJob.Shared.Assign;
+        _inspectParent = inspectParent ?? ProcessParent.Inspect;
 
         _machine.StateChanged += (_, e) =>
         {
@@ -648,7 +657,9 @@ public sealed class ServerProcess : IServerProcess
 
     /// <summary>
     /// 塞がっていた回の理由 1 行を決める＝<b>相手に 1 度だけ訊く</b>（<c>GET /ywk/status</c>）。
-    /// このアプリのサーバの名乗りなら「前の回の残り」と名指しし（<see cref="ServerBindFailure.LeftoverMessage"/>）、
+    /// 名乗りがこのアプリなら、相手の<b>親が居るか</b>で文を分ける（<see cref="ServerBindFailure.Describe"/>）＝
+    /// 親が居ない回だけ「前の回の残り」と名指しする。もう一方の版が開いているだけの回に
+    /// 「python.exe を終了して」と勧めない（検分の是正）。
     /// それ以外・答えない・訊けない回は今までの文（<see cref="ServerBindFailure.Message"/>）。
     /// <b>殺さない・次のポートを探さない</b>（裁定 52 のまま）。
     /// </summary>
@@ -662,10 +673,7 @@ public sealed class ServerProcess : IServerProcess
                     .ConfigureAwait(false) == probe)
             {
                 var sample = await probe.ConfigureAwait(false);
-                if (ServerBindFailure.IsOurServer(sample.Status))
-                {
-                    return ServerBindFailure.LeftoverMessage(request.Port, sample.Status!.Pid);
-                }
+                return ServerBindFailure.Describe(request.Port, sample.Status, _inspectParent);
             }
         }
         catch (Exception)

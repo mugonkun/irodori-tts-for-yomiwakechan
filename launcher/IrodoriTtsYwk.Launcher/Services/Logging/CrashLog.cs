@@ -99,11 +99,9 @@ public sealed class CrashLog
                 return;
             }
 
-            foreach (var line in Format(source, exception))
-            {
-                // Append は前後の空白を落とす＝檔では字下げ無しの「at …」が並ぶ。
-                _file.Append(line);
-            }
+            // **1 回の書き込みで**（別の糸の行が間に挟まらない・掴まれていたら数回やり直す）。
+            // 前後の空白は落ちる＝檔では字下げ無しの「at …」が並ぶ。
+            _ = _file.AppendBlock(Format(source, exception));
         }
         catch (Exception)
         {

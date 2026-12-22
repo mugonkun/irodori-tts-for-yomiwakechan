@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using IrodoriTtsYwk.Launcher.Contracts;
+using IrodoriTtsYwk.Launcher.Services.Gpu;
 using IrodoriTtsYwk.Launcher.Services.Logging;
 using IrodoriTtsYwk.Launcher.Services.Server;
 using IrodoriTtsYwk.Launcher.ViewModels;
@@ -128,6 +129,40 @@ public sealed class V2012ChildProcessJobTests
         Assert.NotNull(job.Assign(never));
     }
 
+    [Fact]
+    public void 起こす口を通った子は本物の箱に入っている()
+    {
+        // **配線そのもの**を見る＝`ProcessRunner` から `ChildProcessJob.Shared.Assign` を外すと落ちる。
+        using var child = new Process { StartInfo = Cmd("ping -n 60 127.0.0.1 >nul") };
+        try
+        {
+            Assert.True(ProcessRunner.StartWithoutHardErrorBox(child));
+            Assert.True(ChildProcessJob.Shared.Contains(child));
+        }
+        finally
+        {
+            KillQuietly(child);
+        }
+    }
+
+    [Fact]
+    public void 口を通っていない子は箱に入っていない()
+    {
+        using var child = StartLongRunningChild();
+        try
+        {
+            using var job = new ChildProcessJob();
+            Assert.False(job.Contains(child));       // 箱がまだ無い
+            Assert.False(ChildProcessJob.Shared.Contains(child));
+            Assert.Null(job.Assign(child));
+            Assert.True(job.Contains(child));
+        }
+        finally
+        {
+            KillQuietly(child);
+        }
+    }
+
     internal static Process StartLongRunningChild() =>
         Process.Start(Cmd("ping -n 60 127.0.0.1 >nul"))!;
 
@@ -171,7 +206,7 @@ public sealed class V2012ChildProcessJobTests
     }
 
     /// <summary>親 pid が <paramref name="parent"/> の PING.EXE を待って数える（cmd が起こすまで少し掛かる）。</summary>
-    private static async Task<IReadOnlyList<int>> WaitForChildrenAsync(int parent)
+    internal static async Task<IReadOnlyList<int>> WaitForChildrenAsync(int parent)
     {
         for (var attempt = 0; attempt < 50; attempt++)
         {
@@ -328,24 +363,61 @@ public sealed class V2012ServerProcessTests
     [Fact]
     public async Task 前の回の残りが塞いでいたら名指しで断る()
     {
-        var leftover = new StatusResponse { Engine = "irodori-ywk", Pid = 38908 };
+        var leftover = new StatusResponse { Engine = "irodori-ywk", Pid = 12345 };
         await using var server = new ServerProcess(
-            new FixedPort(free: false), new FixedProbe(leftover));
+            new FixedPort(free: false), new FixedProbe(leftover), inspectParent: _ => ParentState.Gone);
 
         var result = await server.StartAsync(Request(18088), CancellationToken.None);
 
         Assert.False(result.Ok);
-        Assert.Equal(ServerBindFailure.LeftoverMessage(18088, 38908), result.FailureReason);
+        Assert.Equal(ServerBindFailure.LeftoverMessage(18088, 12345), result.FailureReason);
         Assert.Null(result.ProcessId); // 起こしていない・殺してもいない
+    }
+
+    [Fact]
+    public async Task 持ち主が生きている個体には終了を勧めない()
+    {
+        // もう一方の版を開いたまま・別の窓＝同じ名乗りを返すが、その python は健全である。
+        var owned = new StatusResponse { Engine = "irodori-ywk", Pid = 12345 };
+        var asked = new List<int>();
+        await using var server = new ServerProcess(
+            new FixedPort(free: false),
+            new FixedProbe(owned),
+            inspectParent: pid =>
+            {
+                asked.Add(pid);
+                return ParentState.Alive;
+            });
+
+        var result = await server.StartAsync(Request(18088), CancellationToken.None);
+
+        Assert.Equal([12345], asked);
+        Assert.Equal(ServerBindFailure.LiveOwnerMessage(18088, 12345), result.FailureReason);
+        Assert.DoesNotContain("終了", result.FailureReason!, StringComparison.Ordinal);
+        Assert.DoesNotContain("残", result.FailureReason!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task 持ち主を確かめられない回は断定しない()
+    {
+        var unknown = new StatusResponse { Engine = "irodori-ywk", Pid = 12345 };
+        await using var server = new ServerProcess(
+            new FixedPort(free: false), new FixedProbe(unknown), inspectParent: _ => ParentState.Unknown);
+
+        var result = await server.StartAsync(Request(18088), CancellationToken.None);
+
+        Assert.Equal(ServerBindFailure.UncertainMessage(18088, 12345), result.FailureReason);
     }
 
     [Fact]
     public async Task ほかのソフトが塞いでいたら今までの文のまま()
     {
-        foreach (var status in new StatusResponse?[] { null, new StatusResponse { Engine = "something-else" } })
+        foreach (var status in new StatusResponse?[] { null, new StatusResponse { Engine = "something-else", Pid = 12345 } })
         {
             await using var server = new ServerProcess(
-                new FixedPort(free: false), new FixedProbe(status));
+                new FixedPort(free: false),
+                new FixedProbe(status),
+                inspectParent: _ => throw new Xunit.Sdk.XunitException("名乗りが違う相手の親は見ない"));
 
             var result = await server.StartAsync(Request(18088), CancellationToken.None);
 
@@ -371,21 +443,73 @@ public sealed class V2012ServerProcessTests
     }
 
     [Fact]
-    public void 名乗りの見分けはengineだけで決める()
+    public void 名乗りが同じだけでは残りと決めない()
     {
-        Assert.True(ServerBindFailure.IsOurServer(new StatusResponse { Engine = "irodori-ywk" }));
-        Assert.False(ServerBindFailure.IsOurServer(new StatusResponse { Engine = "Irodori-YWK" }));
-        Assert.False(ServerBindFailure.IsOurServer(new StatusResponse()));
-        Assert.False(ServerBindFailure.IsOurServer(null));
+        var ours = new StatusResponse { Engine = "irodori-ywk", Pid = 12345 };
+
+        // 残りと名指しするのは、親がもう居ない回だけ。
+        Assert.Equal(
+            ServerBindFailure.LeftoverMessage(18088, 12345),
+            ServerBindFailure.Describe(18088, ours, _ => ParentState.Gone));
+        Assert.Equal(
+            ServerBindFailure.LiveOwnerMessage(18088, 12345),
+            ServerBindFailure.Describe(18088, ours, _ => ParentState.Alive));
+        Assert.Equal(
+            ServerBindFailure.UncertainMessage(18088, 12345),
+            ServerBindFailure.Describe(18088, ours, _ => ParentState.Unknown));
+
+        // pid が読めない古い個体＝親を調べようが無い＝断定しない。
+        Assert.Equal(
+            ServerBindFailure.UncertainMessage(18088, null),
+            ServerBindFailure.Describe(
+                18088,
+                new StatusResponse { Engine = "irodori-ywk" },
+                _ => throw new Xunit.Sdk.XunitException("pid が無いのに親を見た")));
+
+        // 名乗りが違う・答えない＝今までの文。
+        foreach (var other in new StatusResponse?[] { null, new StatusResponse(), new StatusResponse { Engine = "Irodori-YWK" } })
+        {
+            Assert.Equal(
+                ServerBindFailure.Message(18088),
+                ServerBindFailure.Describe(18088, other, _ => ParentState.Gone));
+        }
+    }
+
+    [Fact]
+    public void 持ち主が居る回の帯は閉じる相手を言い終了を勧めない()
+    {
+        var band = BandText.For(ServerState.Failed, ServerBindFailure.LiveOwnerMessage(18088, 12345));
+
+        Assert.StartsWith("もう一方の版（RTX（CUDA）／Radeon（ROCm））か、このアプリの別の窓が開いています。", band.Reason, StringComparison.Ordinal);
+        Assert.Contains("そちらを閉じてから", band.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("python.exe", band.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("終了", band.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("18088", band.Reason, StringComparison.Ordinal);
+        Assert.Equal(BandActionKind.OpenGuide, band.Action);
+    }
+
+    [Fact]
+    public void 確かめられない回の帯はもう一方の版を先に訊く()
+    {
+        var band = BandText.For(ServerState.Failed, ServerBindFailure.UncertainMessage(18088, 12345));
+
+        Assert.StartsWith("このアプリの読み上げの用意が、すでに動いています。", band.Reason, StringComparison.Ordinal);
+        var ask = band.Reason!.IndexOf("開いていませんか", StringComparison.Ordinal);
+        var kill = band.Reason.IndexOf("python.exe（番号 12345）", StringComparison.Ordinal);
+        Assert.True(ask >= 0 && kill > ask, band.Reason);
+        Assert.DoesNotContain("18088", band.Reason, StringComparison.Ordinal);
+
+        var noPid = BandText.For(ServerState.Failed, ServerBindFailure.UncertainMessage(18088, null));
+        Assert.DoesNotContain("番号", noPid.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
     public void 残りの文は帯で言い直され番号だけが残る()
     {
-        var band = BandText.For(ServerState.Failed, ServerBindFailure.LeftoverMessage(18088, 38908));
+        var band = BandText.For(ServerState.Failed, ServerBindFailure.LeftoverMessage(18088, 12345));
 
         Assert.StartsWith("前に動かした読み上げの用意が、終わらずに残っています。", band.Reason, StringComparison.Ordinal);
-        Assert.Contains("python.exe（番号 38908）", band.Reason, StringComparison.Ordinal);
+        Assert.Contains("python.exe（番号 12345）", band.Reason, StringComparison.Ordinal);
         Assert.DoesNotContain("18088", band.Reason, StringComparison.Ordinal);
         Assert.DoesNotContain("ほかのソフト", band.Reason, StringComparison.Ordinal);
         Assert.Equal(BandActionKind.OpenGuide, band.Action);
@@ -459,6 +583,103 @@ public sealed class V2012ServerProcessTests
     }
 }
 
+/// <summary>
+/// v2.0.12（検分の是正）＝つなぎ口を塞いでいる個体に<b>持ち主が居るか</b>（<see cref="ProcessParent"/>）。
+/// </summary>
+public sealed class V2012ProcessParentTests
+{
+    [Fact]
+    public async Task 親が生きている子はAlive()
+    {
+        using var parent = V2012ChildProcessJobTests.StartLongRunningChild();
+        try
+        {
+            var children = await V2012ChildProcessJobTests.WaitForChildrenAsync(parent.Id);
+
+            Assert.Equal(ParentState.Alive, ProcessParent.Inspect(children[0]));
+        }
+        finally
+        {
+            V2012ChildProcessJobTests.KillQuietly(parent);
+        }
+    }
+
+    [Fact]
+    public async Task 親が先に消えた子はGone()
+    {
+        // cmd が ping を 2 つ起こす＝裏の長い 1 つと、表の短い 1 つ。表が終われば cmd は消え、裏が残る。
+        using var parent = Process.Start(V2012ChildProcessJobTests.Cmd(
+            "start /b ping -n 60 127.0.0.1 >nul & ping -n 3 127.0.0.1 >nul"))!;
+        var orphans = new List<int>();
+        try
+        {
+            orphans.AddRange(await V2012ChildProcessJobTests.WaitForChildrenAsync(parent.Id));
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await parent.WaitForExitAsync(limit.Token);
+
+            var survivors = new List<int>();
+            for (var attempt = 0; attempt < 50 && survivors.Count == 0; attempt++)
+            {
+                foreach (var candidate in Process.GetProcessesByName("PING"))
+                {
+                    using (candidate)
+                    {
+                        if (ProcessParent.Inspect(candidate.Id) == ParentState.Gone)
+                        {
+                            survivors.Add(candidate.Id);
+                        }
+                    }
+                }
+
+                if (survivors.Count == 0)
+                {
+                    await Task.Delay(100);
+                }
+            }
+
+            orphans.AddRange(survivors);
+            Assert.NotEmpty(survivors);
+        }
+        finally
+        {
+            V2012ChildProcessJobTests.KillQuietly(parent);
+            foreach (var pid in orphans)
+            {
+                try
+                {
+                    using var orphan = Process.GetProcessById(pid);
+                    if (string.Equals(orphan.ProcessName, "PING", StringComparison.OrdinalIgnoreCase))
+                    {
+                        orphan.Kill();
+                    }
+                }
+                catch (ArgumentException)
+                {
+                }
+                catch (InvalidOperationException)
+                {
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void 居ないpidや妙なpidはUnknownで投げない()
+    {
+        Assert.Equal(ParentState.Unknown, ProcessParent.Inspect(0));
+        Assert.Equal(ParentState.Unknown, ProcessParent.Inspect(-1));
+
+        using var gone = Process.Start(V2012ChildProcessJobTests.Cmd("exit 0"))!;
+        gone.WaitForExit(5000);
+        var pid = gone.Id;
+        gone.Dispose();
+        _ = ProcessParent.Inspect(pid); // もう居ない pid（使い回されていても）で投げない
+    }
+}
+
 /// <summary>v2.0.12＝未処理の例外をログの檔に残す（<see cref="CrashLog"/>）。</summary>
 public sealed class V2012CrashLogTests
 {
@@ -521,7 +742,7 @@ public sealed class V2012CrashLogTests
         var dir = Path.Combine(Path.GetTempPath(), "ywk-crashlog-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var when = new DateTimeOffset(2026, 12, 22, 19, 7, 52, TimeSpan.FromHours(9));
+            var when = new DateTimeOffset(2026, 12, 1, 12, 34, 56, TimeSpan.FromHours(9));
             var file = new LauncherLogFile(dir, () => when);
             var log = new CrashLog(file);
             var exception = Thrown(new DllNotFoundException("Dll was not found."));
@@ -531,7 +752,7 @@ public sealed class V2012CrashLogTests
 
             var text = File.ReadAllLines(LauncherLogFile.PathFor(dir, when));
             Assert.Single(text, line => line.Contains("未処理の例外（", StringComparison.Ordinal));
-            Assert.StartsWith("19:07:52 未処理の例外（画面の糸）：System.DllNotFoundException", text[0], StringComparison.Ordinal);
+            Assert.StartsWith("12:34:56 未処理の例外（画面の糸）：System.DllNotFoundException", text[0], StringComparison.Ordinal);
             Assert.True(text.Length > 1, "スタックが残っていない");
         }
         finally
@@ -540,6 +761,38 @@ public sealed class V2012CrashLogTests
             {
                 Directory.Delete(dir, recursive: true);
             }
+        }
+    }
+
+    [Fact]
+    public async Task 掴まれている檔にはやり直して1度に書く()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ywk-crashlog-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var when = new DateTimeOffset(2026, 12, 1, 12, 34, 56, TimeSpan.FromHours(9));
+            var path = LauncherLogFile.PathFor(dir, when);
+            var file = new LauncherLogFile(dir, () => when);
+
+            // 別の書き手が檔を掴んでいる（見張りの行を足している瞬間）。少しして離す。
+            var holder = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.None);
+            var release = Task.Run(async () =>
+            {
+                await Task.Delay(60);
+                holder.Dispose();
+            });
+
+            Assert.True(file.AppendBlock(["頭の 1 行", "  at 2 行目", " ", "3 行目"], attempts: 40));
+            await release;
+
+            Assert.Equal(
+                ["12:34:56 頭の 1 行", "12:34:56 at 2 行目", "12:34:56 3 行目"],
+                File.ReadAllLines(path));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
         }
     }
 

@@ -269,6 +269,8 @@ public static class BandText
     private const string GateBelowMinimumMarker = " に届きません。";
     private const string PortInUseMarker = "このアプリのつなぎ口（";
     private const string LeftoverMarker = "）が残っていて、このアプリのつなぎ口（";
+    private const string LiveOwnerMarker = "）が、いまこのアプリのつなぎ口（";
+    private const string UncertainOwnerMarker = "）が、すでにこのアプリのつなぎ口（";
     private const string LeftoverPidMarker = "・pid ";
     private const string SpawnStalledMarker = "実行系を起こす段が ";
     private const string SpawnFailedMarker = "サーバのプロセスを起こせませんでした";
@@ -492,6 +494,30 @@ public static class BandText
             return Fail(
                 "前に動かした読み上げの用意が、終わらずに残っています。",
                 "タスク マネージャーで python.exe"
+                + (number is null ? string.Empty : "（番号 " + number + "）")
+                + " を終了してから、もう一度起動してください。",
+                "使っているソフトを調べる方法を見る",
+                BandActionKind.OpenGuide);
+        }
+
+        // 持ち主が居る回（もう一方の版・別の窓）＝**終了を勧めない**（検分の是正）。
+        if (reason.Contains(LiveOwnerMarker, StringComparison.Ordinal))
+        {
+            return Fail(
+                "もう一方の版（RTX（CUDA）／Radeon（ROCm））か、このアプリの別の窓が開いています。",
+                "そちらを閉じてから、もう一度起動してください。",
+                "使っているソフトを調べる方法を見る",
+                BandActionKind.OpenGuide);
+        }
+
+        // 持ち主が居るかを確かめられなかった回＝断定しない。
+        if (reason.Contains(UncertainOwnerMarker, StringComparison.Ordinal))
+        {
+            var number = LeftoverPid(reason);
+            return Fail(
+                "このアプリの読み上げの用意が、すでに動いています。",
+                "もう一方の版（RTX（CUDA）／Radeon（ROCm））を開いていませんか。開いていなければ、前に動かしたときの残りです。"
+                + "そのときは、タスク マネージャーで python.exe"
                 + (number is null ? string.Empty : "（番号 " + number + "）")
                 + " を終了してから、もう一度起動してください。",
                 "使っているソフトを調べる方法を見る",

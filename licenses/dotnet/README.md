@@ -1,7 +1,8 @@
 # licenses/dotnet/ — ランチャの exe に焼かれている第三者物
 
 > **裁定 51 の記帳先**。ランチャは **SelfContained publish の 1 exe**（`launcher/IrodoriTtsYwk.Launcher/Properties/PublishProfiles/win-x64.pubxml`）
-> であり、.NET ランタイムが自作分と一緒に 1 檔へ焼かれる。これは裁定 8「第三者バイナリを配布物に
+> であり、.NET ランタイムが自作分と一緒に 1 檔へ焼かれる（**v2.0.12 からは「1 exe ＋ その隣のネイティブ 5 檔」**＝§1 の註。
+> 5 檔も同じ .NET ランタイムの物で、焼かれていた物が外に出ただけである）。これは裁定 8「第三者バイナリを配布物に
 > 入れない」の**明示された例外**で、趣旨（法解釈が立たない第三者物＝MSVC・LGPL・NVIDIA を避ける）に
 > 反しない＝**.NET ランタイムは MIT** で再配布条項が明確だからである。
 >

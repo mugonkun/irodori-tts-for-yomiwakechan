@@ -122,6 +122,37 @@ public sealed class ChildProcessJob : IDisposable
     }
 
     /// <summary>
+    /// その子がこの箱に入っているか（<b>試験と検分の口</b>＝配線が外れていないかを実物で見る）。
+    /// 箱がまだ無い・調べられない回は false。
+    /// </summary>
+    public bool Contains(Process process)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+
+        try
+        {
+            SafeJobHandle? job;
+            lock (_gate)
+            {
+                job = _handle;
+            }
+
+            return job is not null
+                && !process.HasExited
+                && IsProcessInJob(process.SafeHandle, job, out var inside)
+                && inside;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// ハンドルを閉じる＝<b>中の子が全部終わる</b>。<see cref="Shared"/> には呼ばない（試験が自前の箱で使う）。
     /// </summary>
     public void Dispose()

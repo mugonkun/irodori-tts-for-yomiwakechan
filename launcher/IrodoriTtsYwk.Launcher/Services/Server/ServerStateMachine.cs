@@ -100,15 +100,74 @@ public static class ServerBindFailure
     /// （2026-12-22 の事故）。その残りに「ほかのソフトが…」と言うのは嘘なので、名指しで言う。
     /// <b>自動では殺さない</b>＝台帳の掟「自分が起こした個体だけ」（<see cref="LaunchedProcessRegistry"/>）。
     /// </para>
+    /// <para>
+    /// <b>この文を出してよいのは、相手の親がもう居ないと確かめた回だけ</b>（検分の是正）＝
+    /// <see cref="Describe"/>。名乗りが同じでも、もう一方の版が開いているだけの回が在る。
+    /// </para>
     /// </summary>
     public static string LeftoverMessage(int port, int? pid) =>
         "前の回のサーバ（python.exe" + (pid is int p ? "・pid " + p.ToString(CultureInfo.InvariantCulture) : string.Empty)
         + "）が残っていて、このアプリのつなぎ口（" + port.ToString(CultureInfo.InvariantCulture)
         + "）を使っています。タスク マネージャーで終了してから、もう一度起動してください。";
 
-    /// <summary>塞いでいる相手の <c>/ywk/status</c> が、このアプリのサーバの名乗りか（<b>純関数</b>）。</summary>
+    /// <summary>
+    /// 塞いでいる個体に<b>持ち主が居る</b>回（親が生きている）＝もう一方の版か、別の窓が開いている。
+    /// <b>終了を勧めない</b>＝その python は健全で、持ち主のアプリを閉じれば一緒に終わる。
+    /// </summary>
+    public static string LiveOwnerMessage(int port, int? pid) =>
+        "もう一方の版か別の窓が動かしているサーバ（python.exe" + PidPart(pid)
+        + "）が、いまこのアプリのつなぎ口（" + port.ToString(CultureInfo.InvariantCulture)
+        + "）を使っています。そちらを閉じてから、もう一度起動してください。";
+
+    /// <summary>
+    /// 名乗りはこのアプリだが、<b>持ち主が居るかを確かめられなかった</b>回＝断定しない。
+    /// </summary>
+    public static string UncertainMessage(int port, int? pid) =>
+        "このアプリのサーバ（python.exe" + PidPart(pid)
+        + "）が、すでにこのアプリのつなぎ口（" + port.ToString(CultureInfo.InvariantCulture)
+        + "）を使っています。もう一方の版を開いていなければ、前の回の残りです。";
+
+    /// <summary>
+    /// 塞がっていた回の理由 1 行を選ぶ（<b>純関数</b>）。
+    /// <para>
+    /// 名乗りが違う・答えない＝<see cref="Message"/>（今までの文）。名乗りが同じなら<b>親で決める</b>＝
+    /// 親が居ない＝<see cref="LeftoverMessage"/>／親が居る＝<see cref="LiveOwnerMessage"/>／
+    /// 調べられない・pid が読めない＝<see cref="UncertainMessage"/>。
+    /// </para>
+    /// </summary>
+    /// <param name="inspectParent">相手の pid の親が居るかを見る口（実機＝<see cref="ProcessParent.Inspect"/>）。</param>
+    public static string Describe(int port, Contracts.StatusResponse? status, Func<int, ParentState> inspectParent)
+    {
+        ArgumentNullException.ThrowIfNull(inspectParent);
+
+        if (!IsOurServer(status))
+        {
+            return Message(port);
+        }
+
+        var pid = status!.Pid;
+        if (pid is not int id || id <= 0)
+        {
+            return UncertainMessage(port, null);
+        }
+
+        return inspectParent(id) switch
+        {
+            ParentState.Gone => LeftoverMessage(port, id),
+            ParentState.Alive => LiveOwnerMessage(port, id),
+            _ => UncertainMessage(port, id),
+        };
+    }
+
+    /// <summary>
+    /// 塞いでいる相手の <c>/ywk/status</c> が、このアプリのサーバの名乗りか（<b>純関数</b>）。
+    /// <b>これだけでは「前の回の残り」とは言えない</b>（<see cref="Describe"/>）。
+    /// </summary>
     public static bool IsOurServer(Contracts.StatusResponse? status) =>
         status is not null && string.Equals(status.Engine, "irodori-ywk", StringComparison.Ordinal);
+
+    private static string PidPart(int? pid) =>
+        pid is int p ? "・pid " + p.ToString(CultureInfo.InvariantCulture) : string.Empty;
 }
 
 /// <summary>

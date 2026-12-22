@@ -33,6 +33,17 @@ IDLE = {
 }
 
 
+def _module_env() -> dict[str, str]:
+    """The env for a ``python -m ywk_server`` child (no parent to watch)."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        str(path) for path in (SERVER, UPSTREAM_SERVER, UPSTREAM_CORE)
+    )
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env.pop("YWK_PARENT_PID", None)
+    return env
+
+
 def _synthesis(client) -> dict:
     return client.get("/ywk/status").json()["synthesis"]
 
@@ -144,6 +155,41 @@ def test_the_silent_answer_is_not_counted(client):
     assert _synthesis(client) == IDLE
 
 
+def test_a_failure_before_the_upstream_handler_is_counted_too(client, ywk, monkeypatch):
+    """Nothing between the body and the wav may fail uncounted.
+
+    ``prepare_speech_input`` runs before the upstream handler; the first cut of
+    this counter sat around the upstream call only, so a server that failed
+    there answered 500 to every request with ``consecutive_failures`` at 0.
+    """
+
+    def boom(payload):
+        raise RuntimeError("the dictionary reader fell over")
+
+    monkeypatch.setattr(ywk, "prepare_speech_input", boom)
+    for _ in range(ywk.SYNTHESIS_BROKEN_AFTER):
+        assert client.post("/v1/audio/speech", json=speech_body()).status_code == 500
+    snapshot = _synthesis(client)
+    assert snapshot["broken"] is True
+    assert snapshot["reason"] == "RuntimeError: the dictionary reader fell over"
+
+
+def test_a_broken_voices_json_does_not_hide_from_the_counter(client, ywk):
+    """A ``voices.json`` that no longer parses makes every named-voice request a 500.
+
+    (The default voice needs no alias and still answers 200.)  Measured before
+    the fix: three 500s in a row and ``consecutive_failures`` still at 0.
+    """
+    (VOICES / "voices.json").write_text("{ this is not json", encoding="utf-8")
+    for _ in range(ywk.SYNTHESIS_BROKEN_AFTER):
+        response = client.post("/v1/audio/speech", json=speech_body(voice="alice"))
+        assert response.status_code == 500
+    snapshot = _synthesis(client)
+    assert snapshot["consecutive_failures"] == ywk.SYNTHESIS_BROKEN_AFTER
+    assert snapshot["broken"] is True
+    assert snapshot["reason"].startswith("JSONDecodeError")
+
+
 # ---- the SSE road ----------------------------------------------------------
 
 
@@ -175,6 +221,33 @@ def test_sse_invalid_request_frame_is_not_counted(client, baseline):
     baseline.synthesize = boom
     client.post("/v1/audio/speech", json=speech_body(stream_format="sse"))
     assert _synthesis(client) == IDLE
+
+
+def test_sse_load_failure_is_counted_like_the_wav_road(client, unloaded, ywk):
+    """``runtime_manager.get`` failing is a 500 on the wav road; same here."""
+    client.post("/v1/audio/speech", json=speech_body())
+    wav_count = _synthesis(client)["consecutive_failures"]
+    client.post("/v1/audio/speech", json=speech_body(stream_format="sse"))
+    assert wav_count == 1
+    assert _synthesis(client)["consecutive_failures"] == 2
+
+
+def test_sse_frame_with_a_quoted_path_is_still_counted(client, baseline):
+    """The frame is read before ``replace_paths`` can break its JSON."""
+    leak = str(VOICES / "alice.wav")
+
+    def boom(req, *, log_fn=None):
+        raise RuntimeError(f'could not open "{leak}"')
+
+    baseline.synthesize = boom
+    response = client.post("/v1/audio/speech", json=speech_body(stream_format="sse"))
+    assert str(VOICES) not in response.text
+    assert _synthesis(client)["consecutive_failures"] == 1
+    for _ in range(2):
+        client.post("/v1/audio/speech", json=speech_body(stream_format="sse"))
+    status = client.get("/ywk/status")
+    assert status.json()["synthesis"]["broken"] is True
+    assert str(VOICES) not in status.text
 
 
 def test_sse_stream_that_breaks_is_counted(client, baseline):
@@ -255,17 +328,12 @@ def test_the_module_road_survives_a_reader_that_went_away():
     The help text is the first thing the process writes to stdout; without the
     guard that write raises and the interpreter exits non-zero.
     """
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join(
-        str(path) for path in (SERVER, UPSTREAM_SERVER, UPSTREAM_CORE)
-    )
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
     process = subprocess.Popen(
         [sys.executable, "-m", "ywk_server", "--help"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.DEVNULL,
-        env=env,
+        env=_module_env(),
         cwd=str(ROOT),
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -279,8 +347,8 @@ def test_the_module_road_survives_a_reader_that_went_away():
 
 
 def test_parent_pid_is_read_from_the_env(ywk, monkeypatch):
-    monkeypatch.setenv("YWK_PARENT_PID", "38908")
-    assert ywk.parent_pid_from_env() == 38908
+    monkeypatch.setenv("YWK_PARENT_PID", "12345")
+    assert ywk.parent_pid_from_env() == 12345
     for junk in ("", "0", "-1", "abc", "12 34"):
         monkeypatch.setenv("YWK_PARENT_PID", junk)
         assert ywk.parent_pid_from_env() is None
@@ -311,7 +379,9 @@ def test_the_watch_fires_when_the_parent_goes_away(ywk):
         gone.set()
 
     try:
-        thread = ywk.start_parent_watch(parent.pid, on_gone)
+        # The stand-in "parent" is this test's own child, so it is younger than
+        # we are: the pid-reuse check would (rightly) call it a stranger.
+        thread = ywk.start_parent_watch(parent.pid, on_gone, check_reuse=False)
         assert thread is not None and thread.daemon
         assert not gone.wait(0.5)  # alive: nothing happens
         parent.kill()
@@ -338,9 +408,70 @@ def test_a_parent_that_is_already_gone_fires_at_once(ywk):
     assert gone.wait(10)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the watch is Windows' process handle")
+def test_a_process_younger_than_us_is_a_reused_pid(ywk):
+    """The launcher died during our start-up and its pid now names somebody else."""
+    import threading
+
+    stranger = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdin=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    gone = threading.Event()
+    try:
+        thread = ywk.start_parent_watch(stranger.pid, lambda pid: gone.set())
+        assert thread is not None
+        assert gone.wait(10)  # alive, but not our parent
+        assert stranger.poll() is None
+    finally:
+        stranger.kill()
+        stranger.wait(10)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the watch is Windows' process handle")
+def test_the_module_road_starts_the_watch():
+    """``python -m ywk_server`` with a parent that is gone exits 4, before torch.
+
+    This is the wiring: take ``start_parent_watch()`` out of the ``__main__``
+    block and the process prints its help and exits 0 instead.
+    """
+    dead = subprocess.Popen(
+        [sys.executable, "-c", "pass"],
+        stdin=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    dead.wait(30)
+    env = _module_env()
+    env["YWK_PARENT_PID"] = str(dead.pid)
+    process = subprocess.Popen(
+        [sys.executable, "-m", "ywk_server", "--help"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        env=env,
+        cwd=str(ROOT),
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    assert process.wait(timeout=180) == 4
+
+
+def test_the_exit_happens_even_if_the_note_cannot_be_written(ywk, monkeypatch):
+    codes: list[int] = []
+    monkeypatch.setattr(ywk.os, "_exit", codes.append)
+
+    def boom(message: str) -> None:
+        raise RuntimeError("no stderr at all")
+
+    monkeypatch.setattr(ywk, "_watch_note", boom)
+    with pytest.raises(RuntimeError):
+        ywk._exit_because_parent_is_gone(12345)
+    assert codes == [ywk.PARENT_GONE_EXIT]
+
+
 def test_the_default_action_is_a_hard_exit(ywk, monkeypatch):
     """``sys.exit`` in a thread would leave uvicorn serving; this must not."""
     codes: list[int] = []
     monkeypatch.setattr(ywk.os, "_exit", codes.append)
-    ywk._exit_because_parent_is_gone(38908)
+    ywk._exit_because_parent_is_gone(12345)
     assert codes == [ywk.PARENT_GONE_EXIT] == [4]
