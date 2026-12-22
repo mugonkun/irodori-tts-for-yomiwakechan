@@ -70,6 +70,8 @@
  "voices":{"count":13,"dir":"<末尾 1 段のみ>","error":"…|null","inbox":0},
  "memory":{…契約 ⑹ 6-1（v2.0.7 で `"limit":int|null` が末尾に増えた）…},
  "requests":{"in_flight":0},
+ "synthesis":{"broken":false,"reason":"…|null","consecutive_failures":0,
+              "last_ok_at":"…|null","last_error_at":"…|null"},
  "warmup":{…§5-2…},
  "precompute":{…§5-3…}}
 ```
@@ -89,6 +91,16 @@
 配布版のランチャが〔しゃべらせる〕を譲る判定（`decisions.md` 130 Q4）に使う。
 **本体は読まなくてよい**。欄が無い個体（v1.1.0 以前）は **0 と読む**。
 **欄の追加なので `schema` は 1 のまま**（契約 ⑻＝`docs/contract.md` :557-565 と同趣旨）。
+
+**`synthesis` は v2.0.12 が足した欄である**（契約 ⑹）＝**「生きているが合成が壊れている」の申告**。
+2026-12-22 の事故（ランチャが落ちてサーバーだけ残り、`/health` と `/ywk/status` は 200 のまま
+`POST /v1/audio/speech` が全部 500 になった）を受けて足した。`consecutive_failures` は最後の成功の後に
+続いた 5xx の数（503 と 4xx は数えない・成功 1 回で 0）、`broken` はそれが 3 以上で `true`、
+`reason` は `broken` の間だけ理由 1 行（絶対パスは載らない）。**`runtime.error` の意味は動かしていない**。
+**本体は読まなくてよい**＝読むなら「欄が無ければ今までどおり・`broken == true` なら検出で使えない扱い」。
+**欄が無い個体（v2.0.11 以前）は「壊れていない」と読む**。`schema` は 1 のまま。
+なお v2.0.12 からは、**ランチャがどう終わってもサーバーは一緒に終わる**（Job Object＋親の見張り）＝
+「親なしで答え続ける個体」は残らず、本体からは「繋がらない」に見える。
 
 本体が読むのは太字の 6 つだけでよい：
 

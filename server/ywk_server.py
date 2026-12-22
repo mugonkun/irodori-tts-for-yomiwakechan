@@ -87,6 +87,72 @@ UPSTREAM_SERVER = "841fb7c"
 logger = logging.getLogger("ywk_server")
 
 # --------------------------------------------------------------------------
+# 0. stdout/stderr that cannot fail a request (2026-12-22 の事故)
+#
+# The launcher reads this process's stdout and stderr through two pipes.  When
+# the launcher dies those pipes lose their reader, and on Windows every write
+# to them raises ``OSError: [Errno 22] Invalid argument``.  ``logging`` swallows
+# that, so every GET kept answering 200 -- but ``silentcipher`` (third party,
+# never edited) calls a bare ``print()`` twice per synthesis, so every
+# ``POST /v1/audio/speech`` became a 500 while ``/health`` and ``/ywk/status``
+# said the server was fine.  The launcher now takes the server down with it
+# (a job object, plus ``YWK_PARENT_PID`` below); this is the second guard: a
+# line we cannot write is dropped, never raised.
+#
+# Installed only on the ``python -m ywk_server`` road, and before the upstream
+# and torch imports further down, so their import-time prints are covered too.
+# Importing the module (the contract tests) leaves ``sys.stdout`` alone.
+# --------------------------------------------------------------------------
+
+#: Lines dropped because the stream would not take them (tests read this).
+_stdio_dropped = 0
+
+
+class _TolerantStream:
+    """A text stream whose ``write``/``flush`` never raise ``OSError``.
+
+    ``ValueError`` is the other shape of the same failure ("I/O operation on
+    closed file").  Everything else is the wrapped stream's own.
+    """
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def write(self, text: str) -> int:
+        global _stdio_dropped
+        try:
+            return self._inner.write(text)
+        except (OSError, ValueError):
+            _stdio_dropped += 1
+            return len(text)
+
+    def writelines(self, lines: Any) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        try:
+            self._inner.flush()
+        except (OSError, ValueError):
+            pass
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def install_stdio_guard() -> None:
+    """Wrap ``sys.stdout`` and ``sys.stderr`` once.  ``None`` stays ``None``."""
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None or isinstance(stream, _TolerantStream):
+            continue
+        setattr(sys, name, _TolerantStream(stream))
+
+
+if __name__ == "__main__":
+    install_stdio_guard()
+
+# --------------------------------------------------------------------------
 # 1. env defaults -- MUST run before the upstream package is imported.
 #    ``irodori_openai_tts.config.get_settings`` is ``lru_cache``'d and
 #    ``app.py`` calls it at module import time, so anything set afterwards is
@@ -1609,6 +1675,8 @@ async def _create_speech(request: Request):  # noqa: ANN202
     try:
         response = await _upstream_create_speech(payload)
     except Exception as exc:  # noqa: BLE001 -- record, then re-raise
+        if _is_synthesis_failure(int(getattr(exc, "status_code", 500))):
+            note_synthesis_failure(_one_line_reason(exc))
         # **``_runtime_error`` means "the model did not load", nothing else**
         # (是正・便 G＝裁定 105 ⑷ で此の欄は launcher の終端状態 Failed の材料に
         # なった).  Two narrowings, both load-bearing:
@@ -1637,7 +1705,100 @@ async def _create_speech(request: Request):  # noqa: ANN202
         # Optional, nobody has to read it: the launcher's 試し撃ち and the
         # contract tests can see that something was dropped without the log.
         response.headers["X-Ywk-Emoji-Removed"] = str(prepared.removed_count)
+    if not isinstance(response, StreamingResponse):
+        # A stream is judged frame by frame in ``_scrub_sse``; this is the wav.
+        status = int(getattr(response, "status_code", 200))
+        if _is_synthesis_failure(status):
+            note_synthesis_failure(f"HTTP {status}")
+        elif status < 400:
+            note_synthesis_ok()
     return _scrub_sse(response)
+
+
+# --------------------------------------------------------------------------
+# 5c. "alive but cannot synthesise" (2026-12-22 の事故・裁定 2026-12-23)
+#
+# ``runtime.error`` means "the model did not load" and nothing else (契約 ⑹):
+# one failed synthesis must not take a healthy server out of the 本体's scan.
+# So the run of failures gets its own noun in ``/ywk/status``.  Counted: a real
+# ``POST /v1/audio/speech`` that ended in a 5xx of the server's own making.
+# Not counted: 4xx, 503 (the queue is full / the model is still loading -- busy,
+# not broken), a client that hung up, the silent answer of 裁定 165 (nothing was
+# synthesised), and the warmup and precompute shots (they report under their
+# own nouns).  One success puts the run back to zero.
+# --------------------------------------------------------------------------
+
+#: Failures in a row before ``synthesis.broken`` turns true.
+SYNTHESIS_BROKEN_AFTER = 3
+
+_synthesis_lock = threading.Lock()
+_SYNTHESIS_IDLE: dict[str, Any] = {
+    "consecutive_failures": 0,
+    "last_ok_at": None,
+    "last_error_at": None,
+    "reason": None,
+}
+_synthesis: dict[str, Any] = dict(_SYNTHESIS_IDLE)
+
+
+def _utc_stamp() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _is_synthesis_failure(status_code: int) -> bool:
+    return status_code >= 500 and status_code != 503
+
+
+def note_synthesis_ok() -> None:
+    with _synthesis_lock:
+        _synthesis["consecutive_failures"] = 0
+        _synthesis["reason"] = None
+        _synthesis["last_ok_at"] = _utc_stamp()
+
+
+def note_synthesis_failure(reason: str) -> None:
+    """``reason`` is one line and already scrubbed (``_one_line_reason``)."""
+    with _synthesis_lock:
+        _synthesis["consecutive_failures"] += 1
+        _synthesis["reason"] = reason
+        _synthesis["last_error_at"] = _utc_stamp()
+
+
+def synthesis_snapshot() -> dict[str, Any]:
+    with _synthesis_lock:
+        state = dict(_synthesis)
+    broken = state["consecutive_failures"] >= SYNTHESIS_BROKEN_AFTER
+    return {
+        "broken": broken,
+        # Only while broken: a single transient failure leaves no reason behind.
+        "reason": state["reason"] if broken else None,
+        "consecutive_failures": state["consecutive_failures"],
+        "last_ok_at": state["last_ok_at"],
+        "last_error_at": state["last_error_at"],
+    }
+
+
+def _sse_server_error_reason(frame: str) -> str | None:
+    """The message of an SSE error frame that is the server's own failure.
+
+    The frame rides in a 200, so its ``type``/``code`` are all there is to tell
+    a 5xx from a 4xx: ``server_error`` + ``stream_error`` is the upstream's
+    ``RuntimeError`` branch (app.py:756-763).  ``runtime_unavailable`` is the
+    load timeout (a 503 on the wav road) and ``invalid_request`` is a 400 --
+    neither is counted, same as the wav road (5c).
+    """
+    for line in frame.splitlines():
+        if not line.startswith("data:"):
+            continue
+        try:
+            error = json.loads(line[5:].strip()).get("error") or {}
+        except (json.JSONDecodeError, AttributeError):
+            return None
+        if error.get("type") == "server_error" and error.get("code") == "stream_error":
+            message = " ".join(str(error.get("message") or "").split())
+            return scrub_text(message) or "stream_error"
+        return None
+    return None
 
 
 def _scrub_sse(response: Any) -> Any:
@@ -1655,11 +1816,26 @@ def _scrub_sse(response: Any) -> Any:
     inner = response.body_iterator
 
     async def scrubbed() -> Any:
-        async for chunk in inner:
-            text = chunk.decode("utf-8", "replace") if isinstance(chunk, bytes) else str(chunk)
-            if text.startswith("event: error"):
-                text = replace_paths(text)
-            yield text.encode("utf-8")
+        errored = False
+        try:
+            async for chunk in inner:
+                text = chunk.decode("utf-8", "replace") if isinstance(chunk, bytes) else str(chunk)
+                if text.startswith("event: error"):
+                    text = replace_paths(text)
+                    errored = True
+                    reason = _sse_server_error_reason(text)
+                    if reason is not None:
+                        note_synthesis_failure(reason)
+                yield text.encode("utf-8")
+        except Exception as exc:  # noqa: BLE001 -- record, then re-raise
+            # What the upstream generator does not catch (``OSError`` is one):
+            # the stream just breaks, and that is a failure of ours (5c).
+            note_synthesis_failure(_one_line_reason(exc))
+            raise
+        # Reached only when the stream ran to its end (a client that hangs up
+        # closes the generator instead, and is not counted either way).
+        if not errored:
+            note_synthesis_ok()
 
     response.body_iterator = scrubbed()
     return response
@@ -2250,6 +2426,9 @@ def ywk_status() -> dict[str, Any]:
         # 読み手が「何の in flight か」を取り違える。**欄の追加は schema を上げない**
         # （契約 ⑻）。整数 1 つなので絶対パスも秘密も載らない。
         "requests": {"in_flight": pending_real_requests()},
+        # 2026-12-23: 「生きているが合成が壊れている」の申告（5c）。**欄の追加は
+        # schema を上げない**（契約 ⑻）・``runtime.error`` の意味は動かさない。
+        "synthesis": synthesis_snapshot(),
         "warmup": warmup_snapshot(),
         "precompute": precompute_snapshot(),
     }
