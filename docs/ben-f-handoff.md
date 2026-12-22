@@ -1002,3 +1002,18 @@ class FakeRuntimeManager:
   配布版の辞書で救える。
 - **本体席に求めること**＝無し。利用者向けの案内 1 行＝「絵文字に読みを付けるなら、読み分けちゃん2 の辞書でも
   配布版の『辞書』タブでもよい（両方に書けば読み分けちゃん2 の辞書が先に効く）」。
+
+## §15 v2.0.12（2026-12-23）＝ランチャが落ちたらサーバーも終わる・`/ywk/status.synthesis`＝**本体の改修は任意・通知**
+
+- **事故（2026-12-22）**＝配布版のランチャが未処理の例外で落ち、`python.exe`（wrapper）だけが残った。残った個体は
+  `/health`・`/ywk/status` に 200（`runtime.loaded:true`・`error:null`）を返し続け、`POST /v1/audio/speech` は全部
+  500（`ywk_server_error`・`OSError: [Errno 22] Invalid argument`）だった。本体の一括起動は `/health` の 200 で
+  「起動済み」と読み、起こし直さなかった。
+- **v2.0.12 で変わること**＝⑴ **ランチャがどう終わっても wrapper は一緒に終わる**（Job Object の
+  `KILL_ON_JOB_CLOSE`＋`YWK_PARENT_PID` の親の見張り）＝本体からは**「繋がらない」**に見える（「生きているが壊れている」
+  個体は残らない）⑵ wrapper の標準出力・標準エラーは、書けなくても例外を出さない ⑶ `/ywk/status` に
+  **`synthesis`** の欄（§1 の JSON と直後の段落・契約 ⑹）＝`broken`・`reason`・`consecutive_failures`・
+  `last_ok_at`・`last_error_at`。**`runtime.error` の意味は動かしていない**・`schema` は 1 のまま。
+- **本体席に求めること**＝必須の改修は無い。任意＝「`synthesis` の欄が無ければ今までどおり・`broken == true` なら
+  検出で使えない扱い」。v2.0.11 以前の個体が残っている機体では、今回と同じ形（200 の `/health`＋500 の合成）が
+  まだ起こり得る＝本体側の「続けて失敗したら代わりの声へ」の手当ては v2.0.11 以前の利用者にも効く。

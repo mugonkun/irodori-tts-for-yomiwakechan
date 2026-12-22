@@ -142,6 +142,22 @@
 #if !FileExists(SrcExe + "\IrodoriTtsYwk.Launcher.exe")
   #error the launcher exe is missing (run build/release-build.ps1 first)
 #endif
+; v2.0.12＝WPF のネイティブ 5 檔は exe に焼かず、隣に置く（%TEMP% に展開しない＝2026-12-22 の事故）。
+#if !FileExists(SrcExe + "\PenImc_cor3.dll")
+  #error PenImc_cor3.dll is not next to the launcher exe (run build/release-build.ps1 first)
+#endif
+#if !FileExists(SrcExe + "\wpfgfx_cor3.dll")
+  #error wpfgfx_cor3.dll is not next to the launcher exe (run build/release-build.ps1 first)
+#endif
+#if !FileExists(SrcExe + "\PresentationNative_cor3.dll")
+  #error PresentationNative_cor3.dll is not next to the launcher exe (run build/release-build.ps1 first)
+#endif
+#if !FileExists(SrcExe + "\D3DCompiler_47_cor3.dll")
+  #error D3DCompiler_47_cor3.dll is not next to the launcher exe (run build/release-build.ps1 first)
+#endif
+#if !FileExists(SrcExe + "\vcruntime140_cor3.dll")
+  #error vcruntime140_cor3.dll is not next to the launcher exe (run build/release-build.ps1 first)
+#endif
 #if Flavor == "radeon"
   #if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1151.json")
     #error ledger/runtime-rocm-gfx1151.json is missing (this is the Radeon release)
@@ -242,6 +258,14 @@ Type: files; Name: "{app}\docs\radeon.md"
 
 [Files]
 Source: "{#SrcExe}\IrodoriTtsYwk.Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
+; **exe の隣に置くネイティブ 5 檔**（v2.0.12）＝.NET（WPF）の実行時の部品で、v2.0.11 までは exe の中に焼いて
+; 起動のたびに %TEMP%\.net\ へ展開していた。一時ファイルの掃除に 1 檔を消されてアプリが落ちた
+; （2026-12-22）ので、展開をやめて {app} に置く。中身は今までと同じ物（増えていない）。
+Source: "{#SrcExe}\D3DCompiler_47_cor3.dll";     DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcExe}\PenImc_cor3.dll";             DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcExe}\PresentationNative_cor3.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcExe}\vcruntime140_cor3.dll";       DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcExe}\wpfgfx_cor3.dll";             DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcApp}\server\*";   DestDir: "{app}\server";   Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__,*.pyc"
 Source: "{#SrcApp}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__,*.pyc"
 Source: "{#SrcApp}\voices\*";   DestDir: "{app}\voices";   Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__,*.pyc"

@@ -16,6 +16,12 @@
 | .NET ランタイムが同梱する第三者物の通知 | 10.0.11 | 各記載 | `dotnet-runtime-THIRD-PARTY-NOTICES.txt` |
 | NAudio.WinMM ＋ NAudio.Core（発話テストの再生＝裁定 52） | **2.2.1** | MIT（`<license type="expression">MIT</license>`・© Mark Heath 2023） | 下の §3 |
 
+**v2.0.12 から、WPF／WinForms ランタイムのネイティブ 5 檔は exe の隣に裸で置く**
+（`D3DCompiler_47_cor3.dll`・`PenImc_cor3.dll`・`PresentationNative_cor3.dll`・`vcruntime140_cor3.dll`・
+`wpfgfx_cor3.dll`）。**出所は上の表の 2 行目の runtime pack で、v2.0.11 までは同じ 5 檔を exe の中に焼いて
+配っていた**（起動のたびに `%TEMP%\.net\` へ展開していた＝2026-12-22 の事故の根）。配る中身は増えていない＝
+見える形が変わっただけである。5 檔の名は `build/release-build.ps1` の検分 (c) が名指しで持つ。
+
 **版の出所**＝`launcher/IrodoriTtsYwk.Launcher/obj/project.assets.json` の
 `Microsoft.NETCore.App.Runtime.win-x64` / `Microsoft.WindowsDesktop.App.Runtime.win-x64` が
 `[10.0.11, 10.0.11]` に固定されていることを 2026-09-05 に読んだ。**SDK が上がるとこの版も上がる**ので、
