@@ -268,6 +268,8 @@ public static class BandText
     private const string GateProbeFailedMarker = " GPU 検分ができませんでした（";
     private const string GateBelowMinimumMarker = " に届きません。";
     private const string PortInUseMarker = "このアプリのつなぎ口（";
+    private const string LeftoverMarker = "）が残っていて、このアプリのつなぎ口（";
+    private const string LeftoverPidMarker = "・pid ";
     private const string SpawnStalledMarker = "実行系を起こす段が ";
     private const string SpawnFailedMarker = "サーバのプロセスを起こせませんでした";
     private const string PythonFailedMarker = "python.exe を起こせませんでした（";
@@ -483,6 +485,19 @@ public static class BandText
         }
 
         // C 群・D 群＝起こす途中で失敗した／走り出してから落ちた。
+        // **「ほかのソフト」より先に見る**（v2.0.12）＝前の回の残りも同じ「つなぎ口（」を含む。
+        if (reason.Contains(LeftoverMarker, StringComparison.Ordinal))
+        {
+            var number = LeftoverPid(reason);
+            return Fail(
+                "前に動かした読み上げの用意が、終わらずに残っています。",
+                "タスク マネージャーで python.exe"
+                + (number is null ? string.Empty : "（番号 " + number + "）")
+                + " を終了してから、もう一度起動してください。",
+                "使っているソフトを調べる方法を見る",
+                BandActionKind.OpenGuide);
+        }
+
         if (reason.Contains(PortInUseMarker, StringComparison.Ordinal))
         {
             return Fail(
@@ -562,6 +577,25 @@ public static class BandText
 
         // 見分けがつかない 1 行（新しい失敗・上流の変な行）＝必ず〔ログを開く〕を付ける。
         return Fail("うまく動きませんでした。", "理由が分かりませんでした。", "ログを開く", BandActionKind.OpenLog);
+    }
+
+    /// <summary>「前の回の残り」の 1 行から番号だけを抜く（無ければ null）。</summary>
+    private static string? LeftoverPid(string reason)
+    {
+        var at = reason.IndexOf(LeftoverPidMarker, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            return null;
+        }
+
+        var start = at + LeftoverPidMarker.Length;
+        var end = start;
+        while (end < reason.Length && char.IsAsciiDigit(reason[end]))
+        {
+            end++;
+        }
+
+        return end > start ? reason[start..end] : null;
     }
 
     private static BandLine Fail(string what, string? why, string label, BandActionKind kind) =>

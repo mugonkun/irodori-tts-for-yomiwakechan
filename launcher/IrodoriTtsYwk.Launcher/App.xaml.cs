@@ -57,6 +57,10 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // ⓪ **未処理の例外をログの檔へ**（2026-12-22 の事故）＝3 つの受け口。書くだけで握り潰さない
+        //    （`Handled` にしない＝落ちる物は落ちる。起こした子は `ChildProcessJob` が道連れにする）。
+        HookCrashLog();
+
         // ⑴ 単一起動。既に居るなら、そちらの窓を出させて自分は静かに退く。
         //    **合図が届かなかった回は錠を待つ**（是正・検分）＝1 個目が終了の後始末
         //    （ツリー kill・最大 15 秒）に入っていると、窓はもう無いのにプロセスは生きている。
@@ -160,6 +164,26 @@ public partial class App : Application
         }
 
         base.OnExit(e);
+    }
+
+    private void HookCrashLog()
+    {
+        Services.Logging.CrashLog crashLog;
+        try
+        {
+            crashLog = new Services.Logging.CrashLog(
+                new Services.Logging.LauncherLogFile(AppServices.Paths.LogDir));
+        }
+        catch (Exception)
+        {
+            return; // ログの置き場が決まらない＝受け口は付けない（起動は止めない）
+        }
+
+        DispatcherUnhandledException += (_, args) => crashLog.Write("画面の糸", args.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            crashLog.Write("プロセス全体", args.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+            crashLog.Write("見届けられなかった Task", args.Exception);
     }
 
     /// <summary>窓を出して前に持ってくる（2 個目の起動の合図）。</summary>

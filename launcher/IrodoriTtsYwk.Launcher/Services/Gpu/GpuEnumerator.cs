@@ -128,7 +128,16 @@ public sealed class ProcessRunner : IProcessRunner
 
         try
         {
-            return process.Start();
+            var started = process.Start();
+            if (started)
+            {
+                // **道連れ**（裁定 2026-12-23）＝この口から起きる子（GPU の列挙・門の検分・モデル取得・
+                // サーバ）は全部、このアプリが消えたら一緒に終わる。入れられなかった回も起動は続ける
+                // （サーバの子だけは `ServerProcess` が理由 1 行をログへ出す）。
+                _ = Server.ChildProcessJob.Shared.Assign(process);
+            }
+
+            return started;
         }
         finally
         {

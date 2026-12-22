@@ -92,6 +92,23 @@ public static class ServerBindFailure
         "ほかのソフトが、このアプリのつなぎ口（" + port.ToString(CultureInfo.InvariantCulture)
         + "）を使っています。同じ番号を先に使っているソフトがあると、"
         + "読み上げの用意ができません。";
+
+    /// <summary>
+    /// 塞いでいるのが<b>このアプリの前の回のサーバ</b>だった回の理由 1 行（v2.0.12）。
+    /// <para>
+    /// 道連れ（<see cref="ChildProcessJob"/>）が入る前の版が落ちると、サーバだけが残る
+    /// （2026-12-22 の事故）。その残りに「ほかのソフトが…」と言うのは嘘なので、名指しで言う。
+    /// <b>自動では殺さない</b>＝台帳の掟「自分が起こした個体だけ」（<see cref="LaunchedProcessRegistry"/>）。
+    /// </para>
+    /// </summary>
+    public static string LeftoverMessage(int port, int? pid) =>
+        "前の回のサーバ（python.exe" + (pid is int p ? "・pid " + p.ToString(CultureInfo.InvariantCulture) : string.Empty)
+        + "）が残っていて、このアプリのつなぎ口（" + port.ToString(CultureInfo.InvariantCulture)
+        + "）を使っています。タスク マネージャーで終了してから、もう一度起動してください。";
+
+    /// <summary>塞いでいる相手の <c>/ywk/status</c> が、このアプリのサーバの名乗りか（<b>純関数</b>）。</summary>
+    public static bool IsOurServer(Contracts.StatusResponse? status) =>
+        status is not null && string.Equals(status.Engine, "irodori-ywk", StringComparison.Ordinal);
 }
 
 /// <summary>

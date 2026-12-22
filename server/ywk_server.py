@@ -4761,6 +4761,84 @@ def banner() -> str:
     return line
 
 
+# --------------------------------------------------------------------------
+# 10. the parent watch (裁定 2026-12-23「親の見張りを足す」)
+#
+# The launcher puts this process in a job object that dies with it.  This is
+# the second guard, for a machine where that assignment failed: the launcher
+# hands over its pid in ``YWK_PARENT_PID``, and one daemon thread waits on that
+# process.  When it is gone, so are we -- a server nobody is reading from is the
+# 2026-12-22 accident (alive on the port, every synthesis a 500).  No env, no
+# watch: a server started by hand lives as long as its console does.
+# --------------------------------------------------------------------------
+
+#: Exit code of "the launcher is gone" (2 = precheck, 3 = upstream startup).
+PARENT_GONE_EXIT = 4
+
+_SYNCHRONIZE = 0x00100000
+_ERROR_INVALID_PARAMETER = 87
+
+
+def parent_pid_from_env() -> int | None:
+    raw = (os.environ.get("YWK_PARENT_PID") or "").strip()
+    if not raw.isdigit():
+        return None
+    pid = int(raw)
+    return pid if pid > 0 else None
+
+
+def _exit_because_parent_is_gone(pid: int) -> None:
+    _loader_note(f"the launcher (pid {pid}) is gone; exiting")
+    # ``sys.exit`` in a thread would only end the thread, and uvicorn's graceful
+    # shutdown waits on requests nobody is going to read.  The OS returns the VRAM.
+    os._exit(PARENT_GONE_EXIT)
+
+
+def start_parent_watch(pid: int | None = None, on_gone: Any = None) -> threading.Thread | None:
+    """Wait on the launcher; call ``on_gone(pid)`` when it is gone.
+
+    Returns the watching thread, or ``None`` when there is nothing to watch (no
+    pid, not Windows, or the process could not be opened for a reason other
+    than "no such process").  ``on_gone`` is the test seam; the default exits.
+    """
+    if pid is None:
+        pid = parent_pid_from_env()
+    if pid is None or sys.platform != "win32":
+        return None
+    on_gone = on_gone or _exit_because_parent_is_gone
+
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    handle = kernel32.OpenProcess(_SYNCHRONIZE, False, pid)
+    if not handle:
+        if ctypes.get_last_error() != _ERROR_INVALID_PARAMETER:
+            _loader_note(f"could not watch the launcher (pid {pid}); the job object is the only guard")
+            return None
+
+    def watch() -> None:
+        if handle:
+            try:
+                result = kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
+            finally:
+                kernel32.CloseHandle(handle)
+            if result != 0:  # WAIT_OBJECT_0
+                return
+        # No handle: the pid named no process -- the launcher died first.
+        on_gone(pid)
+
+    thread = threading.Thread(target=watch, name="ywk-parent-watch", daemon=True)
+    thread.start()
+    return thread
+
+
 def main(argv: list[str] | None = None) -> None:
     import uvicorn  # noqa: PLC0415
 
@@ -4772,6 +4850,7 @@ def main(argv: list[str] | None = None) -> None:
 
     sys.stderr.write(banner() + "\n")
     sys.stderr.flush()
+    start_parent_watch()
     uvicorn.run(app, host=str(args.host), port=int(args.port))
 
 

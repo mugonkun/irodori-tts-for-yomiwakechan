@@ -273,3 +273,74 @@ def test_the_module_road_survives_a_reader_that_went_away():
     process.stdout.close()
     process.stderr.close()
     assert process.wait(timeout=180) == 0
+
+
+# ---- the parent watch (裁定 2026-12-23「親の見張りを足す」) ------------------
+
+
+def test_parent_pid_is_read_from_the_env(ywk, monkeypatch):
+    monkeypatch.setenv("YWK_PARENT_PID", "38908")
+    assert ywk.parent_pid_from_env() == 38908
+    for junk in ("", "0", "-1", "abc", "12 34"):
+        monkeypatch.setenv("YWK_PARENT_PID", junk)
+        assert ywk.parent_pid_from_env() is None
+    monkeypatch.delenv("YWK_PARENT_PID")
+    assert ywk.parent_pid_from_env() is None
+
+
+def test_no_env_means_no_watch(ywk, monkeypatch):
+    """A server started by hand lives as long as its console does."""
+    monkeypatch.delenv("YWK_PARENT_PID", raising=False)
+    assert ywk.start_parent_watch(on_gone=lambda pid: None) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the watch is Windows' process handle")
+def test_the_watch_fires_when_the_parent_goes_away(ywk):
+    import threading
+
+    parent = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdin=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    gone = threading.Event()
+    seen: list[int] = []
+
+    def on_gone(pid: int) -> None:
+        seen.append(pid)
+        gone.set()
+
+    try:
+        thread = ywk.start_parent_watch(parent.pid, on_gone)
+        assert thread is not None and thread.daemon
+        assert not gone.wait(0.5)  # alive: nothing happens
+        parent.kill()
+        assert gone.wait(10)
+        assert seen == [parent.pid]
+    finally:
+        parent.kill()
+        parent.wait(10)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the watch is Windows' process handle")
+def test_a_parent_that_is_already_gone_fires_at_once(ywk):
+    import threading
+
+    parent = subprocess.Popen(
+        [sys.executable, "-c", "pass"],
+        stdin=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    parent.wait(30)
+    gone = threading.Event()
+    thread = ywk.start_parent_watch(parent.pid, lambda pid: gone.set())
+    assert thread is not None
+    assert gone.wait(10)
+
+
+def test_the_default_action_is_a_hard_exit(ywk, monkeypatch):
+    """``sys.exit`` in a thread would leave uvicorn serving; this must not."""
+    codes: list[int] = []
+    monkeypatch.setattr(ywk.os, "_exit", codes.append)
+    ywk._exit_because_parent_is_gone(38908)
+    assert codes == [ywk.PARENT_GONE_EXIT] == [4]

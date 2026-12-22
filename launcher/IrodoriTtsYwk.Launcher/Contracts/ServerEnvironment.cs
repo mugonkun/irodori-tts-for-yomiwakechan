@@ -48,6 +48,14 @@ public static class ServerEnvironment
     public const string HfHubOffline = "HF_HUB_OFFLINE";
 
     /// <summary>
+    /// このアプリの pid（<b>親の見張り</b>＝裁定 2026-12-23）。wrapper はこの pid のプロセスを待ち、
+    /// 消えたら自分で終わる（Job Object の道連れが効かなかった機体の 2 つ目の守り）。
+    /// <b><see cref="Build"/> は載せない</b>＝あちらは純関数で、pid は起こす瞬間の事実である
+    /// （<c>ServerProcess.BuildStartInfo</c> が載せる）。
+    /// </summary>
+    public const string ParentPid = "YWK_PARENT_PID";
+
+    /// <summary>
     /// torch の device 番号の並べ方（<b>是正・2026-09-05</b>）。
     /// <para>
     /// <c>nvidia-smi</c> の <c>index</c> は <b>PCI バス順</b>だが、torch の既定は
