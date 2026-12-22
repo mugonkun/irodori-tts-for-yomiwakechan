@@ -255,6 +255,7 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     <li>読み上げは<strong>1 つずつ順番に</strong>処理されます。同時に送っても、待たされるだけです。</li>
     <li><strong>途中で止められません。</strong>接続を切っても、走っている分は最後まで走ります。長い本文は自分で区切って送る方が、止めやすくなります。</li>
     <li>読み分けちゃん2 と同時に使うと、お互いの読み上げを待ち合います。<code>GET /ywk/status</code> の <code>requests.in_flight</code> で、いま走っている数が分かります。</li>
+    <li><code>GET /ywk/status</code> の <code>synthesis</code>（v2.0.12 から）で、読み上げが続けて失敗しているかが分かります。<code>consecutive_failures</code> は、最後に成功したあと続けて失敗した回数（成功 1 回で 0 に戻ります）。<code>broken</code> はそれが 3 回以上のとき <code>true</code> です。<strong>これは手掛かりです</strong>。<code>true</code> でも、短い読み上げを 1 回送って通れば使えます（成功が 1 回来るまで <code>true</code> のままなので、見ただけで送るのをやめないでください）。</li>
     <li>長い本文（<code>stream_format: "sse"</code>）を分割して受け取る仕掛けも通してありますが、1 本の wav を受け取る形をおすすめします。</li>
   </ul>
 
