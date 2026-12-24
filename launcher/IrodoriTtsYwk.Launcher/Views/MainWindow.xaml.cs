@@ -257,6 +257,14 @@ public partial class MainWindow : Window
                 _model.GpuPicker.NoteSwitched();
                 _ = RefreshGpuPickerAsync(refresh: true);
             }
+            else if (state == Services.Control.ControlContract.StateReady
+                     && _lastControlState != state
+                     && !_model.GpuPicker.Rows.Any(static r => r.Entry.Current))
+            {
+                // 使えるようになったのに、一覧に「いま使っている板」が居ない＝はじめの準備が済んだ直後など、
+                // 一式が入る前に数えた一覧のまま（入れた形の通しで見つけた）。1 度だけ数え直す。
+                _ = RefreshGpuPickerAsync(refresh: true);
+            }
 
             // 再開が済んだ回にだけ、読み分けちゃん2 の側の事を 1 行（このアプリの字では約束しない）。
             if (_wakeRequestedHere
