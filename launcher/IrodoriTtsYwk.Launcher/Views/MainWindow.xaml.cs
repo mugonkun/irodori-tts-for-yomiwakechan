@@ -240,6 +240,7 @@ public partial class MainWindow : Window
             {
                 _wakeRequestedHere = false;
                 _model.AppendLog(UiStrings.WakeHostHint);
+                _model.Status.ShowWakeHint();
             }
 
             _lastControlState = state;
@@ -285,6 +286,8 @@ public partial class MainWindow : Window
     private void OnSleepClick(object sender, RoutedEventArgs e) => _model.Status.OpenSleepConfirm();
 
     private void OnSleepCancelClick(object sender, RoutedEventArgs e) => _model.Status.SleepConfirmOpen = false;
+
+    private void OnWakeHintCloseClick(object sender, RoutedEventArgs e) => _model.Status.DismissWakeHint();
 
     private async void OnSleepConfirmClick(object sender, RoutedEventArgs e)
     {

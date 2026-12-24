@@ -109,13 +109,26 @@
         <!--
           休止（両対応版・司令官の裁定 2026-12-24）＝配信中に手が届く所＝帯の上。帯の 1 手と同じ列に
           横に並べる（声が載っている間はこちら・休止中は帯の 1 手が〔再開〕になる＝ふだん 2 つは同時に出ない。
-          帯が別の 1 手〔入れ直す〕を出している回だけ、その右隣に並ぶ）。押すと別の窓は出さず、下に 1 段ひらく。
+          帯が別の 1 手〔入れ直す〕を出している回だけ、その右隣に並ぶ）。
+          押すと別の窓は出さず、**同じ行**に〔やめる〕〔休止する〕が出て、下の 2 行ぶんの欄に確かめの字が出る
+          （帯の高さは動かない＝Astra の初見検分 D）。**〔休止…〕が在った所に出るのは〔やめる〕**＝
+          同じ所を続けて 2 度押しても休止は確定しない。〔休止する〕は右・太字。
         -->
         <Button Margin="12,0,0,0" Padding="12,3"
                 AutomationProperties.AutomationId="MainSleepButton"
                 Content="{x:Static vm:UiStrings.SleepButton}"
                 Visibility="{Binding Status.SleepButtonVisible, Converter={StaticResource BoolToVis}}"
                 Click="OnSleepClick" />
+        <Button Margin="12,0,0,0" Padding="14,3"
+                AutomationProperties.AutomationId="MainSleepCancelButton"
+                Content="{x:Static vm:UiStrings.SleepCancelButton}"
+                Visibility="{Binding Status.SleepConfirmOpen, Converter={StaticResource BoolToVis}}"
+                Click="OnSleepCancelClick" />
+        <Button Margin="8,0,0,0" Padding="14,3" FontWeight="Bold"
+                AutomationProperties.AutomationId="MainSleepConfirmButton"
+                Content="{x:Static vm:UiStrings.SleepConfirmButton}"
+                Visibility="{Binding Status.SleepConfirmOpen, Converter={StaticResource BoolToVis}}"
+                Click="OnSleepConfirmClick" />
         </StackPanel>
 
         <!-- 開発ビルドのときだけ本文が入る（要素と id は残す＝裁定 109 の註）。 -->
@@ -137,32 +150,37 @@
                 AutomationProperties.Name="{x:Static vm:UiStrings.GearName}"
                 Content="⚙" Click="OnGearClick" />
 
-        <!-- 休止の確かめ＝その場で 1 段ひらく（何が起きるか・どれだけ空くか・戻すのに掛かる目安）。 -->
-        <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="7">
-        <StackPanel Margin="18,6,0,2"
-                    AutomationProperties.AutomationId="MainSleepConfirmPanel"
-                    Visibility="{Binding Status.SleepConfirmOpen, Converter={StaticResource BoolToVis}}">
-          <TextBlock TextWrapping="Wrap"
-                     AutomationProperties.AutomationId="MainSleepConfirmText"
-                     Text="{Binding Status.SleepConfirmText, Mode=OneWay}" />
-          <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Foreground="#555555"
-                     AutomationProperties.AutomationId="MainSleepEstimateText"
-                     Text="{x:Static vm:UiStrings.SleepConfirmEstimate}" />
-          <WrapPanel Margin="0,6,0,0">
-            <Button Padding="14,3" Margin="0,0,8,0"
-                    AutomationProperties.AutomationId="MainSleepConfirmButton"
-                    Content="{x:Static vm:UiStrings.SleepConfirmButton}" Click="OnSleepConfirmClick" />
-            <Button Padding="14,3"
-                    AutomationProperties.AutomationId="MainSleepCancelButton"
-                    Content="{x:Static vm:UiStrings.SleepCancelButton}" Click="OnSleepCancelClick" />
-          </WrapPanel>
-        </StackPanel>
+        <!--
+          説明の欄＝**いつも 2 行ぶんの高さを取っておく**（MinHeight）＝理由・休止の確かめ・再開の案内が
+          出入りしても、下のメーターとタブが動かない（Astra の初見検分 D）。3 つは同じ場所を使う。
+        -->
+        <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="7" Margin="18,4,0,0" MinHeight="36"
+                    AutomationProperties.AutomationId="MainBandDetailArea">
+          <StackPanel AutomationProperties.AutomationId="MainSleepConfirmPanel"
+                      Visibility="{Binding Status.SleepConfirmOpen, Converter={StaticResource BoolToVis}}">
+            <TextBlock TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="MainSleepConfirmText"
+                       Text="{Binding Status.SleepConfirmText, Mode=OneWay}" />
+            <TextBlock TextWrapping="Wrap" Margin="0,2,0,0"
+                       AutomationProperties.AutomationId="MainSleepEstimateText"
+                       Text="{x:Static vm:UiStrings.SleepConfirmEstimate}" />
+          </StackPanel>
 
-        <TextBlock Margin="18,4,0,0"
-                   TextWrapping="Wrap"
-                   AutomationProperties.AutomationId="MainBandReasonText"
-                   Text="{Binding Status.BandReasonText, Mode=OneWay}"
-                   Visibility="{Binding Status.HasBandReason, Converter={StaticResource BoolToVis}}" />
+          <TextBlock TextWrapping="Wrap"
+                     AutomationProperties.AutomationId="MainBandReasonText"
+                     Text="{Binding Status.BandReasonText, Mode=OneWay}"
+                     Visibility="{Binding Status.ReasonVisible, Converter={StaticResource BoolToVis}}" />
+
+          <!-- 再開が済んだ案内＝閉じられる薄い 1 段（読み分けちゃん2 がまた呼び始めたら消える）。 -->
+          <DockPanel Visibility="{Binding Status.WakeHintVisible, Converter={StaticResource BoolToVis}}">
+            <Button DockPanel.Dock="Right" Margin="8,0,8,0" Padding="6,0" VerticalAlignment="Top"
+                    AutomationProperties.AutomationId="MainWakeHintCloseButton"
+                    AutomationProperties.Name="{x:Static vm:UiStrings.WakeHintCloseName}"
+                    Content="×" Click="OnWakeHintCloseClick" />
+            <TextBlock TextWrapping="Wrap" Foreground="#555555"
+                       AutomationProperties.AutomationId="MainWakeHintText"
+                       Text="{x:Static vm:UiStrings.WakeHostHint}" />
+          </DockPanel>
         </StackPanel>
 
         <!--

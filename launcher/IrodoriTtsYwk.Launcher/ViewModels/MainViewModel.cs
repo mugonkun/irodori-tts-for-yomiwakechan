@@ -952,7 +952,9 @@ public sealed class MainViewModel : ObservableObject
         // 本体が読み上げに使っている間は〔しゃべらせる〕を譲る（決裁 130 Q4）。
         // **同じ 2 秒の標本を配るだけ**＝新しい問い合わせは 1 本も足さない。
         // 標本が無い回（止まっている・口が無い）は偽＝押せない理由を残さない。
-        Try.HostBusy = status?.HostBusy == true;
+        // 休止へ向かう間・切り替えの間は譲りの札を立てない（その 1 件は待ってから止める物＝
+        // 黄色の「いま…使われています」が休止の失敗に見える・Astra の初見検分）。
+        Try.HostBusy = status?.HostBusy == true && !Status.IsControlBusy;
 
         // 帯の連携の 1 行も**同じ標本**から組む（§2-1c・是正・段 G・medium 2／9）。
         // **濾したあとの値を渡す**＝`Try.HostBusy` の setter が自分の射を引いてから返すので、

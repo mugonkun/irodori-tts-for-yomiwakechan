@@ -410,6 +410,12 @@ public sealed class ControlStateTracker
                 {
                     _previous = _current;
                 }
+                else if (_previous == target)
+                {
+                    // 元の GPU へ戻す回（失敗の後など）＝「直前に動いていた GPU」が行き先と同じになる。
+                    // 自分自身を「元の GPU」と名乗らせない。
+                    _previous = null;
+                }
 
                 _intent = ControlIntent.Running;
             }
@@ -479,7 +485,7 @@ public sealed class ControlStateTracker
                 op.Target,
                 error is null ? ControlContract.ResultDone : ControlContract.ResultFailed,
                 ControlContract.Stamp(_clock()),
-                string.IsNullOrWhiteSpace(error) ? null : error.Trim());
+                Scrub(error));
 
             if (op.Kind == ControlContract.KindSleep && error is null)
             {

@@ -99,25 +99,30 @@ public static class UiStrings
     /// <summary>確かめの段の〔やめる〕。</summary>
     public const string SleepCancelButton = "やめる";
 
-    /// <summary>確かめの段の 1 行目（空く量が判らない回）。</summary>
-    public const string SleepConfirmLine =
-        "休止すると、このアプリが使っている GPU のメモリを空けます。そのあいだ、このアプリの声での読み上げは止まります。";
+    /// <summary>確かめの 1 行目（空く量が判らない回）＝何が空いて、戻すのにどれだけ掛かるか。</summary>
+    public const string SleepConfirmLine = "GPU のメモリを空けます。再開には 30 秒〜1 分かかります。";
 
-    /// <summary>確かめの段の 1 行目（空く量が判る回＝{0} は「4.4 GB」の形）。</summary>
+    /// <summary>確かめの 1 行目（空く量が判る回＝{0} は「4.5 GB」の形）。</summary>
     public const string SleepConfirmLineWithAmountFormat =
-        "休止すると、このアプリが使っている GPU のメモリ（約 {0}）を空けます。そのあいだ、このアプリの声での読み上げは止まります。";
-
-    /// <summary>確かめの段の 2 行目＝押す前の目安（残りの秒数や割合は約束しない）。</summary>
-    public const string SleepConfirmEstimate =
-        "休止は数秒で終わります。再開には、声を読み込みなおすので 30 秒から 1 分ほどかかります。";
+        "GPU のメモリを約 {0} 空けます。再開には 30 秒〜1 分かかります。";
 
     /// <summary>
-    /// 再開した後の案内（読み分けちゃん2 の側の操作の名は、あちらの画面の字のまま）。
-    /// このアプリの「使えます」は、読み分けちゃん2 が読み始める時までは約束しない。
+    /// 確かめの 2 行目＝読み上げがどうなるか（<b>全部読まれなくなる</b>とも<b>すぐ代読される</b>とも思わせない）。
+    /// 読み分けちゃん2 を使っていない人にも当てはまるよう「使っているときは」を前に置く。
+    /// </summary>
+    public const string SleepConfirmEstimate =
+        "読み分けちゃん2 で使っているときは、この声のコメントは十数秒ほど読まれず、その後は別の声で読みます。";
+
+    /// <summary>
+    /// 再開が済んだ案内（緑の名乗りの下に、閉じられる形で残す）。読み分けちゃん2 の側の操作の名は、
+    /// あちらの画面の字のまま。このアプリの「使えます」は、読み分けちゃん2 が読み始める時までは約束しない。
     /// </summary>
     public const string WakeHostHint =
-        "再開しました。読み分けちゃん2 がこのアプリの声に戻るまで、1 分ほどかかることがあります。"
+        "再開しました。読み分けちゃん2 で使っているときは、元の声に戻るまで最大 1 分ほどかかります。"
         + "戻らないときは、読み分けちゃん2 の「ステータス」で［ソフト再検出 ↻］を押してください。";
+
+    /// <summary>その案内を閉じる釦の読み上げ名。</summary>
+    public const string WakeHintCloseName = "この案内を閉じる";
 
     /// <summary>動かすための一式を入れ直す 1 手（旧「実行系を組み直す」）。</summary>
     public const string StatusRebuildButton = "動かすための一式を入れ直す";

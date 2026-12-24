@@ -594,6 +594,17 @@ public sealed class ControlEndpointTests
         Assert.Equal("failed", snapshot.LastOperation!.Result);
         Assert.NotNull(snapshot.LastOperation.Error);
         Assert.Equal(1, rig.Host.Calls.Count(c => c.StartsWith("start:", StringComparison.Ordinal)));
+
+        // 元の GPU へ戻す（本体の［元の GPU に戻す］＝previous への select）。戻った後は、自分自身を
+        // 「元の GPU」と名乗らない（実機で見つけた・2026-12-24）。
+        rig.Host.StartSucceeds = true;
+        var back = await rig.Send("POST", "/ywk/gpu/select", "{\"id\":\"" + GpuCatalog.IdForUuid(Rtx) + "\"}");
+        Assert.Equal(202, back.Status);
+        await rig.Coordinator.LastRun;
+        var after = rig.Coordinator.Snapshot();
+        Assert.Equal("ready", after.State);
+        Assert.Equal(GpuCatalog.IdForUuid(Rtx), after.Gpu.Current);
+        Assert.Null(after.Gpu.Previous);
     }
 
     [Fact]

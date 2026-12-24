@@ -331,6 +331,12 @@ public sealed class StatusViewModel : ObservableObject
         _hostFieldPresent = fieldPresent;
         _hostBusy = busy;
 
+        // 読み分けちゃん2 がまた呼び始めた＝再開の案内は役目を終えた。
+        if (busy)
+        {
+            DismissWakeHint();
+        }
+
         // 「まだ呼ばれていません」は**この起動で 1 度でも見たら二度と出さない**（§2-1c）。
         _hostSeen |= busy;
         RefreshBand();
@@ -471,7 +477,9 @@ public sealed class StatusViewModel : ObservableObject
         Services.Control.ControlContract.StateSuspending => BandText.Suspending,
         Services.Control.ControlContract.StateSwitching => BandText.Switching,
         Services.Control.ControlContract.StateSleeping when State is ServerState.Stopped => BandText.Sleeping,
-        Services.Control.ControlContract.StateLoading when State is ServerState.Stopped => BandText.Preparing,
+        Services.Control.ControlContract.StateLoading when State is ServerState.Stopped =>
+            _resuming ? BandText.Resuming : BandText.Preparing,
+        _ when _resuming && State is ServerState.Starting or ServerState.Listening && _resuming => BandText.Resuming,
         _ => StateLabel(State),
     };
 
@@ -764,7 +772,8 @@ public sealed class StatusViewModel : ObservableObject
             ElapsedSeconds: PreparingTicker.IsRunning ? PreparingTicker.Seconds : null,
             SmartAppControlBlocked: _smartAppControlBlocked,
             SmartAppControl: _smartAppControl,
-            ControlState: _controlState);
+            ControlState: _controlState,
+            Resuming: _resuming);
 
         var next = BandText.For(State, Reason, context);
         if (!Equals(_band, next))
@@ -781,7 +790,8 @@ public sealed class StatusViewModel : ObservableObject
 
         // 走行数の欄は段 D が契約に足した（`server/ywk_server.py` の `requests.in_flight`・
         // `docs/contract.md` ⑹）。標本は `ApplyHost` が配る（§2-1c）。
-        BandHostText = BandText.HostLine(State, _hostFieldPresent, _hostSeen, _hostBusy);
+        BandHostText = BandText.HostLine(State, _hostFieldPresent, _hostSeen, _hostBusy, IsControlBusy);
+        RaisePropertyChanged(nameof(ReasonVisible));
     }
 
     /// <summary>
@@ -989,6 +999,38 @@ public sealed class StatusViewModel : ObservableObject
 
     private string? _controlState;
     private bool _sleepConfirmOpen;
+    private bool _resuming;
+    private bool _wakeHintVisible;
+
+    /// <summary>休止へ向かっている・GPU を切り替えている最中（走っている 1 件は待ってから止める）。</summary>
+    public bool IsControlBusy =>
+        _controlState is Services.Control.ControlContract.StateSuspending
+            or Services.Control.ControlContract.StateSwitching;
+
+    /// <summary>
+    /// 帯の理由 1 行を出すか＝確かめをひらいている間は、同じ場所を確かめの 2 行が使う
+    /// （帯の高さを動かさない＝Astra の初見検分 D）。
+    /// </summary>
+    public bool ReasonVisible => HasBandReason && !SleepConfirmOpen;
+
+    /// <summary>再開が済んだ案内を出しているか（緑の名乗りの下・閉じられる）。</summary>
+    public bool WakeHintVisible
+    {
+        get => _wakeHintVisible;
+        private set => SetProperty(ref _wakeHintVisible, value);
+    }
+
+    /// <summary>再開が済んだ（主窓が呼ぶ）。使える状態の間だけ出す。</summary>
+    public void ShowWakeHint()
+    {
+        if (State is ServerState.Ready or ServerState.Warming)
+        {
+            WakeHintVisible = true;
+        }
+    }
+
+    /// <summary>案内を閉じる（［×］・読み分けちゃん2 がまた呼び始めた・使えなくなった）。</summary>
+    public void DismissWakeHint() => WakeHintVisible = false;
 
     /// <summary>休止を実際に頼む手（主窓が差す。差さっていなければ釦は出ない）。</summary>
     public Func<Task>? SleepAction { get; set; }
@@ -1004,10 +1046,32 @@ public sealed class StatusViewModel : ObservableObject
             return;
         }
 
+        // 休止中から読み込みへ移った回＝再開。使えるようになるか、止まる・落ちるまで続く。
+        if (_controlState == Services.Control.ControlContract.StateSleeping
+            && controlState == Services.Control.ControlContract.StateLoading)
+        {
+            _resuming = true;
+        }
+        else if (controlState is not (Services.Control.ControlContract.StateLoading
+                 or Services.Control.ControlContract.StateWarming))
+        {
+            _resuming = false;
+        }
+
         _controlState = controlState;
         if (!CanSleep)
         {
             SleepConfirmOpen = false;
+        }
+
+        // 使えなくなった回は、再開の案内も下ろす（「再開しました」が休止中に残らない）。
+        if (controlState is Services.Control.ControlContract.StateSuspending
+            or Services.Control.ControlContract.StateSleeping
+            or Services.Control.ControlContract.StateSwitching
+            or Services.Control.ControlContract.StateFailed
+            or Services.Control.ControlContract.StateStopped)
+        {
+            DismissWakeHint();
         }
 
         UpdateTicker();
@@ -1040,6 +1104,7 @@ public sealed class StatusViewModel : ObservableObject
             {
                 RaisePropertyChanged(nameof(SleepButtonVisible));
                 RaisePropertyChanged(nameof(SleepConfirmText));
+                RaisePropertyChanged(nameof(ReasonVisible));
             }
         }
     }

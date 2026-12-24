@@ -137,7 +137,8 @@ public sealed record BandContext(
     int? ElapsedSeconds = null,
     bool SmartAppControlBlocked = false,
     SmartAppControlState SmartAppControl = SmartAppControlState.Off,
-    string? ControlState = null);
+    string? ControlState = null,
+    bool Resuming = false);
 
 /// <summary>帯の 1 行（丸・ひとこと・理由 1 行・1 手）。</summary>
 /// <param name="Severity">丸の色。</param>
@@ -218,29 +219,45 @@ public static class BandText
     // ---- 休止と再開・GPU の切り替え（両対応版・司令官の裁定 2026-12-24） ----
     // 言葉は「休止」「再開」（詳しく書く所は「休止（VRAM を解放）」「再開（VRAM を確保）」）。
 
+    // 並び（司令官の裁定 2026-12-24 夜）＝使えます／休止の処理中…（経過 N 秒）／休止中／再開の準備中…（経過 N 秒）。
+    // 「休止しています…」と「休止中」は近すぎて見分けにくい（Astra の初見検分）ので、向かっている間は
+    // 「処理中」と言う。
+
     /// <summary>休止へ向かっている間（数秒）。秒は <see cref="WithSeconds"/> が添える。</summary>
-    public const string Suspending = "休止しています…";
+    public const string Suspending = "休止の処理中…";
 
     /// <summary>休止中。</summary>
     public const string Sleeping = "休止中";
 
-    /// <summary>休止中の理由 1 行＝何が起きていて、何が止まっているか。</summary>
+    /// <summary>
+    /// 休止中の理由 1 行（休止中ずっと出る）＝何が起きていて、読み上げがどうなり、戻すのにどれだけ掛かるか。
+    /// <b>読み分けちゃん2 を使っていない人にも当てはまる字</b>にする（「使っているときは」を前に置く）。
+    /// 「解放しました」とは言い切らない＝休止中と答えた瞬間に返り切っているかは測っていない。
+    /// </summary>
     public const string SleepingWhy =
-        "GPU のメモリを空けてあります。そのあいだ、このアプリの声での読み上げは止まります。";
+        "GPU のメモリを空けています。読み分けちゃん2 で使っているときは、十数秒ほどで代わりの声に切り替わります。"
+        + "再開には 30 秒〜1 分かかります。";
+
+    /// <summary>再開の間の名乗り。</summary>
+    public const string Resuming = "再開の準備中…";
+
+    /// <summary>再開の間の理由 1 行（「初めてのとき…数分」は、初めての起動の文＝ここでは出さない）。</summary>
+    public const string ResumingWhy = "声を読み込んでいます。再開には 30 秒〜1 分ほどかかります。";
 
     /// <summary>GPU を切り替えている間。</summary>
     public const string Switching = "GPU を切り替えています…";
 
-    /// <summary>名乗りに待っている秒を添える（<c>休止しています…（3 秒）</c>）。秒が無ければそのまま。</summary>
+    /// <summary>名乗りに経過の秒を添える（<c>休止の処理中…（経過 3 秒）</c>）。秒が無ければそのまま。</summary>
     public static string WithSeconds(string headline, int? seconds) =>
         seconds is int value && value >= 0
-            ? headline + "（" + value.ToString(CultureInfo.InvariantCulture) + PreparingSecondsTail
+            ? headline + "（経過 " + value.ToString(CultureInfo.InvariantCulture) + PreparingSecondsTail
             : headline;
 
-    public const string Ready = "発話待機中";
+    /// <summary>使えます（緑）。司令官の裁定 2026-12-24 夜＝「発話待機中」から戻した。</summary>
+    public const string Ready = "使えます";
 
     /// <summary>発話待機中（声を先に用意している間）。</summary>
-    public const string ReadyWarming = "発話待機中（声を準備しています）";
+    public const string ReadyWarming = "使えます（声を準備しています）";
 
     /// <summary>利用者が止めた（灰）。</summary>
     public const string StoppedByUser = "止まっています";
@@ -373,9 +390,13 @@ public static class BandText
             // 再開を押した直後＝子をまだ起こしていない数秒（GPU を数えている間）。ここが無いと、
             // 押した直後の帯が「止まっています」＋〔もう一度動かす〕に戻って見える。
             case Services.Control.ControlContract.StateLoading when state is ServerState.Stopped:
-                return new BandLine(
-                    BandSeverity.Neutral, PreparingWith(facts.ElapsedSeconds), null, null,
-                    BandActionKind.None);
+                return facts.Resuming
+                    ? new BandLine(
+                        BandSeverity.Neutral, WithSeconds(Resuming, facts.ElapsedSeconds), ResumingWhy, null,
+                        BandActionKind.None)
+                    : new BandLine(
+                        BandSeverity.Neutral, PreparingWith(facts.ElapsedSeconds), null, null,
+                        BandActionKind.None);
 
             case Services.Control.ControlContract.StateSleeping when state is ServerState.Stopped:
                 return new BandLine(
@@ -385,6 +406,14 @@ public static class BandText
         if (state is ServerState.Failed)
         {
             return Explain(reason, facts);
+        }
+
+        // 再開の間は、初めての起動とは別の字で名乗る（声を読み込んでいる最中まで）。
+        if (facts.Resuming && state is ServerState.Starting or ServerState.Listening && facts.Resuming)
+        {
+            return new BandLine(
+                BandSeverity.Neutral, WithSeconds(Resuming, facts.ElapsedSeconds), ResumingWhy, null,
+                BandActionKind.None);
         }
 
         return state switch
@@ -439,9 +468,11 @@ public static class BandText
     /// <param name="hostSeen">この起動で 1 度でも本体から呼ばれたか。</param>
     /// <param name="hostBusy">いま本体の読み上げが走っているか。</param>
     public static string HostLine(
-        ServerState state, bool hostFieldPresent, bool hostSeen, bool hostBusy)
+        ServerState state, bool hostFieldPresent, bool hostSeen, bool hostBusy, bool controlBusy = false)
     {
-        if (state is not (ServerState.Ready or ServerState.Warming))
+        // 休止へ向かう間・切り替えの間は出さない＝「いま…使われています」が休止の失敗に見える
+        // （Astra の初見検分）。その間に走っている 1 件は、待ってから止める物である。
+        if (controlBusy || state is not (ServerState.Ready or ServerState.Warming))
         {
             return string.Empty;
         }

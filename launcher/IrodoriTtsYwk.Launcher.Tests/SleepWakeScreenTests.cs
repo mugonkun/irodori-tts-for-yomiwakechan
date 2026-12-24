@@ -53,7 +53,7 @@ public sealed class SleepWakeScreenTests
         var line = BandText.For(
             ServerState.Ready, null, new BandContext(ControlState: ControlContract.StateSuspending, ElapsedSeconds: 3));
 
-        Assert.Equal("休止しています…（3 秒）", line.Headline);
+        Assert.Equal("休止の処理中…（経過 3 秒）", line.Headline);
         Assert.Equal(BandActionKind.None, line.Action);
         Assert.Null(line.ActionLabel);
 
@@ -61,7 +61,7 @@ public sealed class SleepWakeScreenTests
         var stopped = BandText.For(
             ServerState.Stopped, null,
             new BandContext(UserStopped: true, ControlState: ControlContract.StateSuspending, ElapsedSeconds: 4));
-        Assert.Equal("休止しています…（4 秒）", stopped.Headline);
+        Assert.Equal("休止の処理中…（経過 4 秒）", stopped.Headline);
         Assert.Equal(BandActionKind.None, stopped.Action);
     }
 
@@ -71,7 +71,7 @@ public sealed class SleepWakeScreenTests
         var line = BandText.For(
             ServerState.Listening, null, new BandContext(ControlState: ControlContract.StateSwitching, ElapsedSeconds: 12));
 
-        Assert.Equal("GPU を切り替えています…（12 秒）", line.Headline);
+        Assert.Equal("GPU を切り替えています…（経過 12 秒）", line.Headline);
         Assert.Equal(BandActionKind.None, line.Action);
     }
 
@@ -92,18 +92,38 @@ public sealed class SleepWakeScreenTests
         Assert.Equal("準備しています…（1 秒）", line.Headline);
         Assert.Equal(BandActionKind.None, line.Action);
 
+        var resuming = BandText.For(
+            ServerState.Stopped, null,
+            new BandContext(UserStopped: true, ControlState: ControlContract.StateLoading, ElapsedSeconds: 1, Resuming: true));
+        Assert.Equal("再開の準備中…（経過 1 秒）", resuming.Headline);
+        Assert.Equal("声を読み込んでいます。再開には 30 秒〜1 分ほどかかります。", resuming.Reason);
+
         var vm = Vm(out _);
         vm.ApplyState(ServerState.Ready, null);
         vm.ApplyControl(ControlContract.StateSuspending);
-        Assert.Equal("休止しています…", vm.StateText);
+        Assert.Equal("休止の処理中…", vm.StateText);
         vm.ApplyState(ServerState.Stopped, null);
         vm.ApplyControl(ControlContract.StateSleeping);
         Assert.Equal("休止中", vm.StateText);
+
+        // 休止中から読み込みへ＝再開。初めての起動の字（「初めてのとき…数分」）は出さない。
         vm.ApplyControl(ControlContract.StateLoading);
-        Assert.Equal("準備しています…", vm.StateText);
+        Assert.Equal("再開の準備中…", vm.StateText);
         Assert.True(vm.PreparingTicker.IsRunning);
-        Assert.StartsWith("準備しています…", vm.BandStateText, System.StringComparison.Ordinal);
+        Assert.StartsWith("再開の準備中…", vm.BandStateText, System.StringComparison.Ordinal);
+        Assert.Equal(BandText.ResumingWhy, vm.BandReasonText);
         Assert.False(vm.HasBandAction);
+
+        vm.ApplyState(ServerState.Starting, null);
+        Assert.StartsWith("再開の準備中…", vm.BandStateText, System.StringComparison.Ordinal);
+        vm.ApplyState(ServerState.Listening, null);
+        Assert.StartsWith("再開の準備中…", vm.BandStateText, System.StringComparison.Ordinal);
+        Assert.Equal(BandText.ResumingWhy, vm.BandReasonText);
+        Assert.DoesNotContain("初めて", vm.BandReasonText, System.StringComparison.Ordinal);
+
+        vm.ApplyState(ServerState.Ready, null);
+        vm.ApplyControl(ControlContract.StateReady);
+        Assert.Equal("使えます", vm.BandStateText);
     }
 
     [Fact]
@@ -192,13 +212,13 @@ public sealed class SleepWakeScreenTests
         vm.ApplyControl(ControlContract.StateSuspending);
         Assert.False(vm.SleepConfirmOpen);
         Assert.False(vm.SleepButtonVisible);
-        Assert.StartsWith("休止しています…", vm.BandStateText, System.StringComparison.Ordinal);
+        Assert.StartsWith("休止の処理中…", vm.BandStateText, System.StringComparison.Ordinal);
         Assert.False(vm.HasBandAction);
         Assert.True(vm.PreparingTicker.IsRunning);
 
         vm.ApplyState(ServerState.Stopped, null);
         Assert.True(vm.PreparingTicker.IsRunning);
-        Assert.StartsWith("休止しています…", vm.BandStateText, System.StringComparison.Ordinal);
+        Assert.StartsWith("休止の処理中…", vm.BandStateText, System.StringComparison.Ordinal);
 
         vm.ApplyControl(ControlContract.StateSleeping);
         Assert.False(vm.PreparingTicker.IsRunning);
@@ -233,7 +253,64 @@ public sealed class SleepWakeScreenTests
             new OsGpuMemoryRow("0x1", "GPU", 4_400_000_000, null, null),
             new OsGpuMemoryRow("0x2", "GPU", 100_000_000, null, null),
         ]);
-        Assert.Contains("約 4.5 GB", line, System.StringComparison.Ordinal);
+        Assert.Equal("GPU のメモリを約 4.5 GB 空けます。再開には 30 秒〜1 分かかります。", line);
+        Assert.Contains("別の声で読みます", UiStrings.SleepConfirmEstimate, System.StringComparison.Ordinal);
+        Assert.StartsWith("読み分けちゃん2 で使っているときは", UiStrings.SleepConfirmEstimate, System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 確かめをひらいている間は理由の1行が同じ場所を譲る()
+    {
+        var vm = Vm(out _);
+        vm.ApplyState(ServerState.Ready, null);
+        vm.ApplyRuntimeStamp("動かすための一式が新しくなっています。");
+        Assert.True(vm.HasBandReason);
+        Assert.True(vm.ReasonVisible);
+
+        vm.OpenSleepConfirm();
+        Assert.False(vm.ReasonVisible);
+        vm.SleepConfirmOpen = false;
+        Assert.True(vm.ReasonVisible);
+    }
+
+    [Fact]
+    public void 再開の案内は使える間だけ出て呼ばれ始めたら消える()
+    {
+        var vm = Vm(out _);
+        vm.ShowWakeHint();
+        Assert.False(vm.WakeHintVisible); // まだ使える状態ではない
+
+        vm.ApplyState(ServerState.Ready, null);
+        vm.ShowWakeHint();
+        Assert.True(vm.WakeHintVisible);
+
+        vm.ApplyHost(fieldPresent: true, busy: false);
+        Assert.True(vm.WakeHintVisible);
+        vm.ApplyHost(fieldPresent: true, busy: true); // 読み分けちゃん2 がまた呼び始めた
+        Assert.False(vm.WakeHintVisible);
+
+        vm.ShowWakeHint();
+        vm.DismissWakeHint(); // ［×］
+        Assert.False(vm.WakeHintVisible);
+
+        vm.ShowWakeHint();
+        vm.ApplyControl(ControlContract.StateSuspending);
+        Assert.False(vm.WakeHintVisible);
+    }
+
+    [Fact]
+    public void 休止へ向かう間は使われていますと出さない()
+    {
+        Assert.Equal(string.Empty, BandText.HostLine(ServerState.Ready, true, true, true, controlBusy: true));
+        Assert.Equal(BandText.HostBusy, BandText.HostLine(ServerState.Ready, true, true, true));
+
+        var vm = Vm(out _);
+        vm.ApplyState(ServerState.Ready, null);
+        vm.ApplyHost(fieldPresent: true, busy: true);
+        Assert.Equal(BandText.HostBusy, vm.BandHostText);
+        vm.ApplyControl(ControlContract.StateSuspending);
+        Assert.True(vm.IsControlBusy);
+        Assert.Equal(string.Empty, vm.BandHostText);
     }
 
     [Fact]
