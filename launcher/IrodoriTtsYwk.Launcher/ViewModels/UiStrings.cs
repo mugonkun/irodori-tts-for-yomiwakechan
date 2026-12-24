@@ -85,6 +85,66 @@ public static class UiStrings
     /// <summary>準備へ進む 1 手（旧「取得へ進む」）。</summary>
     public const string StatusAcquireButton = "はじめの準備をする";
 
+    // ---- 使う GPU（両対応版・司令官の号令 2026-12-24＝「ユーザーがUI上で選択可能」） ----
+    // 板は名前で言う（CUDA／ROCm は出さない）。選んだだけでは切り替えず、別に〔切り替える〕を押す。
+
+    /// <summary>設定の見出し。</summary>
+    public const string GpuPickerLabel = "使う GPU";
+
+    /// <summary>いま使っている板の 1 行（{0}＝板の名前）。</summary>
+    public const string GpuPickerCurrentFormat = "いま使っている GPU：{0}";
+
+    /// <summary>板がまだ判らない回。</summary>
+    public const string GpuPickerUnknown = "いま使っている GPU：（まだ調べていません）";
+
+    public const string GpuPickerSwitchButton = "切り替える";
+
+    /// <summary>部品の取得が要る板を選んでいる回の釦。</summary>
+    public const string GpuPickerAcquireButton = "準備して切り替える";
+
+    public const string GpuPickerRefreshButton = "調べなおす";
+
+    /// <summary>押す前の目安（残りの秒数や割合は約束しない）。</summary>
+    public const string GpuPickerNote =
+        "切り替えには 30 秒〜1 分かかります。そのあいだ、このアプリの声での読み上げは止まります。"
+        + "ゲームや画面表示に使う GPU とは別の方を選ぶと、メモリを取り合いません。";
+
+    /// <summary>確かめていない世代の板の添え書き。</summary>
+    public const string GpuPickerUnverifiedSuffix = "　— 動作は未確認";
+
+    /// <summary>部品を取得すれば使える板の添え書き。</summary>
+    public const string GpuPickerNeedsAcquisitionSuffix = "　— はじめに、動かすための一式の取得が要ります";
+
+    public const string GpuPickerUnusable = "この GPU は使えません。";
+
+    public const string GpuPickerListFailed = "GPU を調べられませんでした。";
+
+    /// <summary>切り替えを始めた回（{0}＝板の名前）。</summary>
+    public const string GpuPickerSwitchingFormat = "「{0}」へ切り替えています。";
+
+    /// <summary>切り替えが済んだ回。</summary>
+    public const string GpuPickerSwitched = "切り替えました。";
+
+    /// <summary>切り替えられなかった回（理由は上の帯に出る。前の GPU を選んで〔切り替える〕で戻せる）。</summary>
+    public const string GpuPickerSwitchFailed =
+        "切り替えられませんでした。理由は上の帯に出ています。前の GPU を選んで「切り替える」を押すと戻せます。";
+
+    /// <summary>ほかの操作が進んでいて始められなかった回。</summary>
+    public const string GpuPickerBusy = "別の操作が進んでいます。終わってから、もう一度押してください。";
+
+    /// <summary>もうその板だった回。</summary>
+    public const string GpuPickerAlready = "もう、その GPU を使っています。";
+
+    /// <summary>休止中・停止中に選んだ回＝次に動かす時から使う。</summary>
+    public const string GpuPickerSavedFormat = "次に動かす時から「{0}」を使います。";
+
+    /// <summary>部品の取得へ進む回（{0}＝板の名前）。</summary>
+    public const string GpuPickerAcquiringFormat = "「{0}」を動かすための一式を取得します。";
+
+    /// <summary>はじめの準備で、初めに選んである板の理由（{0}＝板の名前）。</summary>
+    public const string WizardDefaultGpuFormat =
+        "ゲームや画面表示と取り合いにくい GPU（{0}）を初めに選んであります。設定の「使う GPU」で、あとから変えられます。";
+
     // ---- 休止と再開（両対応版・司令官の裁定 2026-12-24＝言葉は「休止」「再開」） ----
 
     /// <summary>帯の右の 1 手＝休止（押すと、その場で 1 段ひらいて確かめる）。</summary>

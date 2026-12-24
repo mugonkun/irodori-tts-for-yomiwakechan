@@ -253,6 +253,9 @@ public sealed class MainViewModel : ObservableObject
 
     public AboutViewModel About { get; }
 
+    /// <summary>設定の「使う GPU」（両対応版）。一覧と切り替えの手は主窓が差す。</summary>
+    public GpuPickerViewModel GpuPicker { get; } = new();
+
     /// <summary>初回取得を通していないか（窓が開いた直後にウィザードを出す判断）。</summary>
     public bool NeedsFirstRun => !_settings.FirstRunCompleted;
 
@@ -456,6 +459,13 @@ public sealed class MainViewModel : ObservableObject
                 .ConfigureAwait(false);
         };
 
+        // はじめに選んでおく板（両対応版）＝制御の口の一覧に、司令官の決まりを当てる。
+        vm.DefaultGpuAsync = static async token =>
+            AppServices.Control is { } control
+                ? Services.Control.GpuCatalog.DefaultChoice(
+                    await control.EntriesAsync(refresh: true, token).ConfigureAwait(true))
+                : null;
+
         return vm;
     }
 
@@ -608,7 +618,19 @@ public sealed class MainViewModel : ObservableObject
 
                 // 焼くのは「いま解決した個体」＝保存した UUID が居ればそれ、
                 // まだ 1 度も選んでいなければ列挙の先頭（＝番号 0 で起こす個体）。
+                // **綴りをまだ覚えていないが、名前は決めてある回**（両対応版＝はじめの準備や設定の
+                // 「使う GPU」が、部品を取得する前に板を名前で決めた回）は、その名前の板を先に探す。
+                // 無ければ今までどおり列挙の先頭。
+                var named = string.IsNullOrWhiteSpace(_settings.GpuUuid)
+                    ? GpuResolver.FindSameNamed(gpus.Gpus, _settings.GpuName)
+                    : null;
+                if (named is not null)
+                {
+                    gpuIndex = named.Index;
+                }
+
                 resolvedGpu = GpuResolver.Find(gpus.Gpus, _settings.GpuUuid)
+                    ?? named
                     ?? (string.IsNullOrWhiteSpace(_settings.GpuUuid) ? gpus.Gpus.FirstOrDefault() : null);
 
                 // **覚えてある綴りが見つからない回は、同じ名前の板がちょうど 1 枚ならそれを採る**

@@ -97,7 +97,7 @@ public sealed class WindowControlHost : IControlHost
         var adapters = await Task.Run(_adapters.Adapters, cancellationToken).ConfigureAwait(false);
 
         return GpuCatalog.Build(
-            runtimes, adapters, settings.GpuUuid, AppServices.Control?.Tracker.CurrentGpu);
+            runtimes, adapters, settings.GpuUuid, AppServices.Control?.Tracker.CurrentGpu, PrimaryDisplay.Read());
     }
 
     public Task ApplySelectionAsync(GpuEntry gpu)

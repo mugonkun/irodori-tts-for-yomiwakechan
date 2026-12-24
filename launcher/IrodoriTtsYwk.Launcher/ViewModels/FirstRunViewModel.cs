@@ -302,10 +302,33 @@ public sealed class FirstRunViewModel : ObservableObject
         // ⑴ まだ誰も選んでいない（本当の初回）⑵ その選択がこのドライバの下限に届かない、
         // の 2 つだけである。⑵ で替えた回は「アプリが決めた」に戻す（＝理由つきの 1 行が出る
         // ＝<see cref="DecisionLineFor"/> の cu126 の枝が「ドライバの版が 580.00 未満のため」と名乗る）。
+        // **はじめに選んでおく GPU**（両対応版・司令官の裁定 2026-12-24）＝RTX 用と Radeon 用の両方が
+        // 選べる機体でだけ、板の決まり（<see cref="Services.Control.GpuCatalog.DefaultChoice"/>）を聞く。
+        // 片方しか選べない機体は、今までどおり（聞かない）。
+        _defaultGpu = null;
+        if (!_variantChosen && DefaultGpuAsync is { } pickGpu && OffersBothFamilies(VariantChoices))
+        {
+            try
+            {
+                _defaultGpu = await pickGpu(cancellationToken).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+#pragma warning disable CA1031 // 板を数えられなくても、はじめの準備は止めない（今までの勧めに落ちる）
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                _defaultGpu = null;
+            }
+        }
+
         var belowMinimum = VariantRecommendation.IsBelowMinimum(_variant, _probe.DriverVersion);
         if (!_variantChosen || belowMinimum)
         {
-            var recommended = VariantRecommendation.Recommend(VariantChoices, _probe);
+            var recommended = VariantForGpu(_defaultGpu, VariantChoices, _probe)
+                ?? VariantRecommendation.Recommend(VariantChoices, _probe);
             if (VariantChoices.Contains(recommended, StringComparer.Ordinal)
                 && !string.Equals(recommended, _variant, StringComparison.Ordinal))
             {
@@ -320,6 +343,67 @@ public sealed class FirstRunViewModel : ObservableObject
 
         UpdateVariantNotes();
     }
+
+    /// <summary>
+    /// はじめに選んでおく板を決める手（主窓が差す・両対応版）。null＝聞かない（今までの勧めだけ）。
+    /// </summary>
+    public Func<CancellationToken, Task<Services.Control.GpuEntry?>>? DefaultGpuAsync { get; set; }
+
+    /// <summary>決まりで選ばれた板（聞いていない・決まらなかった回は null）。</summary>
+    private Services.Control.GpuEntry? _defaultGpu;
+
+    /// <summary>RTX 用（cu130／cu126）と Radeon 用（rocm-*）の両方が選べるか（<b>純関数</b>）。</summary>
+    public static bool OffersBothFamilies(IReadOnlyList<string> choices)
+    {
+        ArgumentNullException.ThrowIfNull(choices);
+        return choices.Any(static v => RuntimeVariants.IsCuda(v)) && choices.Any(static v => RuntimeVariants.IsRocm(v));
+    }
+
+    /// <summary>
+    /// その板を動かす動かし方（<b>純関数</b>）。板が無い・一覧に合う物が無い回は null（＝今までの勧めへ）。
+    /// NVIDIA の板＝ドライバの版で cu130／cu126 を選ぶ。AMD の板＝Radeon 用。
+    /// </summary>
+    public static string? VariantForGpu(
+        Services.Control.GpuEntry? gpu, IReadOnlyList<string> choices, DriverProbe probe)
+    {
+        ArgumentNullException.ThrowIfNull(choices);
+        ArgumentNullException.ThrowIfNull(probe);
+        if (gpu is null)
+        {
+            return null;
+        }
+
+        if (gpu.Vendor == "amd")
+        {
+            return choices.FirstOrDefault(static v => RuntimeVariants.IsRocm(v));
+        }
+
+        if (gpu.Vendor != "nvidia")
+        {
+            return null;
+        }
+
+        var cuda = choices.Where(static v => RuntimeVariants.IsCuda(v)).ToArray();
+        if (cuda.Length == 0)
+        {
+            return null;
+        }
+
+        // ドライバの版が読めていない回は、板が名乗る版（NVIDIA の道具が読んだ物）を足す。
+        var withDriver = string.IsNullOrWhiteSpace(probe.DriverVersion) && !string.IsNullOrWhiteSpace(gpu.DriverVersion)
+            ? probe with { DriverVersion = gpu.DriverVersion }
+            : probe;
+        return VariantRecommendation.Recommend(cuda, withDriver);
+    }
+
+    /// <summary>
+    /// 決まりで選ばれた板が、いま選んである動かし方の板か（＝その板を設定に覚えてよいか）。
+    /// </summary>
+    private bool DefaultGpuMatchesVariant() =>
+        _defaultGpu is { } gpu
+        && (gpu.Vendor == "amd"
+            ? RuntimeVariants.IsRocm(_variant)
+            : gpu.Vendor == "nvidia" && RuntimeVariants.IsCuda(_variant));
 
     /// <summary>
     /// <b>設定に残っている動かし方が「利用者の明示の選択」か</b>（<b>純関数</b>・決裁 135 ⑵）。
@@ -1464,6 +1548,18 @@ public sealed class FirstRunViewModel : ObservableObject
                 // 1 度も走らず、Radeon 版に暖機の既定 ON が届かない・cpu に替えても GPU の
                 // UUID／名が残る、という穴が開く（綴りが同じ回は何もしない＝利用者の意思を消さない）。
                 Services.Settings.SettingsDefaults.ApplyVariant(_settings, _variant);
+
+                // **決まりで選んだ板を覚える**（両対応版）＝同じ実行系で動く板が 2 枚在る機体でも、
+                // 決まりの板を掴む。利用者が動かし方を選び直した回は、その動かし方の板に任せる。
+                if (DefaultGpuMatchesVariant())
+                {
+                    _settings.GpuUuid = _defaultGpu!.Uuid;
+                    _settings.GpuName = _defaultGpu.Name;
+                    Record(string.Format(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        UiStrings.WizardDefaultGpuFormat,
+                        _defaultGpu.Name));
+                }
 
                 // **選んだのが誰かも檔に残す**（是正・検分）＝古い檔の推測は書き戻さない。
                 _settings.VariantChosenByUser = _variantChosenByUser;

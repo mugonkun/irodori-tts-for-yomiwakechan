@@ -133,7 +133,25 @@ public sealed class ControlCoordinator
     // ---- 頼む口 -------------------------------------------------------------
 
     /// <summary><c>POST /ywk/gpu/select</c>。</summary>
-    public async Task<ControlReply> SelectAsync(string id, int drainSeconds, CancellationToken cancellationToken)
+    public Task<ControlReply> SelectAsync(string id, int drainSeconds, CancellationToken cancellationToken) =>
+        SelectAsync(id, drainSeconds, ControlContract.ByApi, cancellationToken);
+
+    /// <summary>
+    /// 一覧をランチャの画面へ渡す（設定の「使う GPU」）。口の <c>GET /ywk/gpus</c> と同じ物・同じ印。
+    /// </summary>
+    public async Task<IReadOnlyList<GpuEntry>> EntriesAsync(bool refresh, CancellationToken cancellationToken)
+    {
+        SyncSelected();
+        var gpus = await LoadGpusAsync(refresh && Tracker.Operation is null, cancellationToken).ConfigureAwait(false);
+        return Mark(gpus);
+    }
+
+    /// <param name="id">一覧の id。</param>
+    /// <param name="drainSeconds">走っている合成を待つ上限（秒）。</param>
+    /// <param name="origin">誰が頼んだか（口＝<c>api</c>・ランチャの画面＝<c>launcher_ui</c>）。</param>
+    /// <param name="cancellationToken">一覧の読みの取消。</param>
+    public async Task<ControlReply> SelectAsync(
+        string id, int drainSeconds, string origin, CancellationToken cancellationToken)
     {
         if (Tracker.Operation is { } running)
         {
@@ -182,7 +200,7 @@ public sealed class ControlCoordinator
         }
 
         if (!Tracker.TryBegin(
-                ControlContract.KindSwitch, gpu.Id, ControlContract.PhaseDraining, out var operation))
+                ControlContract.KindSwitch, gpu.Id, ControlContract.PhaseDraining, out var operation, origin))
         {
             return Busy(operation);
         }

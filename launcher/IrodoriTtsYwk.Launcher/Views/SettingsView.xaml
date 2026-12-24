@@ -107,6 +107,49 @@
                   IsChecked="{Binding WarmupOnStart, Mode=TwoWay}" />
         <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsWarmupNote}" />
 
+        <!--
+          使う GPU（両対応版・司令官の号令 2026-12-24）。この画面の DataContext は SettingsViewModel なので、
+          窓まで登って主 ViewModel の GpuPicker を取る（起動／停止の釦と同じ束縛の形）。
+          **1 枚だけの人には選ぶ欄を出さず、名前だけ**。選んだだけでは切り替えず、〔切り替える〕を押す。
+          使えない板も理由つきで並び、選べない（IsEnabled）。
+        -->
+        <TextBlock Text="{x:Static vm:UiStrings.GpuPickerLabel}" Style="{StaticResource Head}" />
+        <TextBlock AutomationProperties.AutomationId="SettingsGpuPickerCurrentText"
+                   Text="{Binding DataContext.GpuPicker.CurrentText, Mode=OneWay,
+                                  RelativeSource={RelativeSource AncestorType=Window}}" />
+        <DockPanel Margin="0,6,0,0"
+                   Visibility="{Binding DataContext.GpuPicker.HasList,
+                                        RelativeSource={RelativeSource AncestorType=Window},
+                                        Converter={StaticResource BoolToVis}}">
+          <Button DockPanel.Dock="Right" Padding="12,3" Margin="8,0,0,0"
+                  AutomationProperties.AutomationId="SettingsGpuPickerSwitchButton"
+                  Content="{Binding DataContext.GpuPicker.SwitchText, Mode=OneWay,
+                                    RelativeSource={RelativeSource AncestorType=Window}}"
+                  Command="{Binding DataContext.GpuPicker.SwitchCommand,
+                                    RelativeSource={RelativeSource AncestorType=Window}}" />
+          <ComboBox AutomationProperties.AutomationId="SettingsGpuPickerCombo"
+                    ItemsSource="{Binding DataContext.GpuPicker.Rows,
+                                          RelativeSource={RelativeSource AncestorType=Window}}"
+                    SelectedItem="{Binding DataContext.GpuPicker.Selected, Mode=TwoWay,
+                                           RelativeSource={RelativeSource AncestorType=Window}}"
+                    DisplayMemberPath="Label">
+            <ComboBox.ItemContainerStyle>
+              <Style TargetType="ComboBoxItem">
+                <Setter Property="IsEnabled" Value="{Binding Selectable}" />
+              </Style>
+            </ComboBox.ItemContainerStyle>
+          </ComboBox>
+        </DockPanel>
+        <TextBlock Style="{StaticResource Note}"
+                   AutomationProperties.AutomationId="SettingsGpuPickerMessageText"
+                   Text="{Binding DataContext.GpuPicker.Message, Mode=OneWay,
+                                  RelativeSource={RelativeSource AncestorType=Window}}" />
+        <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.GpuPickerNote}"
+                   AutomationProperties.AutomationId="SettingsGpuPickerNoteText"
+                   Visibility="{Binding DataContext.GpuPicker.HasChoice,
+                                        RelativeSource={RelativeSource AncestorType=Window},
+                                        Converter={StaticResource BoolToVis}}" />
+
         <TextBlock Text="{x:Static vm:UiStrings.SettingsVoicesDirLabel}" Style="{StaticResource Head}" />
         <DockPanel>
           <Button DockPanel.Dock="Right" Content="{x:Static vm:UiStrings.SettingsOpenFolderButton}"

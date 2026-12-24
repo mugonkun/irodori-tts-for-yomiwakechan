@@ -74,10 +74,16 @@ public static class GpuCatalog
         IReadOnlyList<ProbedRuntime> runtimes,
         IReadOnlyList<GpuAdapterInfo> adapters,
         string? selectedUuid,
-        string? currentId)
+        string? currentId,
+        (uint VendorId, uint DeviceId)? primaryDisplay = null)
     {
         ArgumentNullException.ThrowIfNull(runtimes);
         ArgumentNullException.ThrowIfNull(adapters);
+
+        bool OnPrimary(GpuAdapterInfo? adapter) =>
+            adapter is not null && primaryDisplay is { } primary
+            && adapter.VendorId != 0
+            && adapter.VendorId == primary.VendorId && adapter.DeviceId == primary.DeviceId;
 
         var entries = new List<GpuEntry>();
         var unclaimed = adapters.ToList();
@@ -133,6 +139,7 @@ public static class GpuCatalog
                     Uuid = gpu.Uuid,
                     Variant = runtime.Variant,
                     PciBusId = gpu.PciBusId,
+                    OnPrimaryDisplay = OnPrimary(adapter),
                 });
             }
         }
@@ -153,6 +160,16 @@ public static class GpuCatalog
 
             var vendor = VendorName(adapter.VendorId);
             var (code, reason) = WhyUnusable(vendor, runtimes);
+
+            // **Radeon 用の部品は、いまは gfx1151 の系統の分しか無い**＝部品をまだ入れていない機体で、
+            // 用意の無い世代の Radeon を「取得すれば使える」と見せない（1.4 GiB 落としてから断る形を作らない）。
+            if (code == ControlContract.GpuRuntimeNotInstalled && vendor == "amd"
+                && !RocmLedgerDeviceIds.Contains(adapter.DeviceId))
+            {
+                code = ControlContract.GpuUnsupportedGeneration;
+                reason = "この世代の Radeon は、まだ用意が在りません。";
+            }
+
             entries.Add(new GpuEntry(
                 IdForAdapter(adapter, ordinal),
                 adapter.Name,
@@ -167,7 +184,10 @@ public static class GpuCatalog
                 Current: false,
                 Selected: false,
                 DriverVersion: null,
-                Arch: null));
+                Arch: null)
+            {
+                OnPrimaryDisplay = OnPrimary(adapter),
+            });
         }
 
         var selectedId = string.IsNullOrWhiteSpace(selectedUuid) ? null : IdForUuid(selectedUuid);
@@ -178,6 +198,53 @@ public static class GpuCatalog
             .ThenBy(static e => e.Name, StringComparer.Ordinal)
             .ThenBy(static e => e.Id, StringComparer.Ordinal)
             .ToList();
+    }
+
+    /// <summary>
+    /// いまの Radeon 用の部品（<c>rocm-gfx1151</c> の台帳）で動く板の PCI のデバイス番号。
+    /// 配布版が実機で確かめたのは Radeon 8060S（<c>0x1586</c>）だけである。
+    /// </summary>
+    public static readonly uint[] RocmLedgerDeviceIds = [0x1586];
+
+    /// <summary>これ以上の VRAM の板を「はじめの選び」の候補にする（司令官の裁定＝6GB 以上）。</summary>
+    /// <remarks>「6 GB」の板は、Windows の数え方で 6 GiB にわずかに届かないことがある＝5.5 GiB を境にする。</remarks>
+    public const long DefaultChoiceMinimumBytes = 5_632L * 1024 * 1024;
+
+    /// <summary>
+    /// <b>はじめに選んでおく GPU</b>（<b>純関数</b>・司令官の裁定 2026-12-24 夜）。
+    /// <para>
+    /// 司令官の言葉（逐語）＝「VRAMが6GB以上のもので、もっともVRAMが少ないもの。／同一条件ならば
+    /// メインモニタと繋げられてないもの。／それでも同一条件が残るなら、どちらでもよい。」
+    /// メーカーや実行系（CUDA／ROCm）では選ばない。
+    /// </para>
+    /// <para>
+    /// 候補＝使える板と、部品を取得すれば使える板（はじめの準備の時点では、部品はまだ 1 つも無い）。
+    /// 統合メモリの板は、割り当ての数字をそのまま VRAM として数える（決まりに但し書きは無い）。
+    /// 6GB 以上の候補が 1 枚も無い回は、候補の中で VRAM がいちばん多い物。
+    /// 3 つ目（どちらでもよい）は、回ごとに揺れないよう<b>一覧の並びの先</b>の物にする。
+    /// </para>
+    /// </summary>
+    public static GpuEntry? DefaultChoice(IReadOnlyList<GpuEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        var candidates = entries
+            .Where(static e => e.Usable || e.ReasonCode == ControlContract.GpuRuntimeNotInstalled)
+            .ToList();
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        var roomy = candidates.Where(static e => e.VramTotal is long bytes && bytes >= DefaultChoiceMinimumBytes).ToList();
+        if (roomy.Count == 0)
+        {
+            // 決まりの外＝6GB 以上が 1 枚も無い。いちばん多い物（同じなら一覧の先）。
+            return candidates.OrderByDescending(static e => e.VramTotal ?? 0).First();
+        }
+
+        var least = roomy.Min(static e => e.VramTotal!.Value);
+        var tied = roomy.Where(e => e.VramTotal == least).ToList();
+        return tied.FirstOrDefault(static e => !e.OnPrimaryDisplay) ?? tied[0];
     }
 
     /// <summary>使えない理由（<b>純関数</b>）。</summary>

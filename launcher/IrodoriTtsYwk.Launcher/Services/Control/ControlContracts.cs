@@ -178,6 +178,9 @@ public sealed record GpuEntry(
 
     /// <summary>並べ順の鍵（PCI のバス番号）。</summary>
     [JsonIgnore] public string? PciBusId { get; init; }
+
+    /// <summary>メインモニタが繋がっている板か（はじめに選んでおく GPU の決まりの 2 つ目）。判らなければ偽。</summary>
+    [JsonIgnore] public bool OnPrimaryDisplay { get; init; }
 }
 
 /// <summary><c>GET /ywk/gpus</c> の応答。</summary>

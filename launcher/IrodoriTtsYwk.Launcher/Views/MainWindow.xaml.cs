@@ -204,6 +204,10 @@ public partial class MainWindow : Window
         _model.Status.SleepAction = RequestSleepAsync;
         _model.Status.ApplyControl(tracker.State);
 
+        // 設定の「使う GPU」＝一覧も切り替えも、制御の口と同じ 1 本を通る。
+        _model.GpuPicker.Attach(coordinator.EntriesAsync, SwitchGpuAsync);
+        _ = RefreshGpuPickerAsync(refresh: false);
+
         if (!server.TryStart(Services.Control.ControlContract.DefaultPort, out _))
         {
             _model.AppendLog(
@@ -232,6 +236,13 @@ public partial class MainWindow : Window
 
             var state = control.Tracker.State;
             _model.Status.ApplyControl(state);
+            _model.GpuPicker.ApplyControl(state, control.Tracker.CurrentGpu, control.Tracker.SelectedGpu);
+
+            // 切り替えが済んだ・落ちた回は、一覧の印（いまの板）を読み直す（数え直しはしない）。
+            if (_lastControlState == Services.Control.ControlContract.StateSwitching && state != _lastControlState)
+            {
+                _ = RefreshGpuPickerAsync(refresh: false);
+            }
 
             // 再開が済んだ回にだけ、読み分けちゃん2 の側の事を 1 行（このアプリの字では約束しない）。
             if (_wakeRequestedHere
@@ -281,6 +292,136 @@ public partial class MainWindow : Window
 
         _wakeRequestedHere = true;
         _model.AppendLog("再開します。声を読み込みなおします。");
+    }
+
+    private async System.Threading.Tasks.Task RefreshGpuPickerAsync(bool refresh)
+    {
+        try
+        {
+            await _model.GpuPicker.RefreshAsync(refresh).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _model.AppendLog("GPU の一覧を読めませんでした：" + Mvvm.AsyncRelayCommand.Describe(ex));
+        }
+    }
+
+    /// <summary>
+    /// 設定の〔切り替える〕。返りは画面に出す 1 行。
+    /// <para>
+    /// 動かすための一式がもう在る板＝制御の口と同じ切り替え（止めてから起こす）。
+    /// まだ無い板＝設定をその板に書き換え、いまの読み上げを止めて、はじめの準備（取得）を開く。
+    /// 取得が済めば、はじめの準備が最後に起こして確かめる。
+    /// </para>
+    /// </summary>
+    private async System.Threading.Tasks.Task<string?> SwitchGpuAsync(GpuPickRow row)
+    {
+        if (AppServices.Control is not { } control)
+        {
+            return null;
+        }
+
+        var name = row.Entry.Name;
+        if (row.NeedsAcquisition)
+        {
+            return await AcquireForGpuAsync(row).ConfigureAwait(true);
+        }
+
+        var reply = await control
+            .SelectAsync(
+                row.Id, ScreenDrainSeconds, Services.Control.ControlContract.ByLauncherUi,
+                System.Threading.CancellationToken.None)
+            .ConfigureAwait(true);
+
+        switch (reply.Body)
+        {
+            case Services.Control.ControlAccepted { Operation: not null }:
+                _model.AppendLog("GPU を切り替えます（" + name + "）。");
+                return string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerSwitchingFormat, name);
+
+            case Services.Control.ControlAccepted { Changed: true }:
+                return string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerSavedFormat, name);
+
+            case Services.Control.ControlAccepted:
+                return UiStrings.GpuPickerAlready;
+
+            case Services.Control.ControlErrorResponse { Error.Code: Services.Control.ControlContract.ErrorBusy }:
+                return UiStrings.GpuPickerBusy;
+
+            case Services.Control.ControlErrorResponse error:
+                return error.Error.Message;
+
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>動かすための一式がまだ無い板へ切り替える＝設定を書き換えて、取得を開く。</summary>
+    private async System.Threading.Tasks.Task<string?> AcquireForGpuAsync(GpuPickRow row)
+    {
+        var entry = row.Entry;
+        var paths = AppServices.Paths;
+        var settings = AppServices.Settings;
+
+        string variant;
+        string? driverVersion = null;
+        string? uuid = null;
+
+        if (entry.Vendor == "nvidia")
+        {
+            // 綴りとドライバの版は、動かすための一式が無くても NVIDIA の道具で読める。
+            if (AppServices.GpuEnumerator is { } enumerator)
+            {
+                try
+                {
+                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(6));
+                    var found = await enumerator
+                        .EnumerateAsync(new GpuEnumerationRequest(null, TimeSpan.FromSeconds(5)), cts.Token)
+                        .ConfigureAwait(true);
+                    driverVersion = Services.Gpu.GpuEnumerator.DriverVersionOf(found.Gpus);
+                    uuid = GpuResolver.FindSameNamed(found.Gpus, entry.Name)?.Uuid;
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+
+            var cuda = AppServices.RuntimeChoices(paths.LedgerDir)
+                .Where(static v => RuntimeVariants.IsCuda(v))
+                .ToArray();
+            if (cuda.Length == 0)
+            {
+                return UiStrings.GpuPickerUnusable;
+            }
+
+            variant = Services.Gpu.VariantRecommendation.Recommend(
+                cuda, new Services.Gpu.DriverProbe(driverVersion, 1, Probed: true));
+        }
+        else
+        {
+            variant = RuntimeVariants.RocmGfx1151;
+        }
+
+        // いまの読み上げを止める（画面から止めた扱い＝取得が済めば、はじめの準備が起こす）。
+        await _model.StopServerAsync().ConfigureAwait(true);
+
+        Services.Settings.SettingsDefaults.ApplyVariant(settings, variant);
+        settings.VariantChosenByUser = true;
+        settings.GpuUuid = uuid;
+        settings.GpuName = entry.Name;
+        AppServices.SaveSettings();
+        _model.ReapplySettings();
+
+        var line = string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerAcquiringFormat, entry.Name);
+        _model.AppendLog(line);
+
+        // その場では開かない（釦の手の途中で ShowDialog を回さない）。
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            ShowFirstRun(line, variant, driverVersion);
+            _ = RefreshGpuPickerAsync(refresh: true);
+        });
+        return line;
     }
 
     private void OnSleepClick(object sender, RoutedEventArgs e) => _model.Status.OpenSleepConfirm();
