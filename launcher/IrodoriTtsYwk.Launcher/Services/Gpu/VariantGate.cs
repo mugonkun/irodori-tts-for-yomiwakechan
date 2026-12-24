@@ -81,6 +81,13 @@ public static class VariantGate
         RuntimeVariants.Cu130,
         RuntimeVariants.Cu126,
         RuntimeVariants.RocmGfx1151,
+
+        // 試作の世代（RX 7000／9000）＝台帳が在れば「入っている動かし方」として数える。
+        "rocm-gfx1100",
+        "rocm-gfx1101",
+        "rocm-gfx1102",
+        "rocm-gfx1200",
+        "rocm-gfx1201",
         RuntimeVariants.Cpu,
     ];
 

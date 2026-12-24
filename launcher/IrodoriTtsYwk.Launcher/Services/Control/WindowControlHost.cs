@@ -161,7 +161,9 @@ public sealed class WindowControlHost : IControlHost
     }
 
     /// <summary>同じ実行系の仲間か（cu130 と cu126 はどちらも CUDA＝利用者の選んだ方を動かさない）。</summary>
+    /// <remarks>Radeon は世代ごとに一式が違う＝Radeon どうしは綴りが同じ回だけ「同じ」。</remarks>
     private static bool SameRuntime(string left, string right) =>
-        RuntimeVariants.IsRocm(left) == RuntimeVariants.IsRocm(right)
-        && RuntimeVariants.IsCpu(left) == RuntimeVariants.IsCpu(right);
+        RuntimeVariants.IsRocm(left) || RuntimeVariants.IsRocm(right)
+            ? string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase)
+            : RuntimeVariants.IsCpu(left) == RuntimeVariants.IsCpu(right);
 }

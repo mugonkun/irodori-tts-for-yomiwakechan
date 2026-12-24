@@ -152,12 +152,88 @@ public sealed class GpuPickerTests
             [
                 new GpuAdapterInfo("0x2", "AMD Radeon(TM) 8060S Graphics", 64 * GiB, GpuCatalog.VendorAmd, 0x1586, 2, 0xC1),
                 new GpuAdapterInfo("0x3", "AMD Radeon RX 7900 XTX", 24 * GiB, GpuCatalog.VendorAmd, 0x744C, 3, 0xC8),
+                new GpuAdapterInfo("0x4", "AMD Radeon RX 6800 XT", 16 * GiB, GpuCatalog.VendorAmd, 0x73BF, 4, 0xC1),
             ],
             null,
             null);
 
-        Assert.Equal(ControlContract.GpuRuntimeNotInstalled, list.Single(g => g.Name.Contains("8060S", StringComparison.Ordinal)).ReasonCode);
-        Assert.Equal(ControlContract.GpuUnsupportedGeneration, list.Single(g => g.Name.Contains("7900", StringComparison.Ordinal)).ReasonCode);
+        // 確かめた世代（8060S）＝取得すれば使える・確かめてある。
+        var strix = list.Single(g => g.Name.Contains("8060S", StringComparison.Ordinal));
+        Assert.Equal(ControlContract.GpuRuntimeNotInstalled, strix.ReasonCode);
+        Assert.True(strix.Verified);
+        Assert.Equal("gfx1151", strix.Arch);
+        Assert.Equal("rocm-gfx1151", strix.Variant);
+        Assert.False(GpuPickerViewModel.IsExperimental(strix));
+
+        // 試作の世代（RX 7900）＝取得すれば試せる・確かめていない（司令官の裁定 2026-12-24）。
+        var navi31 = list.Single(g => g.Name.Contains("7900", StringComparison.Ordinal));
+        Assert.Equal(ControlContract.GpuRuntimeNotInstalled, navi31.ReasonCode);
+        Assert.False(navi31.Verified);
+        Assert.Equal("gfx1100", navi31.Arch);
+        Assert.Equal("rocm-gfx1100", navi31.Variant);
+        Assert.True(GpuPickerViewModel.IsExperimental(navi31));
+        Assert.Equal("AMD Radeon RX 7900 XTX（24 GB）（試作・動作未確認）　— はじめに、動かすための一式の取得が要ります", GpuPickerViewModel.LabelFor(navi31));
+
+        // 表に無い世代（RX 6800）＝まだ用意が無い（当て推量で落とさせない）。
+        var old = list.Single(g => g.Name.Contains("6800", StringComparison.Ordinal));
+        Assert.Equal(ControlContract.GpuUnsupportedGeneration, old.ReasonCode);
+        Assert.Null(old.Variant);
+    }
+
+    [Fact]
+    public void Radeonの世代の表()
+    {
+        // 実機で確かめたのは Radeon 8060S だけ。RX 7000／9000 は試作。
+        Assert.Equal("rocm-gfx1151", RadeonGenerations.ForDevice(0x1586)!.Variant);
+        Assert.True(RadeonGenerations.ForDevice(0x1586)!.Verified);
+
+        Assert.Equal("gfx1100", RadeonGenerations.ForDevice(0x744C)!.Arch); // RX 7900 XTX / XT
+        Assert.Equal("gfx1101", RadeonGenerations.ForDevice(0x747E)!.Arch); // RX 7800 XT / 7700 XT
+        Assert.Equal("gfx1102", RadeonGenerations.ForDevice(0x7480)!.Arch); // RX 7600
+        Assert.Equal("gfx1201", RadeonGenerations.ForDevice(0x7550)!.Arch); // RX 9070
+        Assert.Equal("gfx1200", RadeonGenerations.ForDevice(0x7590)!.Arch); // RX 9060 XT
+        Assert.Null(RadeonGenerations.ForDevice(0x73BF));                    // RX 6800 XT
+        Assert.Null(RadeonGenerations.ForDevice(0x150E));                    // Radeon 890M（表に無い）
+
+        Assert.All(RadeonGenerations.All.Where(static g => g.Arch != "gfx1151"), static g => Assert.False(g.Verified));
+        // 同じ番号が 2 つの世代に載っていない。
+        var ids = RadeonGenerations.All.SelectMany(static g => g.DeviceIds).ToList();
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+
+        Assert.Equal("gfx1151", RadeonGenerations.ForArch("gfx1151:xnack-")!.Arch);
+        Assert.True(RadeonGenerations.IsExperimental("rocm-gfx1100"));
+        Assert.False(RadeonGenerations.IsExperimental("rocm-gfx1151"));
+        Assert.False(RadeonGenerations.IsExperimental("cu130"));
+        Assert.Contains("試作", RuntimeVariants.DisplayName("rocm-gfx1201"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 在るRadeonの世代の一式だけが選べる()
+    {
+        string[] ledgers =
+        [
+            "runtime-cpu", "runtime-cu126", "runtime-cu130", "runtime-rocm-gfx1151",
+            "runtime-rocm-gfx1100", "runtime-rocm-gfx1101", "runtime-rocm-gfx1102", "runtime-rocm-gfx1200", "runtime-rocm-gfx1201",
+        ];
+
+        Assert.Equal(["rocm-gfx1100", "cpu"], ReleaseFlavors.RuntimeChoices(ledgers, false, true, ["rocm-gfx1100"]));
+        Assert.Equal(
+            ["cu130", "cu126", "rocm-gfx1201", "cpu"],
+            ReleaseFlavors.RuntimeChoices(ledgers, true, true, ["rocm-gfx1201"]));
+
+        // 在る Radeon に合う一式が無い（表に無い世代）＝Radeon 用は出さない。
+        Assert.Equal(["cu130", "cu126", "cpu"], ReleaseFlavors.RuntimeChoices(ledgers, true, true, []));
+        Assert.Equal(["cpu"], ReleaseFlavors.RuntimeChoices(ledgers, false, true, []));
+
+        // 世代を見ていない呼び手は、今までどおり 8060S の一式。
+        Assert.Equal(["rocm-gfx1151", "cpu"], ReleaseFlavors.RuntimeChoices(ledgers, false, true));
+
+        // はじめの準備＝その板の世代の一式を選ぶ。
+        var rx = Board("RX 7900 XT", 20 * GiB, vendor: "amd") with { Arch = "gfx1100" };
+        Assert.Equal(
+            "rocm-gfx1100",
+            FirstRunViewModel.VariantForGpu(rx, ["cu130", "cu126", "rocm-gfx1100", "cpu"], DriverProbe.Unknown));
+        Assert.Equal("rocm-gfx1100", VariantRecommendation.Recommend(["rocm-gfx1100", "cpu"], DriverProbe.Unknown));
     }
 
     // ---- はじめの準備が、決まりの板から動かし方を出す ---------------------------
@@ -202,7 +278,9 @@ public sealed class GpuPickerTests
             "AMD Radeon(TM) 8060S Graphics",
             GpuPickerViewModel.LabelFor(Board("AMD Radeon(TM) 8060S Graphics", 64 * GiB, vendor: "amd", shared: true)));
 
-        Assert.EndsWith("動作は未確認", GpuPickerViewModel.LabelFor(Board("RX 7900", 24 * GiB, vendor: "amd", verified: false)), StringComparison.Ordinal);
+        Assert.Equal(
+            "RX 7900（24 GB）（試作・動作未確認）",
+            GpuPickerViewModel.LabelFor(Board("RX 7900", 24 * GiB, vendor: "amd", verified: false)));
         Assert.Contains(
             "取得が要ります",
             GpuPickerViewModel.LabelFor(Board("RTX 3090", 24 * GiB, usable: false, reasonCode: ControlContract.GpuRuntimeNotInstalled)),
@@ -243,6 +321,75 @@ public sealed class GpuPickerTests
         Assert.False(vm.HasList);
         Assert.Equal("いま使っている GPU：RTX 3090", vm.CurrentText);
         Assert.False(vm.CanSwitch);
+    }
+
+    [Fact]
+    public async Task 切り替えの途中の板をいま使っていると言わない()
+    {
+        var vm = Picker([Board("A", 8 * GiB, current: true), Board("B", 12 * GiB)], []);
+        await vm.RefreshAsync();
+        Assert.True(vm.CanPick);
+
+        // 口は、行き先の板を起こし始めた時点で current を行き先にする。画面は載り切るまで言わない。
+        vm.ApplyControl(ControlContract.StateSwitching, null, "id-B", "id-B");
+        Assert.Equal("切り替え中　A → B", vm.CurrentText);
+        Assert.False(vm.CanPick);
+        vm.ApplyControl(ControlContract.StateSwitching, "id-B", "id-B", "id-B");
+        Assert.Equal("切り替え中　A → B", vm.CurrentText);
+
+        vm.ApplyControl(ControlContract.StateReady, "id-B", "id-B");
+        Assert.Equal("いま使っている GPU：B", vm.CurrentText);
+        Assert.True(vm.CanPick);
+    }
+
+    [Fact]
+    public async Task 切り替えられなかった回は何も載っていないと言う()
+    {
+        var vm = Picker([Board("A", 8 * GiB, current: true), Board("B", 12 * GiB)], []);
+        vm.ReportAction = static () => "コピーしました";
+        await vm.RefreshAsync();
+
+        vm.ApplyControl(ControlContract.StateSwitching, null, "id-B", "id-B");
+        vm.ApplyControl(ControlContract.StateFailed, null, "id-B");
+
+        Assert.Equal("A → B に切り替えられませんでした。いまは、どの GPU でも動いていません。", vm.CurrentText);
+        Assert.Equal(UiStrings.GpuPickerSwitchFailed, vm.Message);
+        Assert.True(vm.ReportVisible);
+
+        // 元の板を選んで〔切り替える〕で戻せる。
+        vm.Selected = vm.Rows.Single(r => r.Entry.Name == "A");
+        Assert.True(vm.CanSwitch);
+    }
+
+    [Fact]
+    public async Task 試作の板と取得が要る板は押す前に知らせる()
+    {
+        var vm = Picker(
+        [
+            Board("Radeon 8060S", 64 * GiB, vendor: "amd", shared: true, current: true),
+            Board("RX 7900 XT", 20 * GiB, vendor: "amd", usable: false, reasonCode: ControlContract.GpuRuntimeNotInstalled, verified: false),
+            Board("RTX 3090", 24 * GiB, usable: false, reasonCode: ControlContract.GpuRuntimeNotInstalled),
+        ], []);
+        vm.ReportAction = static () => "コピーしました";
+        await vm.RefreshAsync();
+
+        Assert.Equal(UiStrings.GpuPickerNote, vm.SelectedNote);
+        Assert.False(vm.SelectedIsExperimental);
+        Assert.False(vm.ReportVisible);
+
+        vm.Selected = vm.Rows.Single(r => r.Entry.Name == "RTX 3090");
+        Assert.Equal(UiStrings.GpuPickerAcquireNote, vm.SelectedNote);
+        Assert.False(vm.SelectedIsExperimental);
+
+        vm.Selected = vm.Rows.Single(r => r.Entry.Name == "RX 7900 XT");
+        Assert.True(vm.SelectedIsExperimental);
+        Assert.True(vm.ReportVisible);
+        Assert.Contains("動作を確認できていません", vm.SelectedNote, StringComparison.Ordinal);
+        Assert.Contains("結果をお知らせ", vm.SelectedNote, StringComparison.Ordinal);
+        Assert.Contains(UiStrings.GpuPickerAcquireNote, vm.SelectedNote, StringComparison.Ordinal);
+
+        vm.ReportCommand.Execute(null);
+        Assert.Equal("コピーしました", vm.Message);
     }
 
     [Fact]
@@ -291,7 +438,6 @@ public sealed class GpuPickerTests
         Assert.False(vm.CanSwitch);
 
         // 切り替えが済んだ＝いまの板が B になり、B を選んでいる間は押せない。
-        vm.ApplyControl(ControlContract.StateSwitching, null, "id-B");
         vm.ApplyControl(ControlContract.StateReady, "id-B", "id-B");
         Assert.Equal(UiStrings.GpuPickerSwitched, vm.Message);
         Assert.Equal("いま使っている GPU：B", vm.CurrentText);

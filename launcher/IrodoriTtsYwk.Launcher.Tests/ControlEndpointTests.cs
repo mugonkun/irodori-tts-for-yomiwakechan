@@ -789,7 +789,10 @@ public sealed class ControlEndpointTests
         var list = GpuCatalog.Build(
             [
                 new ProbedRuntime("cu130", [new GpuInfo(Rtx, "NVIDIA GeForce GTX 1050", 0, 2L << 30, "1", null, null, GpuSource.NvidiaSmi)], true),
-                new ProbedRuntime("rocm-gfx1151", [new GpuInfo(Radeon, "AMD Radeon RX 7900 XTX", 0, 24L << 30, "3", "gfx1100", null, GpuSource.TorchProbe)], true),
+                new ProbedRuntime("rocm-gfx1100", [new GpuInfo(Radeon, "AMD Radeon RX 7900 XTX", 0, 24L << 30, "3", "gfx1100", null, GpuSource.TorchProbe)], true),
+
+                // 別の世代の一式から見えた板は採らない（その一式では動かない）。
+                new ProbedRuntime("rocm-gfx1151", [new GpuInfo("GPU-other", "AMD Radeon RX 7900 XTX", 0, 24L << 30, "3", "gfx1100", null, GpuSource.TorchProbe)], true),
             ],
             [],
             null,

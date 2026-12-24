@@ -206,6 +206,7 @@ public partial class MainWindow : Window
 
         // 設定の「使う GPU」＝一覧も切り替えも、制御の口と同じ 1 本を通る。
         _model.GpuPicker.Attach(coordinator.EntriesAsync, SwitchGpuAsync);
+        _model.GpuPicker.ReportAction = CopyGpuReport;
         _ = RefreshGpuPickerAsync(refresh: false);
 
         if (!server.TryStart(Services.Control.ControlContract.DefaultPort, out _))
@@ -236,7 +237,8 @@ public partial class MainWindow : Window
 
             var state = control.Tracker.State;
             _model.Status.ApplyControl(state);
-            _model.GpuPicker.ApplyControl(state, control.Tracker.CurrentGpu, control.Tracker.SelectedGpu);
+            _model.GpuPicker.ApplyControl(
+                state, control.Tracker.CurrentGpu, control.Tracker.SelectedGpu, control.Tracker.Operation?.Target);
 
             // 切り替えが済んだ・落ちた回は、一覧の印（いまの板）を読み直す（数え直しはしない）。
             if (_lastControlState == Services.Control.ControlContract.StateSwitching && state != _lastControlState)
@@ -303,6 +305,60 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             _model.AppendLog("GPU の一覧を読めませんでした：" + Mvvm.AsyncRelayCommand.Describe(ex));
+        }
+    }
+
+    /// <summary>
+    /// 〔結果の知らせ方〕＝知らせるのに要る中身を 1 か所で取れるようにする（司令塔の頼み 3）。
+    /// 板の名前・世代・ドライバの版・動かし方・状態と理由・記録の終わりの数行を、クリップボードへ写す。
+    /// <b>利用者名の入った絶対パスは畳む</b>。
+    /// </summary>
+    private string? CopyGpuReport()
+    {
+        var text = new StringBuilder();
+        text.AppendLine("irodori-TTS for 読み分けちゃん " + AppVersion.Display + "　GPU の結果の知らせ");
+        var settings = AppServices.Settings;
+        text.AppendLine("動かし方: " + settings.Variant + " / 選んである GPU: " + (settings.GpuName ?? "（なし）"));
+
+        if (AppServices.Control is { } control)
+        {
+            var snapshot = control.Snapshot();
+            text.AppendLine("状態: " + snapshot.State
+                + (snapshot.ReasonCode is null ? string.Empty : " / " + snapshot.ReasonCode)
+                + (snapshot.Reason is null ? string.Empty : " / " + snapshot.Reason));
+            if (snapshot.LastOperation is { } last)
+            {
+                text.AppendLine("直前の操作: " + last.Kind + " / " + last.Result
+                    + (last.Error is null ? string.Empty : " / " + last.Error));
+            }
+        }
+
+        text.AppendLine("GPU:");
+        foreach (var row in _model.GpuPicker.Rows)
+        {
+            var e = row.Entry;
+            text.AppendLine(
+                "- " + e.Name + " / " + e.Vendor + " / " + (e.Runtime ?? "-") + " / " + (e.Arch ?? "-")
+                + " / ドライバ " + (e.DriverVersion ?? "-") + " / usable=" + (e.Usable ? "true" : "false")
+                + " verified=" + (e.Verified ? "true" : "false")
+                + (e.ReasonCode is null ? string.Empty : " / " + e.ReasonCode));
+        }
+
+        text.AppendLine("記録の終わり:");
+        var lines = _model.Status.FullLogLines;
+        foreach (var line in lines.Skip(Math.Max(0, lines.Count - 30)))
+        {
+            text.AppendLine(Services.Control.ControlStateTracker.Scrub(line) ?? string.Empty);
+        }
+
+        try
+        {
+            Clipboard.SetText(text.ToString());
+            return UiStrings.GpuReportCopied;
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            return "コピーできませんでした。もう一度押してください。";
         }
     }
 
@@ -399,7 +455,8 @@ public partial class MainWindow : Window
         }
         else
         {
-            variant = RuntimeVariants.RocmGfx1151;
+            // その板の世代の一式（一覧が PCI のデバイス番号の表から決めてある）。
+            variant = entry.Variant ?? RadeonGenerations.ForArch(entry.Arch)?.Variant ?? RuntimeVariants.RocmGfx1151;
         }
 
         // いまの読み上げを止める（画面から止めた扱い＝取得が済めば、はじめの準備が起こす）。

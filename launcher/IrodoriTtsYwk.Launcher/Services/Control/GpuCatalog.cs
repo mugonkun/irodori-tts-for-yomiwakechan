@@ -98,6 +98,16 @@ public static class GpuCatalog
 
             foreach (var gpu in runtime.Gpus)
             {
+                // **Radeon 用の一式は世代ごと**＝別の世代の一式から見えた板は、その一式では動かない。
+                // 板の世代（gcnArchName）と、一式の世代が合う回だけ採る。
+                if (RuntimeVariants.IsRocm(runtime.Variant)
+                    && RadeonGenerations.ForVariant(runtime.Variant) is { } own
+                    && RadeonGenerations.ForArch(gpu.GcnArch) is { } seen
+                    && !string.Equals(own.Arch, seen.Arch, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 var id = IdForUuid(gpu.Uuid);
                 if (entries.Any(e => e.Id == id))
                 {
@@ -161,13 +171,32 @@ public static class GpuCatalog
             var vendor = VendorName(adapter.VendorId);
             var (code, reason) = WhyUnusable(vendor, runtimes);
 
-            // **Radeon 用の部品は、いまは gfx1151 の系統の分しか無い**＝部品をまだ入れていない機体で、
-            // 用意の無い世代の Radeon を「取得すれば使える」と見せない（1.4 GiB 落としてから断る形を作らない）。
-            if (code == ControlContract.GpuRuntimeNotInstalled && vendor == "amd"
-                && !RocmLedgerDeviceIds.Contains(adapter.DeviceId))
+            // **Radeon は世代ごとに一式が違う**＝PCI のデバイス番号の表（<see cref="RadeonGenerations"/>）で
+            // 世代を決める。表に無い Radeon は「まだ用意が在りません」（当て推量で 1.4 GiB を落とさせない）。
+            // 表に在る世代は、その世代の一式が入っているか・そこから見えたかで理由が決まる。
+            RadeonGeneration? generation = null;
+            if (vendor == "amd")
             {
-                code = ControlContract.GpuUnsupportedGeneration;
-                reason = "この世代の Radeon は、まだ用意が在りません。";
+                generation = adapter.VendorId == RadeonGenerations.VendorAmd
+                    ? RadeonGenerations.ForDevice(adapter.DeviceId)
+                    : null;
+                if (generation is null && adapter.VendorId != 0)
+                {
+                    code = ControlContract.GpuUnsupportedGeneration;
+                    reason = "この Radeon は、まだ用意が在りません。";
+                }
+                else if (generation is not null)
+                {
+                    var own = runtimes.FirstOrDefault(
+                        r => string.Equals(r.Variant, generation.Variant, StringComparison.OrdinalIgnoreCase));
+                    (code, reason) = own switch
+                    {
+                        null => (ControlContract.GpuRuntimeNotInstalled, "Radeon を動かす部品が、まだ入っていません。"),
+                        { Probed: false } => (ControlContract.GpuProbeFailed, "GPU を調べられませんでした。"),
+                        _ => (ControlContract.GpuUnsupportedGeneration,
+                            "この GPU を、動かすための一式から見つけられませんでした。"),
+                    };
+                }
             }
 
             entries.Add(new GpuEntry(
@@ -176,16 +205,19 @@ public static class GpuCatalog
                 vendor,
                 Runtime: null,
                 adapter.DedicatedVideoMemoryBytes > 0 ? adapter.DedicatedVideoMemoryBytes : null,
-                SharedMemory: false,
+                SharedMemory: generation is not null
+                              && SharedMemoryArchs.Contains(generation.Arch, StringComparer.OrdinalIgnoreCase),
                 Usable: false,
-                Verified: false,
+                // 取得すれば使える板の「確かめた世代か」＝Radeon は表のとおり・RTX は確かめてある。
+                Verified: generation?.Verified ?? (vendor == "nvidia"),
                 reason,
                 code,
                 Current: false,
                 Selected: false,
                 DriverVersion: null,
-                Arch: null)
+                Arch: generation?.Arch)
             {
+                Variant = generation?.Variant,
                 OnPrimaryDisplay = OnPrimary(adapter),
             });
         }
@@ -199,12 +231,6 @@ public static class GpuCatalog
             .ThenBy(static e => e.Id, StringComparer.Ordinal)
             .ToList();
     }
-
-    /// <summary>
-    /// いまの Radeon 用の部品（<c>rocm-gfx1151</c> の台帳）で動く板の PCI のデバイス番号。
-    /// 配布版が実機で確かめたのは Radeon 8060S（<c>0x1586</c>）だけである。
-    /// </summary>
-    public static readonly uint[] RocmLedgerDeviceIds = [0x1586];
 
     /// <summary>これ以上の VRAM の板を「はじめの選び」の候補にする（司令官の裁定＝6GB 以上）。</summary>
     /// <remarks>「6 GB」の板は、Windows の数え方で 6 GiB にわずかに届かないことがある＝5.5 GiB を境にする。</remarks>

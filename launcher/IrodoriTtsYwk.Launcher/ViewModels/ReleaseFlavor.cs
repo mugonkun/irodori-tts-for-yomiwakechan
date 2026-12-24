@@ -140,7 +140,18 @@ public static class ReleaseFlavors
     /// <param name="hasNvidia">NVIDIA の板が在るか（null＝調べられなかった）。</param>
     /// <param name="hasAmd">AMD の板が在るか（null＝調べられなかった）。</param>
     public static IReadOnlyList<string> RuntimeChoices(
-        IEnumerable<string> ledgerNames, bool? hasNvidia, bool? hasAmd)
+        IEnumerable<string> ledgerNames, bool? hasNvidia, bool? hasAmd) =>
+        RuntimeChoices(ledgerNames, hasNvidia, hasAmd, null);
+
+    /// <param name="ledgerNames">導入先の台帳の檔名（拡張子なし）。</param>
+    /// <param name="hasNvidia">NVIDIA の板が在るか（null＝調べられなかった）。</param>
+    /// <param name="hasAmd">AMD の板が在るか（null＝調べられなかった）。</param>
+    /// <param name="rocmVariants">
+    /// 在る Radeon の世代に合う Radeon 用の一式（<see cref="RadeonGenerations"/> の表から）。
+    /// null＝世代を見ていない（今までどおり gfx1151 の一式を出す）。空＝在る Radeon に合う一式が無い。
+    /// </param>
+    public static IReadOnlyList<string> RuntimeChoices(
+        IEnumerable<string> ledgerNames, bool? hasNvidia, bool? hasAmd, IReadOnlyList<string>? rocmVariants)
     {
         ArgumentNullException.ThrowIfNull(ledgerNames);
         var names = ledgerNames.Where(static n => !string.IsNullOrWhiteSpace(n)).Select(static n => n.Trim()).ToArray();
@@ -167,9 +178,20 @@ public static class ReleaseFlavors
             Add(RuntimeVariants.Cu126);
         }
 
-        if (unknown || hasAmd == true)
+        if (unknown)
         {
-            Add(RuntimeVariants.RocmGfx1151);
+            // 調べられなかった回は、台帳に在る Radeon 用を全部出す（隠して行き止まりにしない）。
+            foreach (var variant in RadeonGenerations.Variants)
+            {
+                Add(variant);
+            }
+        }
+        else if (hasAmd == true)
+        {
+            foreach (var variant in rocmVariants ?? [RuntimeVariants.RocmGfx1151])
+            {
+                Add(variant);
+            }
         }
 
         Add(RuntimeVariants.Cpu);

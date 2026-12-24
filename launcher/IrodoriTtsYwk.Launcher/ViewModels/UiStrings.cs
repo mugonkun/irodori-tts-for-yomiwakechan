@@ -89,7 +89,36 @@ public static class UiStrings
     // 板は名前で言う（CUDA／ROCm は出さない）。選んだだけでは切り替えず、別に〔切り替える〕を押す。
 
     /// <summary>設定の見出し。</summary>
-    public const string GpuPickerLabel = "使う GPU";
+    public const string GpuPickerLabel = "使う GPU（すぐに切り替え）";
+
+    /// <summary>切り替えの途中の 1 行（{0}＝元の板・{1}＝行き先の板）。途中の板を「いま使っている」と言わない。</summary>
+    public const string GpuPickerSwitchingFromToFormat = "切り替え中　{0} → {1}";
+
+    /// <summary>切り替えられなかった回の 1 行（{0}＝元の板・{1}＝行き先の板）。</summary>
+    public const string GpuPickerFailedFromToFormat =
+        "{0} → {1} に切り替えられませんでした。いまは、どの GPU でも動いていません。";
+
+    /// <summary>元の板の名前が判らない回に入れる語。</summary>
+    public const string GpuPickerNoBoard = "（なし）";
+
+    /// <summary>押す前の知らせ＝大きい取得が始まる。</summary>
+    public const string GpuPickerAcquireNote = "必要なファイルをダウンロードします（約 1〜3 GB・数分かかります）。";
+
+    /// <summary>試作の板を選んでいる間の 2 行。</summary>
+    public const string GpuPickerExperimentalNote =
+        "開発者の手元に実機がなく、動作を確認できていません。\n"
+        + "動いた場合も、動かなかった場合も、結果をお知らせいただけると助かります。";
+
+    /// <summary>試作の板の添え書き（選ぶ欄の 1 行）。</summary>
+    public const string GpuPickerExperimentalSuffix = "（試作・動作未確認）";
+
+    /// <summary>結果を知らせるための中身をコピーする釦。</summary>
+    public const string GpuReportButton = "結果の知らせ方";
+
+    /// <summary>コピーした後の 1 行。</summary>
+    public const string GpuReportCopied =
+        "知らせるのに要る内容（GPU の名前・ドライバ・状態・記録の終わりの数行）をコピーしました。"
+        + "X の @yomiwakechan 宛てに、貼り付けて送ってください。";
 
     /// <summary>いま使っている板の 1 行（{0}＝板の名前）。</summary>
     public const string GpuPickerCurrentFormat = "いま使っている GPU：{0}";
@@ -106,8 +135,8 @@ public static class UiStrings
 
     /// <summary>押す前の目安（残りの秒数や割合は約束しない）。</summary>
     public const string GpuPickerNote =
-        "切り替えには 30 秒〜1 分かかります。そのあいだ、このアプリの声での読み上げは止まります。"
-        + "ゲームや画面表示に使う GPU とは別の方を選ぶと、メモリを取り合いません。";
+        "切り替えには 30 秒〜1 分かかります。その間、この声での読み上げは止まります。\n"
+        + "ゲームとは別の GPU を選ぶと、ゲームに使えるメモリを残せます。";
 
     /// <summary>確かめていない世代の板の添え書き。</summary>
     public const string GpuPickerUnverifiedSuffix = "　— 動作は未確認";
@@ -140,6 +169,11 @@ public static class UiStrings
 
     /// <summary>部品の取得へ進む回（{0}＝板の名前）。</summary>
     public const string GpuPickerAcquiringFormat = "「{0}」を動かすための一式を取得します。";
+
+    /// <summary>はじめの準備で、試作の世代の Radeon を動かす回に続ける 2 文。</summary>
+    public const string WizardExperimentalNote =
+        "この世代の Radeon は試作です。開発者の手元に実機がなく、動作を確認できていません。"
+        + "動いた場合も、動かなかった場合も、結果をお知らせいただけると助かります（設定の「使う GPU」に〔結果の知らせ方〕が在ります）。";
 
     /// <summary>はじめの準備で、初めに選んである板の理由（{0}＝板の名前）。</summary>
     public const string WizardDefaultGpuFormat =
@@ -548,7 +582,13 @@ public static class UiStrings
     public const string SettingsLogLabel = "記録";
 
     /// <summary>詳細 10 行目＝適用の前の 1 行。</summary>
-    public const string SettingsApplyNote = "変えた設定は、次にアプリを開いたときから効きます。";
+    /// <remarks>「使う GPU」だけは〔切り替える〕でその場で効く＝ここで役目を分けて言う（Astra の 3 回目の検分 1）。</remarks>
+    public const string SettingsApplyNote = "「使う GPU」以外の設定は、次にアプリを開いたときから効きます。";
+
+    /// <summary>詳細の「使うグラフィックス」「動かし方」の役目（上の「使う GPU」と分ける 1 行）。</summary>
+    public const string SettingsGpuAdvancedNote =
+        "ふつうは、いちばん上の「使う GPU」だけで足ります。ここは、CPU で動かす・動かし方を手で選ぶときの欄です"
+        + "（適用して、次にアプリを開いたときから効きます）。";
 
     /// <summary>適用。</summary>
     public const string SettingsApplyButton = "適用";

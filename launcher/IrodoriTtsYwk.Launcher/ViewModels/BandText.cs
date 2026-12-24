@@ -797,6 +797,7 @@ public static class BandText
         RuntimeVariants.Cu126 => "CUDA 12.6",
         RuntimeVariants.RocmGfx1151 => "ROCm",
         RuntimeVariants.Cpu => "CPU",
+        var other when RuntimeVariants.IsRocm(other) => "ROCm",
         _ => "いまの動かし方",
     };
 }

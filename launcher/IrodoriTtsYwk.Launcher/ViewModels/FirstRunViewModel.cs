@@ -375,7 +375,11 @@ public sealed class FirstRunViewModel : ObservableObject
 
         if (gpu.Vendor == "amd")
         {
-            return choices.FirstOrDefault(static v => RuntimeVariants.IsRocm(v));
+            // その板の世代の一式（表に在り、台帳も在る回）。無ければ、選べる最初の Radeon 用。
+            var own = RadeonGenerations.ForArch(gpu.Arch)?.Variant;
+            return own is not null && choices.Contains(own, StringComparer.Ordinal)
+                ? own
+                : choices.FirstOrDefault(static v => RuntimeVariants.IsRocm(v));
         }
 
         if (gpu.Vendor != "nvidia")
@@ -834,6 +838,13 @@ public sealed class FirstRunViewModel : ObservableObject
             RuntimeVariants.RocmGfx1151 =>
                 DecisionLead + "AMD の Radeon"
                 + (Services.Gpu.GpuVendors.IsNvidia(gpuName) ? null : name) + "・ROCm で動かします。",
+
+            // **試作の世代（RX 7000／9000）**＝選ぶ前に、確かめていない事と頼みを読めるようにする
+            // （司令官の裁定 2026-12-24・司令塔の頼み 1）。
+            var experimental when RadeonGenerations.IsExperimental(experimental) =>
+                DecisionLead + "AMD の Radeon"
+                + (Services.Gpu.GpuVendors.IsNvidia(gpuName) ? null : name) + "・ROCm で動かします。"
+                + UiStrings.WizardExperimentalNote,
             RuntimeVariants.Cu126 =>
                 DecisionLead + "NVIDIA の GPU" + name + "・CUDA 12.6 で動かします"
                 + "（グラフィックスドライバの版が " + DriverRequirement.Minimum(RuntimeVariants.Cu130)
@@ -907,7 +918,7 @@ public sealed class FirstRunViewModel : ObservableObject
                      || probe.HasNvidiaAdapter == true;
         var amd = Services.Gpu.GpuVendors.IsAmd(probe.GpuName) || probe.HasAmdAdapter == true;
 
-        if (string.Equals(variant?.Trim(), RuntimeVariants.RocmGfx1151, StringComparison.Ordinal))
+        if (RuntimeVariants.IsRocm(variant))
         {
             return nvidia && !amd ? WrongEditionNeedsCuda : null;
         }

@@ -93,6 +93,10 @@ public static class RuntimeVariants
         Cu126 => "CUDA 12.6（ドライバ 528.33 以上）",
         Cpu => "CPU（とても遅い・配信には向きません）",
         RocmGfx1151 => "ROCm（Radeon 向け・bf16 固定）",
+
+        // 試作の世代（RX 7000／9000・実機で未確認）＝板の呼び名で言う。
+        _ when RadeonGenerations.ForVariant(variant) is { } generation =>
+            "ROCm（" + generation.Cards + " 向け・試作・動作未確認）",
         _ => variant,
     };
 
@@ -109,6 +113,7 @@ public static class RuntimeVariants
         Cpu => "CPU",
         RocmGfx1151 => "ROCm",
         CudaLabel => "CUDA（版を指定しない既定）",
+        _ when IsRocm(variant) => "ROCm",
         _ => variant,
     };
 }

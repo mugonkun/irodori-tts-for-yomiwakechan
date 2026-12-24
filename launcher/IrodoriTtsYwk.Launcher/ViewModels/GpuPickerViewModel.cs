@@ -46,11 +46,30 @@ public sealed class GpuPickerViewModel : ObservableObject
     private string? _currentId;
     private string? _controlState;
     private bool _busy;
+    private string? _fromId;
+    private string? _toId;
+    private bool _switchFailed;
 
     public GpuPickerViewModel()
     {
         SwitchCommand = new AsyncRelayCommand(SwitchAsync, () => CanSwitch);
         RefreshCommand = new AsyncRelayCommand(() => RefreshAsync(refresh: true));
+        ReportCommand = new RelayCommand(Report, () => ReportAction is not null);
+    }
+
+    /// <summary>
+    /// 知らせるのに要る中身をコピーする手（主窓が差す）。返り＝画面に出す 1 行。
+    /// </summary>
+    public Func<string?>? ReportAction { get; set; }
+
+    public RelayCommand ReportCommand { get; }
+
+    private void Report()
+    {
+        if (ReportAction is { } action)
+        {
+            Message = action() ?? string.Empty;
+        }
     }
 
     /// <summary>主窓が差す 2 つの手（一覧・切り替え）。差さるまでは何も出さない。</summary>
@@ -77,6 +96,7 @@ public sealed class GpuPickerViewModel : ObservableObject
             if (SetProperty(ref _selected, value))
             {
                 RaiseSwitch();
+                RaiseSelectedNote();
             }
         }
     }
@@ -109,6 +129,49 @@ public sealed class GpuPickerViewModel : ObservableObject
         && row.Id != _currentId
         && _controlState is not (ControlContract.StateSwitching or ControlContract.StateSuspending);
 
+    /// <summary>選ぶ欄を触れるか＝切り替えの最中・休止へ向かう間・押した直後は触れない。</summary>
+    public bool CanPick =>
+        !_busy && _controlState is not (ControlContract.StateSwitching or ControlContract.StateSuspending);
+
+    /// <summary>試作の板（使えるが、実機で確かめていない世代）を選んでいるか。</summary>
+    public bool SelectedIsExperimental => _selected is { Entry: var e } && IsExperimental(e);
+
+    /// <summary>〔結果の知らせ方〕を出すか＝試作の板を選んでいる間と、切り替えられなかった後。</summary>
+    public bool ReportVisible => ReportAction is not null && (SelectedIsExperimental || _switchFailed);
+
+    /// <summary>
+    /// 選んである板について、押す前に知らせる字（2 行ぶんの欄に出る）。
+    /// 試作の板＝確かめていない事と、知らせてほしいという頼み／取得が要る板＝大きい取得が始まる事／
+    /// それ以外＝切り替えの目安。
+    /// </summary>
+    public string SelectedNote
+    {
+        get
+        {
+            if (_selected is not { } row)
+            {
+                return UiStrings.GpuPickerNote;
+            }
+
+            var lines = new List<string>(3);
+            if (IsExperimental(row.Entry))
+            {
+                lines.Add(UiStrings.GpuPickerExperimentalNote);
+            }
+
+            if (row.NeedsAcquisition)
+            {
+                lines.Add(UiStrings.GpuPickerAcquireNote);
+            }
+
+            return lines.Count == 0 ? UiStrings.GpuPickerNote : string.Join("\n", lines);
+        }
+    }
+
+    /// <summary>試作の板か（<b>純関数</b>）＝使える（か、取得すれば使える）が、実機で確かめていない世代。</summary>
+    public static bool IsExperimental(GpuEntry entry) =>
+        !entry.Verified && (entry.Usable || NeedsAcquisition(entry)) && entry.Vendor == "amd";
+
     /// <summary>釦の字＝部品の取得が要る板は、そう言ってから進む。</summary>
     public string SwitchText =>
         _selected is { NeedsAcquisition: true } ? UiStrings.GpuPickerAcquireButton : UiStrings.GpuPickerSwitchButton;
@@ -128,9 +191,18 @@ public sealed class GpuPickerViewModel : ObservableObject
                      + " GB）";
         }
 
+        if (IsExperimental(entry))
+        {
+            label += UiStrings.GpuPickerExperimentalSuffix;
+        }
+        else if (entry.Usable && !entry.Verified)
+        {
+            label += UiStrings.GpuPickerUnverifiedSuffix;
+        }
+
         if (entry.Usable)
         {
-            return entry.Verified ? label : label + UiStrings.GpuPickerUnverifiedSuffix;
+            return label;
         }
 
         return NeedsAcquisition(entry)
@@ -173,17 +245,48 @@ public sealed class GpuPickerViewModel : ObservableObject
         RaisePropertyChanged(nameof(HasList));
         RepaintCurrent();
         RaiseSwitch();
+        RaiseSelectedNote();
     }
 
     /// <summary>制御の口の状態が動いた（主窓が配る）。</summary>
-    public void ApplyControl(string? controlState, string? currentId, string? selectedId)
+    /// <param name="controlState">口の状態。</param>
+    /// <param name="currentId">いま載っている（載せている最中の）板。</param>
+    /// <param name="selectedId">次に使う板。</param>
+    /// <param name="targetId">進んでいる切り替えの行き先（切り替えの最中だけ）。</param>
+    public void ApplyControl(string? controlState, string? currentId, string? selectedId, string? targetId = null)
     {
-        // 切り替えが済んだ・できなかった回は、「切り替えています」の 1 行を結末の 1 行に替える。
-        if (_controlState == ControlContract.StateSwitching && controlState != ControlContract.StateSwitching)
+        var entering = controlState == ControlContract.StateSwitching
+                       && _controlState != ControlContract.StateSwitching;
+        var leaving = _controlState == ControlContract.StateSwitching
+                      && controlState != ControlContract.StateSwitching;
+
+        if (entering)
         {
-            Message = controlState == ControlContract.StateFailed
-                ? UiStrings.GpuPickerSwitchFailed
-                : UiStrings.GpuPickerSwitched;
+            // **途中の板を「いま使っている」と言わない**（Astra の 3 回目の検分 2）＝元の板と行き先を覚える。
+            _fromId = _currentId;
+            _toId = targetId ?? selectedId;
+            _switchFailed = false;
+        }
+
+        // 切り替えが済んだ・できなかった回は、「切り替えています」の 1 行を結末の 1 行に替える。
+        if (leaving)
+        {
+            _switchFailed = controlState == ControlContract.StateFailed;
+            Message = _switchFailed ? UiStrings.GpuPickerSwitchFailed : UiStrings.GpuPickerSwitched;
+        }
+        else if (controlState is ControlContract.StateReady or ControlContract.StateWarming
+                 or ControlContract.StateLoading)
+        {
+            _switchFailed = false;
+        }
+
+        if (controlState == ControlContract.StateSwitching)
+        {
+            // 行き先の板は、載り切るまで「いまの板」にしない。
+            _controlState = controlState;
+            RepaintCurrent();
+            RaiseSwitch();
+            return;
         }
 
         _controlState = controlState;
@@ -222,8 +325,27 @@ public sealed class GpuPickerViewModel : ObservableObject
         }
     }
 
+    private string NameOf(string? id) =>
+        Rows.FirstOrDefault(r => r.Id == id)?.Entry.Name ?? UiStrings.GpuPickerNoBoard;
+
     private void RepaintCurrent()
     {
+        if (_controlState == ControlContract.StateSwitching)
+        {
+            CurrentText = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                UiStrings.GpuPickerSwitchingFromToFormat, NameOf(_fromId), NameOf(_toId));
+            return;
+        }
+
+        if (_switchFailed)
+        {
+            CurrentText = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                UiStrings.GpuPickerFailedFromToFormat, NameOf(_fromId), NameOf(_toId));
+            return;
+        }
+
         var row = Rows.FirstOrDefault(r => r.Id == _currentId);
         CurrentText = row is null
             ? UiStrings.GpuPickerUnknown
@@ -234,7 +356,16 @@ public sealed class GpuPickerViewModel : ObservableObject
     private void RaiseSwitch()
     {
         RaisePropertyChanged(nameof(CanSwitch));
+        RaisePropertyChanged(nameof(CanPick));
         RaisePropertyChanged(nameof(SwitchText));
+        RaisePropertyChanged(nameof(ReportVisible));
         SwitchCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RaiseSelectedNote()
+    {
+        RaisePropertyChanged(nameof(SelectedNote));
+        RaisePropertyChanged(nameof(SelectedIsExperimental));
+        RaisePropertyChanged(nameof(ReportVisible));
     }
 }

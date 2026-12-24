@@ -131,6 +131,13 @@ public static class AppServices
     /// </summary>
     public static Func<(bool? Nvidia, bool? Amd)> GpuPresence { get; set; } = ReadGpuPresence;
 
+    /// <summary>
+    /// 在る Radeon の世代に合う Radeon 用の一式（<see cref="RadeonGenerations"/>）。null＝世代を見ていない。
+    /// 既定は OS のアダプタ一覧の PCI のデバイス番号から。試験は偽物を差す。
+    /// </summary>
+    public static Func<System.Collections.Generic.IReadOnlyList<string>?> RocmVariantsPresent { get; set; } =
+        ReadRocmVariants;
+
     /// <summary>台帳に在る物のうち、在る GPU の分の動かし方（<see cref="ViewModels.ReleaseFlavors.RuntimeChoices"/>）。</summary>
     public static System.Collections.Generic.IReadOnlyList<string> RuntimeChoices(string ledgerDir)
     {
@@ -142,7 +149,29 @@ public static class AppServices
         }
 
         var (nvidia, amd) = GpuPresence();
-        return ViewModels.ReleaseFlavors.RuntimeChoices(names, nvidia, amd);
+        return ViewModels.ReleaseFlavors.RuntimeChoices(names, nvidia, amd, amd == true ? RocmVariantsPresent() : null);
+    }
+
+    private static System.Collections.Generic.IReadOnlyList<string>? ReadRocmVariants()
+    {
+        var adapters = new Services.Gpu.DxgiGpuAdapters().Adapters();
+        if (adapters.Count == 0)
+        {
+            return null;
+        }
+
+        var found = new System.Collections.Generic.List<string>();
+        foreach (var adapter in adapters)
+        {
+            if (adapter.VendorId == RadeonGenerations.VendorAmd
+                && RadeonGenerations.ForDevice(adapter.DeviceId) is { } generation
+                && !found.Contains(generation.Variant))
+            {
+                found.Add(generation.Variant);
+            }
+        }
+
+        return found;
     }
 
     private static (bool? Nvidia, bool? Amd) ReadGpuPresence()
@@ -176,5 +205,6 @@ public static class AppServices
         VoiceInbox = null;
         Control = null;
         GpuPresence = ReadGpuPresence;
+        RocmVariantsPresent = ReadRocmVariants;
     }
 }

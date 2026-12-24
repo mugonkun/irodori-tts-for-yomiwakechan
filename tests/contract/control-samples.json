@@ -430,7 +430,7 @@
     "status": 409,
     "body": {
       "error": {
-        "message": "この世代の Radeon には対応していません。",
+        "message": "この Radeon は、まだ用意が在りません。",
         "type": "invalid_request_error",
         "param": "id",
         "code": "ywk_gpu_unusable"
@@ -568,7 +568,7 @@
           "shared_memory": false,
           "usable": false,
           "verified": false,
-          "reason": "この世代の Radeon には対応していません。",
+          "reason": "この Radeon は、まだ用意が在りません。",
           "reason_code": "unsupported_generation",
           "current": false,
           "selected": false,
