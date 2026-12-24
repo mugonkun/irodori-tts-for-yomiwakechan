@@ -138,6 +138,9 @@ public static class UiStrings
     /// <summary>板がまだ判らない回。</summary>
     public const string GpuPickerUnknown = "いま使っている GPU：（まだ調べていません）";
 
+    /// <summary>一覧は読めているが、どの板も使っていない回（止まっている・起こせなかった）。</summary>
+    public const string GpuPickerNone = "いま使っている GPU：（なし）";
+
     public const string GpuPickerSwitchButton = "切り替える";
 
     /// <summary>部品の取得が要る板を選んでいる回の釦。</summary>

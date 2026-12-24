@@ -389,8 +389,13 @@ public sealed class GpuPickerViewModel : ObservableObject
         }
 
         var row = Rows.FirstOrDefault(r => r.Id == _currentId);
+
+        // 止まっている・起こせなかった・休止の間で、一覧は読めているのに今の板が居ない回は、「調べていない」ではなく
+        // 「なし」と言う（外付けを外した回の画面で見つけた＝v2.1.0 は「（まだ調べていません）」と出た）。
+        var idle = _controlState is ControlContract.StateFailed or ControlContract.StateStopped
+            or ControlContract.StateSleeping;
         CurrentText = row is null
-            ? UiStrings.GpuPickerUnknown
+            ? (idle && Rows.Count > 0 ? UiStrings.GpuPickerNone : UiStrings.GpuPickerUnknown)
             : string.Format(
                 System.Globalization.CultureInfo.InvariantCulture, UiStrings.GpuPickerCurrentFormat, row.Entry.Name);
     }
