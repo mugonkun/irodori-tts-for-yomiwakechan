@@ -197,8 +197,8 @@
   .tbl table{border-collapse:collapse;width:100%;font-size:.95rem}
   .tbl th,.tbl td{border:1px solid var(--line,#d9d9d9);padding:.45rem .6rem;text-align:left;vertical-align:top}
   .features{list-style:none;display:flex;flex-wrap:wrap;gap:.6rem;margin:1rem 0 .4rem;padding:0}
-  .features li{flex:1 1 13rem;border:2px solid var(--line);border-radius:.7rem;padding:.7rem .9rem;background:rgba(127,127,127,.06)}
-  .features strong{display:block;font-size:1.08rem;line-height:1.35}
+  .features li{flex:1 1 14.5rem;border:2px solid var(--line);border-radius:.7rem;padding:.7rem .9rem;background:rgba(127,127,127,.06)}
+  .features strong{display:block;font-size:1.02rem;line-height:1.35;white-space:nowrap}
   .features span{display:block;font-size:.88rem;color:var(--ink-soft);margin-top:.15rem}
 </style>
 </head>
@@ -211,15 +211,13 @@
     <p class="tagline">irodori-TTS を Windows で手軽に使える、無料の日本語 読み上げ（音声合成）アプリです。<br>
       <strong>読み分けちゃん2 を使っていない方も、これだけで使えます。</strong></p>
     <ul class="features">
-      <li><strong>GeForce RTX／Radeon 両対応</strong></li>
-      <li><strong>インストーラーで入れるだけ</strong><span>Python も WSL も不要</span></li>
-      <li><strong>マルチ GPU 切り替え対応</strong><span>2 枚あれば、画面で切り替え</span></li>
+      <li><strong>RTX・Radeon 両対応</strong><span>Radeon は一部が試作（<a href="#gpus">対応 GPU の一覧</a>）</span></li>
+      <li><strong>インストーラーで導入</strong><span>Python も WSL も不要</span></li>
+      <li><strong>マルチ GPU 切り替え対応</strong><span>使う GPU を画面で切り替え</span></li>
     </ul>
     <ul class="lead">
-      <li>むずかしい準備は要りません。<strong>入れて、開いて、打つだけ</strong>です。Python も要りません。</li>
       <li><strong>声は自分の音声ファイルから作ります。</strong>最初から入っている声は「シャンパンコール（ホスクラ）」の 1 つだけです。</li>
       <li>配信ソフト <strong>読み分けちゃん2</strong> の読み上げにも、<a href="developers.html">自分のアプリやスクリプト</a>（OpenAI 互換の API）からも使えます。</li>
-      <li>NVIDIA の <strong>GeForce RTX</strong> と、AMD の <strong>Radeon</strong> で動きます（Radeon は一部の機種が試作です。<a href="#gpus">対応の表</a>）。2 つ入っているパソコンでは、使う方を画面で選べます。</li>
       <li>使わない間は〔休止〕でグラフィックスのメモリを空けられます。ゲームや配信ソフトと同じパソコンで使う方に。</li>
     </ul>
   </header>
