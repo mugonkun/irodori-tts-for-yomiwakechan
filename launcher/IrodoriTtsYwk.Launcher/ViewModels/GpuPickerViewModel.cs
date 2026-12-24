@@ -177,7 +177,9 @@ public sealed class GpuPickerViewModel : ObservableObject
 
     /// <summary>試作の板か（<b>純関数</b>）＝使える（か、取得すれば使える）が、実機で確かめていない世代。</summary>
     public static bool IsExperimental(GpuEntry entry) =>
-        !entry.Verified && (entry.Usable || NeedsAcquisition(entry)) && entry.Vendor == "amd";
+        !entry.Verified && (entry.Usable || NeedsAcquisition(entry)) && entry.Vendor == "amd"
+        // 確かめた世代の、確かめていない板（Radeon 8050S）は試作ではない＝「動作は未確認」の添え書きだけ。
+        && Contracts.RadeonGenerations.ForArch(entry.Arch) is not { Verified: true };
 
     /// <summary>旧世代の試作の板か（<b>純関数</b>）＝RX 6000／RX 5700。</summary>
     public static bool IsLegacy(GpuEntry entry) =>

@@ -548,4 +548,19 @@ public sealed class GpuPickerTests
         var stopped = BandText.For(ServerState.Stopped, null, new BandContext(HeldAfterFailure: true, UserStopped: true));
         Assert.NotEqual(BandText.HeldAfterFailureHint, stopped.Reason);
     }
+
+    [Fact]
+    public void Radeon8050Sは使えるが_確かめたとは言わない_試作でもない()
+    {
+        Assert.True(GpuCatalog.IsVerifiedBoard("gfx1151", "AMD Radeon(TM) 8060S Graphics"));
+        Assert.True(GpuCatalog.IsVerifiedBoard("gfx1151:xnack-", "AMD Radeon(TM) 8060S Graphics"));
+        Assert.False(GpuCatalog.IsVerifiedBoard("gfx1151", "AMD Radeon(TM) 8050S Graphics"));
+        Assert.False(GpuCatalog.IsVerifiedBoard("gfx1100", "AMD Radeon RX 7900 XTX"));
+
+        var entry = new GpuEntry(
+            "gpu-x", "AMD Radeon(TM) 8050S Graphics", "amd", "rocm", null, true, Usable: true, Verified: false,
+            null, null, false, false, null, "gfx1151");
+        Assert.False(GpuPickerViewModel.IsExperimental(entry));
+        Assert.EndsWith(UiStrings.GpuPickerUnverifiedSuffix, GpuPickerViewModel.LabelFor(entry), StringComparison.Ordinal);
+    }
 }

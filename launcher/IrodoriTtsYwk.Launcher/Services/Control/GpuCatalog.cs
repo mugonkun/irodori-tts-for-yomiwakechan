@@ -35,6 +35,25 @@ public static class GpuCatalog
     /// <summary>配布版が実機で確かめた Radeon の世代（契約 ⑹＝確認済みは gfx1151 だけ）。</summary>
     public static readonly string[] VerifiedRocmArchs = ["gfx1151"];
 
+    /// <summary>
+    /// その板を「実機で確かめた」と言ってよいか（<b>純関数</b>）。
+    /// <para>
+    /// 確かめた世代（gfx1151）でも、実機で動かしたのは <b>Radeon 8060S</b> だけである。同じ世代の 8050S は
+    /// 同じ部品で動く見込みが高いが、報告が無い（司令官の裁定 2026-12-24＝「対応の見込みが高いが報告無し」）。
+    /// ＝使える板として出すが、「確かめた」とは言わない（試作の札は付けない）。
+    /// </para>
+    /// </summary>
+    public static bool IsVerifiedBoard(string? arch, string? name)
+    {
+        var head = arch?.Split(':')[0].Trim();
+        if (head is null || !VerifiedRocmArchs.Contains(head, StringComparer.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return name is not null && name.Contains("8060S", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>統合メモリの世代（内蔵 GPU）＝「VRAM」は共有の割り当て分であって板の VRAM ではない。</summary>
     public static readonly string[] SharedMemoryArchs =
         ["gfx1033", "gfx1035", "gfx1036", "gfx1037", "gfx1103", "gfx1150", "gfx1151", "gfx1152", "gfx1153"];
@@ -127,8 +146,7 @@ public static class GpuCatalog
                     : gpu.TotalMemoryBytes > 0 ? gpu.TotalMemoryBytes : null;
 
                 var tooSmall = !shared && vram is long bytes && bytes < MinimumVramBytes;
-                var verified = !isRocm
-                    || (arch is not null && VerifiedRocmArchs.Contains(arch, StringComparer.OrdinalIgnoreCase));
+                var verified = !isRocm || IsVerifiedBoard(arch, gpu.Name);
 
                 entries.Add(new GpuEntry(
                     id,
@@ -209,7 +227,9 @@ public static class GpuCatalog
                               && SharedMemoryArchs.Contains(generation.Arch, StringComparer.OrdinalIgnoreCase),
                 Usable: false,
                 // 取得すれば使える板の「確かめた世代か」＝Radeon は表のとおり・RTX は確かめてある。
-                Verified: generation?.Verified ?? (vendor == "nvidia"),
+                Verified: generation is null
+                    ? vendor == "nvidia"
+                    : generation.Verified && IsVerifiedBoard(generation.Arch, adapter.Name),
                 reason,
                 code,
                 Current: false,
