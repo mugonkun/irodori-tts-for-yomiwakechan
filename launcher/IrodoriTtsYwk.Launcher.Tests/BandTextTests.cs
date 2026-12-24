@@ -168,7 +168,7 @@ public sealed class BandTextTests
         var band = BandText.For(
             ServerState.Failed, internalLine, new BandContext(GpuName: "NVIDIA GeForce RTX 3090"));
 
-        Assert.StartsWith("前に使っていたグラフィックスが見つかりません。", band.Reason, StringComparison.Ordinal);
+        Assert.StartsWith("選んである GPU が見つかりません。", band.Reason, StringComparison.Ordinal);
         Assert.Contains("NVIDIA GeForce RTX 3090", band.Reason, StringComparison.Ordinal);
         Assert.Equal(BandActionKind.OpenSettings, band.Action);
     }

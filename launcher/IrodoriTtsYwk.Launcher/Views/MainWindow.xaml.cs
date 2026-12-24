@@ -257,6 +257,11 @@ public partial class MainWindow : Window
                 _model.GpuPicker.NoteSwitched();
                 _ = RefreshGpuPickerAsync(refresh: true);
             }
+            else if (state == Services.Control.ControlContract.StateFailed && _lastControlState != state)
+            {
+                // 落ちた・起こせなかった回＝一覧を数え直す（選んである板が居なくなった回に、残った板を見せる）。
+                _ = RefreshGpuPickerAsync(refresh: true);
+            }
             else if (state == Services.Control.ControlContract.StateReady
                      && _lastControlState != state
                      && !_model.GpuPicker.Rows.Any(static r => r.Entry.Current))

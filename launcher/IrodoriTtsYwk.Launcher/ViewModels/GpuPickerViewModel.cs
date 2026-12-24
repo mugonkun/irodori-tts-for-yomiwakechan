@@ -101,6 +101,9 @@ public sealed class GpuPickerViewModel : ObservableObject
         }
     }
 
+    /// <summary>制御の口が言う「次に使う板」（一覧に居ない事が在る＝外した板）。</summary>
+    private string? _selectedIdFromControl;
+
     /// <summary>「いま使っている GPU：…」の 1 行。</summary>
     public string CurrentText
     {
@@ -116,10 +119,19 @@ public sealed class GpuPickerViewModel : ObservableObject
     }
 
     /// <summary>選ぶ欄を出すか＝選べる板が 2 枚以上（1 枚だけの人には名前だけ）。</summary>
-    public bool HasChoice => Rows.Count(static r => r.Selectable) >= 2;
+    public bool HasChoice => Rows.Count(static r => r.Selectable) >= 2 || SelectedBoardMissing;
+
+    /// <summary>
+    /// 選んである板が一覧に居ない（外した・差し替えた）＝選べる板が 1 枚でも、選ぶ欄と釦を出す
+    /// （実機・2026-12-24＝外付けの RTX を外すと、残った 1 枚へ選び直す所がどこにも無かった）。
+    /// </summary>
+    public bool SelectedBoardMissing =>
+        _selectedIdFromControl is not null
+        && Rows.Any(static r => r.Selectable)
+        && Rows.All(r => r.Id != _selectedIdFromControl);
 
     /// <summary>一覧に在る（選べない物も含む）板の数が 2 枚以上か＝使えない板の理由を見せる値打ちが在る。</summary>
-    public bool HasList => Rows.Count >= 2;
+    public bool HasList => Rows.Count >= 2 || SelectedBoardMissing;
 
     /// <summary>〔切り替える〕を押せるか＝選べる行を選んでいて、いまの板と違い、ほかの操作が進んでいない。</summary>
     public bool CanSwitch =>
@@ -157,6 +169,11 @@ public sealed class GpuPickerViewModel : ObservableObject
             }
 
             var lines = new List<string>(3);
+            if (SelectedBoardMissing)
+            {
+                lines.Add(UiStrings.GpuPickerMissingNote);
+            }
+
             if (IsExperimental(row.Entry))
             {
                 lines.Add(UiStrings.GpuPickerExperimentalNote);
@@ -256,6 +273,7 @@ public sealed class GpuPickerViewModel : ObservableObject
         var wanted = keep ?? entries.FirstOrDefault(static e => e.Selected)?.Id ?? _currentId;
         _selected = Rows.FirstOrDefault(r => r.Id == wanted) ?? Rows.FirstOrDefault(static r => r.Selectable);
         RaisePropertyChanged(nameof(Selected));
+        RaisePropertyChanged(nameof(SelectedBoardMissing));
         RaisePropertyChanged(nameof(HasChoice));
         RaisePropertyChanged(nameof(HasList));
         RepaintCurrent();
@@ -270,6 +288,15 @@ public sealed class GpuPickerViewModel : ObservableObject
     /// <param name="targetId">進んでいる切り替えの行き先（切り替えの最中だけ）。</param>
     public void ApplyControl(string? controlState, string? currentId, string? selectedId, string? targetId = null)
     {
+        if (_selectedIdFromControl != selectedId)
+        {
+            _selectedIdFromControl = selectedId;
+            RaisePropertyChanged(nameof(SelectedBoardMissing));
+            RaisePropertyChanged(nameof(HasChoice));
+            RaisePropertyChanged(nameof(HasList));
+            RaiseSelectedNote();
+        }
+
         var entering = controlState == ControlContract.StateSwitching
                        && _controlState != ControlContract.StateSwitching;
         var leaving = _controlState == ControlContract.StateSwitching

@@ -688,6 +688,21 @@ public sealed class MainViewModel : ObservableObject
                         return false;
                     }
 
+                    // **1 枚も数えられなかった回**（実機・2026-12-24＝外付けの RTX を外した）＝CUDA 用の一式は
+                    // GPU を 1 枚も見ないので、上の門を素通りして起こし、wrapper が「GPU を見られません」で落ちていた
+                    // （帯は別の動かし方を勧め、勧めに乗っても板の覚えが残って起きられなかった）。
+                    // Windows が知っている板の中に、覚えてある名前が無ければ「居なくなった」と決めて、ここで止める。
+                    var adapterNames = await Task.Run(
+                            static () => new Services.Gpu.DxgiGpuAdapters().Adapters()
+                                .Select(static a => a.Name).ToArray(),
+                            cancellationToken)
+                        .ConfigureAwait(true);
+                    if (GpuResolver.SavedBoardIsGone(adapterNames, _settings.GpuName))
+                    {
+                        FailBeforeStart(notFound);
+                        return false;
+                    }
+
                     Status.AppendLog(notFound);
                 }
             }

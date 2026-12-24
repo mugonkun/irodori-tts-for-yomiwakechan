@@ -202,6 +202,27 @@ public static class GpuResolver
     }
 
     /// <summary>見つからないときに UI へ出す 1 行（設計書 §3）。</summary>
+    /// <summary>
+    /// <b>覚えてある板が、このパソコンから居なくなったか</b>（<b>純関数</b>）。
+    /// <para>
+    /// 動かすための一式に GPU を数えさせて 1 枚も返らなかった回に使う（外付けの RTX を外した機体で、
+    /// CUDA 用の一式は GPU を 1 枚も見ない＝実機・2026-12-24）。Windows が知っている板の名前の中に、
+    /// 覚えてある名前が無ければ「居なくなった」。名前が在れば、数え損ねただけかも知れないので偽。
+    /// Windows の一覧が空の回（読めなかった）も偽＝今までどおり先へ進む。
+    /// </para>
+    /// </summary>
+    public static bool SavedBoardIsGone(IReadOnlyList<string> adapterNames, string? savedName)
+    {
+        ArgumentNullException.ThrowIfNull(adapterNames);
+        if (string.IsNullOrWhiteSpace(savedName) || adapterNames.Count == 0)
+        {
+            return false;
+        }
+
+        var wanted = savedName.Trim();
+        return !adapterNames.Any(n => string.Equals(n?.Trim(), wanted, StringComparison.OrdinalIgnoreCase));
+    }
+
     public static string NotFoundMessage(string? savedName, string? savedUuid)
     {
         var name = string.IsNullOrWhiteSpace(savedName) ? "前回の GPU" : savedName.Trim();

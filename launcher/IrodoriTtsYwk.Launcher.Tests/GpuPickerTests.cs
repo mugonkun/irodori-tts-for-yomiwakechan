@@ -563,4 +563,32 @@ public sealed class GpuPickerTests
         Assert.False(GpuPickerViewModel.IsExperimental(entry));
         Assert.EndsWith(UiStrings.GpuPickerUnverifiedSuffix, GpuPickerViewModel.LabelFor(entry), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void 覚えてある板が居なくなった事を_Windowsの一覧の名前で決める()
+    {
+        string[] radeonOnly = ["MS Idd Device", "AMD Radeon(TM) 8060S Graphics"];
+        Assert.True(GpuResolver.SavedBoardIsGone(radeonOnly, "NVIDIA GeForce RTX 3090"));
+        Assert.False(GpuResolver.SavedBoardIsGone(radeonOnly, "AMD Radeon(TM) 8060S Graphics"));
+        Assert.False(GpuResolver.SavedBoardIsGone(radeonOnly, " amd radeon(tm) 8060s graphics "));
+
+        // 名前を覚えていない・Windows の一覧が読めなかった回は、決めない（今までどおり先へ進む）。
+        Assert.False(GpuResolver.SavedBoardIsGone(radeonOnly, null));
+        Assert.False(GpuResolver.SavedBoardIsGone([], "NVIDIA GeForce RTX 3090"));
+    }
+
+    [Fact]
+    public void 選んである板が居ない回の帯は_板の名前で言い_設定を開く()
+    {
+        var line = BandText.For(
+            ServerState.Failed,
+            GpuResolver.NotFoundMessage("NVIDIA GeForce RTX 3090", "GPU-1"),
+            new BandContext(GpuName: "NVIDIA GeForce RTX 3090"));
+        Assert.Contains("NVIDIA GeForce RTX 3090", line.Reason, StringComparison.Ordinal);
+        Assert.Contains("使う GPU", line.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("CUDA", line.Headline + line.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("ROCm", line.Headline + line.Reason, StringComparison.Ordinal);
+        Assert.Equal(BandText.GpuReselectButton, line.ActionLabel);
+        Assert.Equal(BandActionKind.OpenSettings, line.Action);
+    }
 }

@@ -302,6 +302,9 @@ public static class BandText
         "前回、この GPU（試作）では読み上げの用意ができませんでした。自動では始めません。"
         + "もう一度試すか、「設定」の「使う GPU」で別の GPU を選んでください。";
 
+    /// <summary>選んである板が居ない回の釦（設定の「使う GPU」を開く）。</summary>
+    public const string GpuReselectButton = "使う GPU を選び直す";
+
     public const string AutoStartOffHint =
         "アプリを開いても自動で準備しない設定になっています。（設定 の「"
         + UiStrings.SettingsAutoStart + "」で変えられます）";
@@ -549,10 +552,11 @@ public static class BandText
         {
             var name = string.IsNullOrWhiteSpace(ctx.GpuName) ? null : ctx.GpuName!.Trim();
             return Fail(
-                "前に使っていたグラフィックスが見つかりません。",
-                "設定に覚えてある GPU" + (name is null ? string.Empty : "（" + name + "）")
-                    + "が、いまこのパソコンに見当たりません（差し替えたときに起きます）。",
-                "使うグラフィックスを選び直す",
+                "選んである GPU が見つかりません。",
+                (name is null ? "前に使っていた GPU" : "「" + name + "」")
+                    + "が、いまこのパソコンに見当たりません（外した・差し替えたときに起きます）。"
+                    + "「設定」の「使う GPU」で、使う GPU を選び直してください。",
+                GpuReselectButton,
                 BandActionKind.OpenSettings);
         }
 

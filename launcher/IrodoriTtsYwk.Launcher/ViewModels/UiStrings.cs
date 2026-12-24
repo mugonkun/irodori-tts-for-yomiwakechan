@@ -112,6 +112,10 @@ public static class UiStrings
     /// <summary>試作の板の添え書き（選ぶ欄の 1 行）。</summary>
     public const string GpuPickerExperimentalSuffix = "（試作・動作未確認）";
 
+    /// <summary>選んである板が居ない回に、選ぶ欄の下へ出す 1 行。</summary>
+    public const string GpuPickerMissingNote =
+        "選んであった GPU が見つかりません。使う GPU を選んで〔切り替える〕を押してください。";
+
     /// <summary>旧世代の試作の板の添え書き（RX 6000／RX 5700）。</summary>
     public const string GpuPickerLegacySuffix = "（試作・動作未確認・旧世代）";
 
