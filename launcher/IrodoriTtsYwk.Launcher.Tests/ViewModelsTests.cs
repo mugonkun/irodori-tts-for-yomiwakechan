@@ -1792,7 +1792,7 @@ public sealed class FirstRunViewModelTests : IDisposable
     [Fact]
     public void いま何をしているかの1行は段ごとに1つ()
     {
-        Assert.Equal("落とした物を組み立てています。", FirstRunViewModel.PhaseLine(FirstRunStep.Install));
+        Assert.Equal("ダウンロードしたファイルを使えるようにしています。", FirstRunViewModel.PhaseLine(FirstRunStep.Install));
         Assert.Equal("声のデータをダウンロードしています。", FirstRunViewModel.PhaseLine(FirstRunStep.Models));
         Assert.Equal("動くか確かめています。", FirstRunViewModel.PhaseLine(FirstRunStep.Start));
 

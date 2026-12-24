@@ -773,7 +773,8 @@ public sealed class StatusViewModel : ObservableObject
             SmartAppControlBlocked: _smartAppControlBlocked,
             SmartAppControl: _smartAppControl,
             ControlState: _controlState,
-            Resuming: _resuming);
+            Resuming: _resuming,
+            AudioBroken: _audioBroken);
 
         var next = BandText.For(State, Reason, context);
         if (!Equals(_band, next))
@@ -1001,6 +1002,15 @@ public sealed class StatusViewModel : ObservableObject
     private bool _sleepConfirmOpen;
     private bool _resuming;
     private bool _wakeHintVisible;
+    private bool _audioBroken;
+
+    /// <summary>wrapper が「出た音が音ではなかった」と告げる 1 行の頭（<c>server/ywk_server.py</c> と同じ綴り）。</summary>
+    public const string AudioCheckMarker = "ywk_audio_check";
+
+    /// <summary>暖機の失敗の 1 行が、音の検査の失敗か（<b>純関数</b>）。</summary>
+    public static bool IsAudioCheckFailure(string? warmupError) =>
+        !string.IsNullOrWhiteSpace(warmupError)
+        && warmupError.TrimStart().StartsWith(AudioCheckMarker, StringComparison.Ordinal);
 
     /// <summary>休止へ向かっている・GPU を切り替えている最中（走っている 1 件は待ってから止める）。</summary>
     public bool IsControlBusy =>
@@ -1331,6 +1341,7 @@ public sealed class StatusViewModel : ObservableObject
             _osGpuRows = [];
             _serverAnswered = false;
             _runtimeLoaded = false;
+            _audioBroken = false;
             RepaintMemory();
             GpuMismatch = null;
             RefreshBand();
@@ -1359,6 +1370,9 @@ public sealed class StatusViewModel : ObservableObject
 
             ApplySmartAppControlBlock(true);
         }
+
+        // 準備の読み上げで出た音が音ではなかった（wrapper の印＝`ywk_audio_check`）。
+        _audioBroken = IsAudioCheckFailure(status.Warmup?.Error);
 
         DeviceText = Compose(status.Device);
         WarmupText = Compose(status.Warmup, warmupBlocked);

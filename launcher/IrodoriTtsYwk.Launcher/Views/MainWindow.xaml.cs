@@ -392,8 +392,10 @@ public partial class MainWindow : Window
         switch (reply.Body)
         {
             case Services.Control.ControlAccepted { Operation: not null }:
+                // 欄の下には何も足さない（帯と、欄の上の「切り替え中　A → B」が同じ事を言っている＝
+                // Astra の 4 回目の検分）。済んだら「切り替えました。」が出る。
                 _model.AppendLog("GPU を切り替えます（" + name + "）。");
-                return string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerSwitchingFormat, name);
+                return null;
 
             case Services.Control.ControlAccepted { Changed: true }:
                 return string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerSavedFormat, name);

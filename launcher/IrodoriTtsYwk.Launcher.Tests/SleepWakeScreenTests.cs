@@ -127,6 +127,61 @@ public sealed class SleepWakeScreenTests
     }
 
     [Fact]
+    public void 準備の読み上げで出た音が音でなければ緑にしない()
+    {
+        Assert.True(StatusViewModel.IsAudioCheckFailure("ywk_audio_check: 出た音が無音でした（この GPU では…）"));
+        Assert.False(StatusViewModel.IsAudioCheckFailure("RuntimeError: out of memory"));
+        Assert.False(StatusViewModel.IsAudioCheckFailure(null));
+
+        var line = BandText.For(ServerState.Ready, null, new BandContext(AudioBroken: true));
+        Assert.Equal(BandSeverity.Bad, line.Severity);
+        Assert.Equal(BandText.AudioBrokenHeadline, line.Headline);
+        Assert.Equal(BandActionKind.OpenSettings, line.Action);
+        Assert.Contains("使う GPU", line.Reason, System.StringComparison.Ordinal);
+
+        // 載っていない間は、その状態の字が勝つ。
+        Assert.NotEqual(
+            BandText.AudioBrokenHeadline,
+            BandText.For(ServerState.Starting, null, new BandContext(AudioBroken: true)).Headline);
+        Assert.Equal(BandText.Ready, BandText.For(ServerState.Ready, null, new BandContext(AudioBroken: false)).Headline);
+    }
+
+    [Fact]
+    public void Radeon用は選んだ板だけを子に見せ試作の世代は復号をCPUに置く()
+    {
+        var paths = new AppPaths(@"C:\app", @"C:\app", @"C:\data\runtime", @"C:\data", developerMode: false);
+
+        // 確かめた世代（8060S）＝板 1 枚なら今までと同じ（0 番・復号も GPU）。
+        var radeon = new LauncherSettings { Variant = "rocm-gfx1151" };
+        var env = ServerEnvironment.Build(radeon, paths, gpuIndex: 0);
+        Assert.Equal("cuda:0", env[ServerEnvironment.ModelDevice]);
+        Assert.Equal("cuda:0", env[ServerEnvironment.CodecDevice]);
+        Assert.Equal("0", env[ServerEnvironment.HipVisibleDevices]);
+
+        // 2 枚目の Radeon を選んだ回＝その板だけを見せて、子からは 0 番。
+        env = ServerEnvironment.Build(radeon, paths, gpuIndex: 1);
+        Assert.Equal("cuda:0", env[ServerEnvironment.ModelDevice]);
+        Assert.Equal("1", env[ServerEnvironment.HipVisibleDevices]);
+
+        // 試作の世代（RX 7900）＝復号は CPU。精度は載せない（子が、置き場に合わせて決める）。
+        var experimental = new LauncherSettings { Variant = "rocm-gfx1100" };
+        env = ServerEnvironment.Build(experimental, paths, gpuIndex: 0);
+        Assert.Equal("cuda:0", env[ServerEnvironment.ModelDevice]);
+        Assert.Equal("cpu", env[ServerEnvironment.CodecDevice]);
+        Assert.False(env.ContainsKey(ServerEnvironment.CodecPrecision));
+        Assert.True(ServerEnvironment.CodecOnCpu("rocm-gfx1201"));
+        Assert.False(ServerEnvironment.CodecOnCpu("rocm-gfx1151"));
+        Assert.False(ServerEnvironment.CodecOnCpu("cu130"));
+
+        // RTX は今までどおり（板の番号をそのまま渡す・見せる板は絞らない）。
+        var rtx = new LauncherSettings { Variant = "cu130" };
+        env = ServerEnvironment.Build(rtx, paths, gpuIndex: 1);
+        Assert.Equal("cuda:1", env[ServerEnvironment.ModelDevice]);
+        Assert.Equal("cuda:1", env[ServerEnvironment.CodecDevice]);
+        Assert.False(env.ContainsKey(ServerEnvironment.HipVisibleDevices));
+    }
+
+    [Fact]
     public void 口の状態が無ければ帯は今までどおり()
     {
         Assert.Equal(BandText.Ready, BandText.For(ServerState.Ready, null).Headline);

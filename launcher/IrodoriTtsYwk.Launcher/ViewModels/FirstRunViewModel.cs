@@ -306,11 +306,15 @@ public sealed class FirstRunViewModel : ObservableObject
         // 選べる機体でだけ、板の決まり（<see cref="Services.Control.GpuCatalog.DefaultChoice"/>）を聞く。
         // 片方しか選べない機体は、今までどおり（聞かない）。
         _defaultGpu = null;
-        if (!_variantChosen && DefaultGpuAsync is { } pickGpu && OffersBothFamilies(VariantChoices))
+        _gpuCandidates = 0;
+        if (!_variantChosen && GpuEntriesAsync is { } listGpus)
         {
             try
             {
-                _defaultGpu = await pickGpu(cancellationToken).ConfigureAwait(true);
+                var entries = await listGpus(cancellationToken).ConfigureAwait(true);
+                _gpuCandidates = entries.Count(static e =>
+                    e.Usable || e.ReasonCode == Services.Control.ControlContract.GpuRuntimeNotInstalled);
+                _defaultGpu = Services.Control.GpuCatalog.DefaultChoice(entries);
             }
             catch (OperationCanceledException)
             {
@@ -347,10 +351,31 @@ public sealed class FirstRunViewModel : ObservableObject
     /// <summary>
     /// はじめに選んでおく板を決める手（主窓が差す・両対応版）。null＝聞かない（今までの勧めだけ）。
     /// </summary>
-    public Func<CancellationToken, Task<Services.Control.GpuEntry?>>? DefaultGpuAsync { get; set; }
+    public Func<CancellationToken, Task<IReadOnlyList<Services.Control.GpuEntry>>>? GpuEntriesAsync { get; set; }
 
     /// <summary>決まりで選ばれた板（聞いていない・決まらなかった回は null）。</summary>
     private Services.Control.GpuEntry? _defaultGpu;
+
+    /// <summary>選べる板（使える板＋取得すれば使える板）の数。理由の 1 行は 2 枚以上のときだけ出す。</summary>
+    private int _gpuCandidates;
+
+    /// <summary>
+    /// 2 枚目に「最初に使う GPU」を見出しで出すか＝決まりの板が決まっていて、いまの動かし方がその板の物。
+    /// 利用者が詳細で動かし方を選び直した回・板を数えられなかった回は、今までの 1 行（<see cref="DecisionLine"/>）。
+    /// </summary>
+    public bool FirstGpuVisible => DefaultGpuMatchesVariant();
+
+    /// <summary>今までの 1 行を本文に出すか（「最初に使う GPU」を出した回は詳細の中へ移る）。</summary>
+    public bool DecisionVisible => !FirstGpuVisible;
+
+    /// <summary>「最初に使う GPU　NVIDIA GeForce RTX 3090」。</summary>
+    public string FirstGpuLine => _defaultGpu is null
+        ? string.Empty
+        : string.Format(
+            System.Globalization.CultureInfo.InvariantCulture, UiStrings.WizardFirstGpuFormat, _defaultGpu.Name);
+
+    /// <summary>自動で決めた理由を出すか＝選べる GPU が 2 枚以上（1 枚だけの人には、名前だけ）。</summary>
+    public bool FirstGpuWhyVisible => FirstGpuVisible && _gpuCandidates >= 2;
 
     /// <summary>RTX 用（cu130／cu126）と Radeon 用（rocm-*）の両方が選べるか（<b>純関数</b>）。</summary>
     public static bool OffersBothFamilies(IReadOnlyList<string> choices)
@@ -1476,7 +1501,7 @@ public sealed class FirstRunViewModel : ObservableObject
         var head = step switch
         {
             FirstRunStep.Download => "必要な部品をダウンロードしています",
-            FirstRunStep.Install => "落とした物を組み立てています",
+            FirstRunStep.Install => "ダウンロードしたファイルを使えるようにしています",
             FirstRunStep.Models => "声のデータをダウンロードしています",
             FirstRunStep.Warmup => "新しいファイルを確認しています",
             FirstRunStep.Start => "動くか確かめています",
@@ -1634,6 +1659,11 @@ public sealed class FirstRunViewModel : ObservableObject
                 _settings.FirstRunCompleted = true;
                 _store.Save(_settings);
                 Record("初回取得が終わりました。");
+
+                // **うまく行った後に、前の失敗の字を残さない**（実機で見つけた・2026-12-24）＝
+                // 起動の確認をやり直して通った回、最後の「使えます。」の画面に、やり直す前の
+                // 「止まりました…」の 1 行が残っていた。
+                Message = string.Empty;
                 Step = FirstRunStep.Done;
                 return;
             }
@@ -1890,6 +1920,10 @@ public sealed class FirstRunViewModel : ObservableObject
         RaisePropertyChanged(nameof(VariantNote));
         RaisePropertyChanged(nameof(VariantFromSettings));
         RaisePropertyChanged(nameof(DecisionLine));
+        RaisePropertyChanged(nameof(FirstGpuVisible));
+        RaisePropertyChanged(nameof(DecisionVisible));
+        RaisePropertyChanged(nameof(FirstGpuLine));
+        RaisePropertyChanged(nameof(FirstGpuWhyVisible));
         RaisePropertyChanged(nameof(DriverVersion));
         RaisePropertyChanged(nameof(VariantBlocked));
         RaisePropertyChanged(nameof(VariantBlockReason));

@@ -177,7 +177,21 @@ public static class UiStrings
 
     /// <summary>はじめの準備で、初めに選んである板の理由（{0}＝板の名前）。</summary>
     public const string WizardDefaultGpuFormat =
-        "ゲームや画面表示と取り合いにくい GPU（{0}）を初めに選んであります。設定の「使う GPU」で、あとから変えられます。";
+        "最初に使う GPU に「{0}」を選びました（必要なメモリを備えた GPU の中から、容量の小さいもの）。"
+        + "設定の「使う GPU」で、あとから変えられます。";
+
+    /// <summary>はじめの準備の 2 枚目＝最初に使う GPU の見出し（{0}＝板の名前）。</summary>
+    public const string WizardFirstGpuFormat = "最初に使う GPU　{0}";
+
+    /// <summary>
+    /// 同・自動で決めた理由（GPU が 2 枚以上在る機体でだけ出す）。「ゲームと取り合いにくい」とは言わない＝
+    /// ゲームが使う GPU を実際には判定していない。
+    /// </summary>
+    public const string WizardFirstGpuWhy =
+        "ほかの作業に大容量の GPU を残せるよう、必要なメモリを備えた GPU の中から、容量の小さいものを選びました。";
+
+    /// <summary>同・あとで替えられる事。</summary>
+    public const string WizardFirstGpuLater = "準備が終わった後も、［設定］の［使う GPU］で変更できます。";
 
     // ---- 休止と再開（両対応版・司令官の裁定 2026-12-24＝言葉は「休止」「再開」） ----
 
@@ -587,8 +601,9 @@ public static class UiStrings
 
     /// <summary>詳細の「使うグラフィックス」「動かし方」の役目（上の「使う GPU」と分ける 1 行）。</summary>
     public const string SettingsGpuAdvancedNote =
-        "ふつうは、いちばん上の「使う GPU」だけで足ります。ここは、CPU で動かす・動かし方を手で選ぶときの欄です"
-        + "（適用して、次にアプリを開いたときから効きます）。";
+        "ふつうは、いちばん上の「使う GPU」だけで足ります。ここは、CPU で動かす・動かし方を手で選ぶときの欄です。"
+        + "ここで選んで適用すると、次にアプリを開いたときから、ここで選んだ方で動きます"
+        + "（そのあと「使う GPU」で切り替えると、切り替えた方が勝ちます＝あとから選んだ方が効きます）。";
 
     /// <summary>適用。</summary>
     public const string SettingsApplyButton = "適用";
@@ -602,7 +617,8 @@ public static class UiStrings
     public const string WizardBackButton = "戻る";
 
     /// <summary>やめて閉じる。</summary>
-    public const string WizardCancelButton = "やめる";
+    /// <remarks>続きから再開できるので「やめる」ではなく「中断する」（Astra の 4 回目の検分）。</remarks>
+    public const string WizardCancelButton = "中断する";
 
     /// <summary>同意のチェック（決裁 130 Q3＝<b>チェックは残す</b>・初回に 1 度だけ）。</summary>
     public const string WizardAcceptCheck =

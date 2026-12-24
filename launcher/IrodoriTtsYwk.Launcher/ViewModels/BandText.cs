@@ -138,7 +138,8 @@ public sealed record BandContext(
     bool SmartAppControlBlocked = false,
     SmartAppControlState SmartAppControl = SmartAppControlState.Off,
     string? ControlState = null,
-    bool Resuming = false);
+    bool Resuming = false,
+    bool AudioBroken = false);
 
 /// <summary>帯の 1 行（丸・ひとこと・理由 1 行・1 手）。</summary>
 /// <param name="Severity">丸の色。</param>
@@ -246,6 +247,17 @@ public static class BandText
 
     /// <summary>GPU を切り替えている間。</summary>
     public const string Switching = "GPU を切り替えています…";
+
+    /// <summary>準備の読み上げで出た音が、音ではなかった回の名乗り。</summary>
+    public const string AudioBrokenHeadline = "この GPU では、声を正しく作れていません。";
+
+    /// <summary>その理由と、次にする事。</summary>
+    public const string AudioBrokenWhy =
+        "準備のための読み上げで出た音が、無音か、こわれていました。設定の「使う GPU」で別の GPU に切り替えるか、"
+        + "〔結果の知らせ方〕で知らせてください。";
+
+    /// <summary>その 1 手。</summary>
+    public const string AudioBrokenAction = "設定を開く";
 
     /// <summary>名乗りに経過の秒を添える（<c>休止の処理中…（経過 3 秒）</c>）。秒が無ければそのまま。</summary>
     public static string WithSeconds(string headline, int? seconds) =>
@@ -406,6 +418,16 @@ public static class BandText
         if (state is ServerState.Failed)
         {
             return Explain(reason, facts);
+        }
+
+        // **準備の読み上げで出た音が、音ではなかった**（無音・数ではない値）＝例外は出ていないので、
+        // 子は「使える」と名乗っている。そのまま緑にすると、コメントが全部無音で読まれる。
+        // 試作の世代の Radeon で起き得る（他人の機体の報告＝計算が黙って 0 になる）。
+        if (facts.AudioBroken && state is ServerState.Ready or ServerState.Warming && facts.AudioBroken)
+        {
+            return new BandLine(
+                BandSeverity.Bad, AudioBrokenHeadline, AudioBrokenWhy, AudioBrokenAction,
+                BandActionKind.OpenSettings);
         }
 
         // 再開の間は、初めての起動とは別の字で名乗る（声を読み込んでいる最中まで）。

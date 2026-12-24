@@ -2953,7 +2953,11 @@ def _warmup_run_shots(run_id: str, shots: list[dict[str, Any]], text: str) -> No
         try:
             _fire_warmup_shot(shot, text)
         except Exception as exc:  # noqa: BLE001 -- a warmup must not kill the server
-            message = scrub_text(f"{type(exc).__name__}: {exc}")
+            # The audio check's line starts with its marker, bare: the launcher
+            # reads the first word, and a type name in front would hide it.
+            message = scrub_text(
+                str(exc) if isinstance(exc, WarmupAudioBroken) else f"{type(exc).__name__}: {exc}"
+            )
             logger.warning(
                 "warmup shot %d/%d failed: kind=%s key=%s error=%s",
                 index,
@@ -2995,6 +2999,55 @@ def _warmup_run_shots(run_id: str, shots: list[dict[str, Any]], text: str) -> No
     _finish_warmup(run_id, "done", None)
 
 
+#: Prefix of the reason line when a warmup shot ran but the audio it produced
+#: cannot be speech.  The launcher keys its red band on this marker.
+AUDIO_CHECK_MARKER = "ywk_audio_check"
+
+#: Anything quieter than this at its loudest sample is silence.  Real speech
+#: peaks four or five orders of magnitude above it; exact zeros are what a GPU
+#: that silently computes nothing hands back.
+_AUDIO_CHECK_MIN_PEAK = 1e-6
+
+
+class WarmupAudioBroken(RuntimeError):
+    """A shot returned without an exception, and the audio is not speech."""
+
+
+def warmup_audio_check_enabled() -> bool:
+    """On unless ``YWK_WARMUP_AUDIO_CHECK`` says ``0`` / ``false`` / ``off``."""
+    raw = (os.environ.get("YWK_WARMUP_AUDIO_CHECK") or "").strip().lower()
+    return raw not in {"0", "false", "off", "no"}
+
+
+def audio_fault(audio: Any) -> str | None:
+    """Why ``audio`` cannot be speech, or ``None`` when it looks like sound.
+
+    Why this exists (司令官の裁定 2026-12-24: RX 7000／9000 を試作として載せる).
+    A GPU generation nobody has run this on can fail without raising: reports
+    from other people's machines describe ROCm builds that return a matrix of
+    zeros, or NaN, with ``torch.cuda.is_available()`` true and no exception.
+    The app only checks that a wav came back and has a length, so such a GPU
+    would read every comment as silence and look healthy.  The warmup is the
+    one synthesis that runs before any listener hears anything -- so it is
+    where the result is looked at.  Two questions only: is every sample a
+    finite number, and is there any signal at all.  Nothing about quality.
+    """
+    try:
+        import torch  # noqa: PLC0415
+
+        tensor = audio if isinstance(audio, torch.Tensor) else torch.as_tensor(audio)
+        if tensor.numel() == 0:
+            return "出た音が空でした"
+        tensor = tensor.detach().to(dtype=torch.float32, device="cpu")
+        if not bool(torch.isfinite(tensor).all()):
+            return "出た音に、数ではない値が混じっていました"
+        if float(tensor.abs().max()) < _AUDIO_CHECK_MIN_PEAK:
+            return "出た音が無音でした"
+    except Exception:  # noqa: BLE001 -- a check that cannot run must not fail the warmup
+        return None
+    return None
+
+
 def _fire_warmup_shot(shot: dict[str, Any], text: str) -> None:
     """One shot down the upstream's own path.  The audio is discarded."""
     body: dict[str, Any] = {"model": str(upstream.settings.model_name), "input": text}
@@ -3032,9 +3085,15 @@ def _fire_warmup_shot(shot: dict[str, Any], text: str) -> None:
             _wait_until_quiet(WARMUP_QUIET_WAIT_S, cancel=_warmup_cancel)
             continue
         try:
-            upstream._synthesize_once(runtime, sampling_request)
+            result = upstream._synthesize_once(runtime, sampling_request)
         finally:
             _release_upstream_slot(semaphore)
+        if warmup_audio_check_enabled():
+            fault = audio_fault(getattr(result, "audio", None)) if result is not None else None
+            if fault is not None:
+                raise WarmupAudioBroken(
+                    f"{AUDIO_CHECK_MARKER}: {fault}（この GPU では、正しく計算できていない恐れがあります）"
+                )
         return
     raise RuntimeError(f"synthesis slot was busy for {_WARMUP_SLOT_ATTEMPTS} attempts: {last_error}")
 

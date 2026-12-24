@@ -460,11 +460,10 @@ public sealed class MainViewModel : ObservableObject
         };
 
         // はじめに選んでおく板（両対応版）＝制御の口の一覧に、司令官の決まりを当てる。
-        vm.DefaultGpuAsync = static async token =>
+        vm.GpuEntriesAsync = static async token =>
             AppServices.Control is { } control
-                ? Services.Control.GpuCatalog.DefaultChoice(
-                    await control.EntriesAsync(refresh: true, token).ConfigureAwait(true))
-                : null;
+                ? await control.EntriesAsync(refresh: true, token).ConfigureAwait(true)
+                : [];
 
         return vm;
     }
