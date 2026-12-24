@@ -133,6 +133,9 @@ public sealed class GpuPickerViewModel : ObservableObject
     public bool CanPick =>
         !_busy && _controlState is not (ControlContract.StateSwitching or ControlContract.StateSuspending);
 
+    /// <summary>取得を挟んだ切り替えが済んだ（主窓が、使えるようになった回に呼ぶ）。</summary>
+    public void NoteSwitched() => Message = UiStrings.GpuPickerSwitched;
+
     /// <summary>試作の板（使えるが、実機で確かめていない世代）を選んでいるか。</summary>
     public bool SelectedIsExperimental => _selected is { Entry: var e } && IsExperimental(e);
 

@@ -221,6 +221,9 @@ public partial class MainWindow : Window
     /// <summary>ランチャの画面から押した休止と切り替えの、走っている合成を待つ上限（秒）。</summary>
     private const int ScreenDrainSeconds = 5;
 
+    /// <summary>〔準備して切り替える〕で取得へ進んだ（使えるようになった回に、一覧と 1 行を直す）。</summary>
+    private bool _acquiringForGpu;
+
     /// <summary>直前に画面へ配った口の状態（再開が済んだ回を 1 度だけ拾うため）。</summary>
     private string? _lastControlState;
 
@@ -244,6 +247,15 @@ public partial class MainWindow : Window
             if (_lastControlState == Services.Control.ControlContract.StateSwitching && state != _lastControlState)
             {
                 _ = RefreshGpuPickerAsync(refresh: false);
+            }
+
+            // 〔準備して切り替える〕の取得が済んで使えるようになった回＝一覧を数え直し（板の id が、一式が入ると
+            // 変わる）、押した時の「取得します」の 1 行を「切り替えました」に替える（入れた形の通しで見つけた）。
+            if (_acquiringForGpu && state == Services.Control.ControlContract.StateReady)
+            {
+                _acquiringForGpu = false;
+                _model.GpuPicker.NoteSwitched();
+                _ = RefreshGpuPickerAsync(refresh: true);
             }
 
             // 再開が済んだ回にだけ、読み分けちゃん2 の側の事を 1 行（このアプリの字では約束しない）。
@@ -442,6 +454,7 @@ public partial class MainWindow : Window
         AppServices.SaveSettings();
         _model.ReapplySettings();
 
+        _acquiringForGpu = true;
         var line = string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerAcquiringFormat, entry.Name);
         _model.AppendLog(line);
 
