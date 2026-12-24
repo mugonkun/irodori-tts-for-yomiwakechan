@@ -825,6 +825,22 @@ public sealed class ControlEndpointTests
     }
 
     [Fact]
+    public void 綴りが変わっても同じ名前の板が1枚ならその板()
+    {
+        // 実機の形＝Radeon 8060S の綴りは、RTX 3090 を足したらバス 197 → 198 で変わった。
+        var now = new GpuInfo("30303030-3031-3938-3030-303030303030", "AMD Radeon(TM) 8060S Graphics", 0, 99L << 30, "198", "gfx1151", null, GpuSource.TorchProbe);
+        GpuInfo[] one = [now];
+
+        Assert.Null(GpuResolver.Find(one, "30303030-3031-3937-3030-303030303030"));
+        Assert.Same(now, GpuResolver.FindSameNamed(one, " amd radeon(tm) 8060s graphics "));
+
+        // 同じ名前が 2 枚・名前を覚えていない・名前が違う回は当てない。
+        Assert.Null(GpuResolver.FindSameNamed([now, now with { Index = 1, Uuid = "x" }], now.Name));
+        Assert.Null(GpuResolver.FindSameNamed(one, null));
+        Assert.Null(GpuResolver.FindSameNamed(one, "NVIDIA GeForce RTX 3090"));
+    }
+
+    [Fact]
     public void 同じ型の使えない板は番号で分かれる()
     {
         var adapter = new GpuAdapterInfo("0x9", "Intel(R) Arc(TM) A770", 16L << 30, GpuCatalog.VendorIntel, 0x56A0, 1, 8);

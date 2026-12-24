@@ -129,6 +129,47 @@ public static class GpuResolver
         return gpus.FirstOrDefault(g => NormalizeUuid(g.Uuid) == want);
     }
 
+    /// <summary>
+    /// 保存した UUID が見つからない回の<b>控えの探し方</b>＝<b>同じ名前の板がちょうど 1 枚</b>なら、それを同じ板と読む。
+    /// <para>
+    /// <b>なぜ要るか</b>（実機で見つけた・2026-12-24・Radeon 8060S に RTX 3090 を足した回）＝Radeon（ROCm）の
+    /// 「UUID」は板に固有の番号ではなく、<b>PCI のバス番号から作られた綴り</b>である（バス 197 の時は
+    /// <c>30303030-3031-3937-…</c>・板を 1 枚足してバスが 198 に動くと <c>…-3938-…</c>）。板を足す・外すだけで
+    /// 綴りが変わり、「前に使っていたグラフィックスが見つかりません」で起動が止まった。
+    /// </para>
+    /// <para>
+    /// 同じ名前の板が 2 枚以上在る回・名前を覚えていない回は<b>当てない</b>（null）＝別の板を黙って掴まない
+    /// （是正・2026-09-05 の掟はそのまま）。
+    /// </para>
+    /// </summary>
+    public static GpuInfo? FindSameNamed(IReadOnlyList<GpuInfo> gpus, string? savedName)
+    {
+        ArgumentNullException.ThrowIfNull(gpus);
+        if (string.IsNullOrWhiteSpace(savedName))
+        {
+            return null;
+        }
+
+        var wanted = savedName.Trim();
+        GpuInfo? found = null;
+        foreach (var gpu in gpus)
+        {
+            if (!string.Equals(gpu.Name?.Trim(), wanted, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (found is not null)
+            {
+                return null; // 同じ名前が 2 枚＝どちらか決められない
+            }
+
+            found = gpu;
+        }
+
+        return found;
+    }
+
     /// <summary><c>cuda:N</c> の N。見つからなければ null＝「前回の GPU が見つからない」。</summary>
     public static int? ResolveIndex(IReadOnlyList<GpuInfo> gpus, string? uuid) =>
         Find(gpus, uuid)?.Index;

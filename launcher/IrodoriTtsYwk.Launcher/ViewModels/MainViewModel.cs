@@ -611,6 +611,23 @@ public sealed class MainViewModel : ObservableObject
                 resolvedGpu = GpuResolver.Find(gpus.Gpus, _settings.GpuUuid)
                     ?? (string.IsNullOrWhiteSpace(_settings.GpuUuid) ? gpus.Gpus.FirstOrDefault() : null);
 
+                // **覚えてある綴りが見つからない回は、同じ名前の板がちょうど 1 枚ならそれを採る**
+                // （実機で見つけた・2026-12-24）＝Radeon の「UUID」は PCI のバス番号から作られるので、
+                // 板を足す・外すだけで変わる。採った回は設定の綴りを書き直し、記録に 1 行残す。
+                if (gpuIndex is null && !string.IsNullOrWhiteSpace(_settings.GpuUuid)
+                    && GpuResolver.FindSameNamed(gpus.Gpus, _settings.GpuName) is { } sameNamed)
+                {
+                    resolvedGpu = sameNamed;
+                    gpuIndex = sameNamed.Index;
+                    _settings.GpuUuid = sameNamed.Uuid;
+                    _settings.GpuName = sameNamed.Name;
+                    _store.Save(_settings);
+                    Status.ApplySettings(_settings);
+                    Settings.SyncFromLive();
+                    Status.AppendLog(
+                        "グラフィックスの並びが変わったので、同じ名前の GPU（" + sameNamed.Name + "）を使います。");
+                }
+
                 if (gpuIndex is null && !string.IsNullOrWhiteSpace(_settings.GpuUuid))
                 {
                     var notFound = GpuResolver.NotFoundMessage(_settings.GpuName, _settings.GpuUuid);
