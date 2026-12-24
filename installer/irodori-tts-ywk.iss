@@ -63,16 +63,31 @@
 ;       正本は launcher/IrodoriTtsYwk.Launcher/Contracts/AppPaths.cs の DataDirNameCuda／DataDirNameRadeon。
 ;   ⑵ AppMutex も **版ごと**（下の [Setup]）＝同 AppPaths.SingleInstanceMutexName の逐語。
 ;   ⑶ 旧い共有樹（%LOCALAPPDATA%\irodori-tts-ywk\）は移送の元としてだけ綴りが残る（LegacyDataDirName）。
+; 裁定 168-2（2026-12-24）＝**両対応版・統合の形は「乙」**＝
+;   ⑴ **素性（AppId・導入先・データ樹・錠・setup の檔名）は今の 2 つのまま、中身を同じにする**。
+;       どちらの setup で入れても、1 つのアプリが RTX も Radeon も動かす（在る GPU を見て決め、設定で切り替える）。
+;       データの引っ越しは無い。v2.0.12 からのアプリ内更新は、今までの路（…-cuda.exe／…-radeon.exe）のまま通る。
+;       新しく入れる人に見せる入口は 1 本（cuda の素性の setup）。radeon の素性の setup は、いま Radeon 版を
+;       使っている人のアプリ内更新のために置く。
+;   ⑵ **表示名から版の名札を外す**＝どちらも「irodori-TTS for 読み分けちゃん」。窓題と 1 字も違えない
+;       （ReleaseFlavor.cs の AppTitle）。CUDA／ROCm は表から消す。
+;       ※ 2 つの素性を両方入れている機体では、スタートメニューの近道が同じ名になる（後から入れた方が勝つ）。
+;          両方入れておく理由はもう無い（どちらも同じ事ができる）ので、片方を消してもらう。
+;   ⑶ **台帳は全部入れる**（RTX 用・Radeon 用・試作の世代・CPU）。どちらの素性かは、台帳ではなく
+;       {app}\release-flavor.txt（下の [Files]）と導入先の名で決まる（ReleaseFlavor.cs の TryDetectFromMarker）。
+;   PrevAppName＝v2.0.0〜v2.0.12 の AppName の逐語（[InstallDelete] が、その名の近道を消す）。
 #if Flavor == "radeon"
   #define MyAppId       "{ECA98712-1574-4D2A-A1FE-0FF5347BF185}"
-  #define MyAppName     "irodori-TTS for 読み分けちゃん － Radeon（ROCm）"
+  #define MyAppName     "irodori-TTS for 読み分けちゃん"
+  #define PrevAppName   "irodori-TTS for 読み分けちゃん － Radeon（ROCm）"
   #define OldAppName    "irodori-TTS for 読み分けちゃん（ROCm 版）"
   #define OlderAppName  "irodori-TTS for 読み分けちゃん（Radeon 版）"
   #define MyDirName     "irodori-tts-ywk-radeon"
   #define MyDataDirName "irodori-tts-ywk-radeon"
 #elif Flavor == "cuda"
   #define MyAppId       "{F228543A-DCF9-45A3-8826-7485C81E1757}"
-  #define MyAppName     "irodori-TTS for 読み分けちゃん － RTX（CUDA）"
+  #define MyAppName     "irodori-TTS for 読み分けちゃん"
+  #define PrevAppName   "irodori-TTS for 読み分けちゃん － RTX（CUDA）"
   #define OldAppName    "irodori-TTS for 読み分けちゃん（CUDA 版）"
   #define OlderAppName  "irodori-TTS for 読み分けちゃん"
   #define MyDirName     "irodori-tts-ywk-cuda"
@@ -158,20 +173,37 @@
 #if !FileExists(SrcExe + "\vcruntime140_cor3.dll")
   #error vcruntime140_cor3.dll is not next to the launcher exe (run build/release-build.ps1 first)
 #endif
-#if Flavor == "radeon"
-  #if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1151.json")
-    #error ledger/runtime-rocm-gfx1151.json is missing (this is the Radeon release)
-  #endif
-#else
-  #if !FileExists(SrcApp + "\ledger\runtime-cu130.json")
-    #error ledger/runtime-cu130.json is missing (this is the CUDA release)
-  #endif
-  #if !FileExists(SrcApp + "\ledger\runtime-cu126.json")
-    #error ledger/runtime-cu126.json is missing (this is the CUDA release)
-  #endif
+; 両対応版（裁定 168-2）＝どちらの素性の setup も、動かし方の台帳を全部持つ。
+#if !FileExists(SrcApp + "\ledger\runtime-cu130.json")
+  #error ledger/runtime-cu130.json is missing (both releases ship every runtime ledger since the dual release)
 #endif
-; rocm 台帳が CUDA 版の配布樹に紛れていないかは [Files] では見られない（写さないだけ）。
-; 混入の検査は build/installer-build.ps1 の門 A-3（設計書 §3-2）が持つ。
+#if !FileExists(SrcApp + "\ledger\runtime-cu126.json")
+  #error ledger/runtime-cu126.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1151.json")
+  #error ledger/runtime-rocm-gfx1151.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1100.json")
+  #error ledger/runtime-rocm-gfx1100.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1101.json")
+  #error ledger/runtime-rocm-gfx1101.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1102.json")
+  #error ledger/runtime-rocm-gfx1102.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1200.json")
+  #error ledger/runtime-rocm-gfx1200.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1201.json")
+  #error ledger/runtime-rocm-gfx1201.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\runtime-cpu.json")
+  #error ledger/runtime-cpu.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SourcePath + "\release-flavor-" + Flavor + ".txt")
+  #error installer/release-flavor-<flavor>.txt is missing (the marker the launcher reads to tell which release it is)
+#endif
 
 [Setup]
 AppId={{#MyAppId}
@@ -246,6 +278,7 @@ Type: filesandordirs; Name: "{app}\voices\presets"
 ; （v1.1.0 を 1 度も通っていない機体）には v1.0 世代の名の近道が残り、新旧 2 本が並ぶ。
 ;   OldAppName  ＝v1.1.0 世代（cuda「…（CUDA 版）」／radeon「…（ROCm 版）」）
 ;   OlderAppName＝v1.0 世代（cuda は版なし／radeon「…（Radeon 版）」）
+Type: files; Name: "{autoprograms}\{#PrevAppName}.lnk"
 Type: files; Name: "{autoprograms}\{#OldAppName}.lnk"
 Type: files; Name: "{autoprograms}\{#OlderAppName}.lnk"
 ; 配布物から外した檔（v2.0 段 F-2）＝[Files] から消しても既に入っている機体では**消えない**。
@@ -283,14 +316,19 @@ Source: "{#SrcApp}\ledger\README.md";         DestDir: "{app}\ledger"; Flags: ig
 Source: "{#SrcApp}\ledger\models.json";       DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\python-embed.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\vc_redist.json";    DestDir: "{app}\ledger"; Flags: ignoreversion
-#if Flavor == "radeon"
-Source: "{#SrcApp}\ledger\runtime-rocm-gfx1151.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
-Source: "{#SrcApp}\ledger\runtime-cpu.json";          DestDir: "{app}\ledger"; Flags: ignoreversion
-#else
+; 両対応版（裁定 168-2）＝台帳は全部入れる（どちらの素性でも同じ）。
 Source: "{#SrcApp}\ledger\runtime-cu130.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\runtime-cu126.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
-Source: "{#SrcApp}\ledger\runtime-cpu.json";   DestDir: "{app}\ledger"; Flags: ignoreversion
-#endif
+Source: "{#SrcApp}\ledger\runtime-rocm-gfx1151.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-rocm-gfx1100.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-rocm-gfx1101.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-rocm-gfx1102.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-rocm-gfx1200.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-rocm-gfx1201.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-cpu.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+; **どちらの素性の setup で入れたかの印**（1 語＝cuda／radeon）。台帳が全部入るようになったので、
+; アプリは台帳からは素性を決められない。この 1 檔と導入先の名で決める（データの置き場・錠・更新の行き先）。
+Source: "{#SourcePath}\release-flavor-{#Flavor}.txt"; DestDir: "{app}"; DestName: "release-flavor.txt"; Flags: ignoreversion
 ; docs は明示列挙する（一括写しにすると acceptance.md・contract.md が利用者機へ出る＝設計書 §1-5）。
 Source: "{#Repo}\README.md";      DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#Repo}\docs\guide.md";  DestDir: "{app}\docs"; Flags: ignoreversion
@@ -349,17 +387,12 @@ Type: dirifempty;     Name: "{app}"
 ;   ・ダウンロードの量と空き＝台帳の実測（ledger/README.md §7）を GB の札に替えただけで、数は動かさない＝
 ;     RTX（CUDA）5.26 GiB→**約 5.3 GB**・Radeon（ROCm）4.79 GiB→**約 4.8 GB**、
 ;     空きは 14.45 GiB→**最大 15 GB ほど**・9.55 GiB→**最大 10 GB ほど**（4 通りの内訳は帳面へ）。
-#if Flavor == "radeon"
-ja.ReadyLabel2a=ここで入るのはアプリ本体（約 96 MB）だけです。動かすための一式と声のデータ（約 4.8 GB）は、最初にこのアプリを開いたときにダウンロードします。%n%nインストールを続行するには「インストール」を、設定の確認や変更を行うには「戻る」をクリックしてください。
-ja.ReadyLabel2b=ここで入るのはアプリ本体（約 96 MB）だけです。動かすための一式と声のデータ（約 4.8 GB）は、最初にこのアプリを開いたときにダウンロードします。%n%nインストールを続行するには「インストール」をクリックしてください。
-ja.FinishedLabel=ご使用のコンピューターに [name] がセットアップされました。%n%n最初に開くと、お知らせが 1 つ出ます。同意すると、はじめの準備（約 4.8 GB のダウンロード・10 分ほど）が始まります。途中で最大 10 GB ほどの空きが要ります。
-ja.FinishedLabelNoIcons=ご使用のコンピューターに [name] がセットアップされました。%n%n最初に開くと、お知らせが 1 つ出ます。同意すると、はじめの準備（約 4.8 GB のダウンロード・10 分ほど）が始まります。途中で最大 10 GB ほどの空きが要ります。
-#else
-ja.ReadyLabel2a=ここで入るのはアプリ本体（約 96 MB）だけです。動かすための一式と声のデータ（約 5.3 GB）は、最初にこのアプリを開いたときにダウンロードします。%n%nインストールを続行するには「インストール」を、設定の確認や変更を行うには「戻る」をクリックしてください。
-ja.ReadyLabel2b=ここで入るのはアプリ本体（約 96 MB）だけです。動かすための一式と声のデータ（約 5.3 GB）は、最初にこのアプリを開いたときにダウンロードします。%n%nインストールを続行するには「インストール」をクリックしてください。
-ja.FinishedLabel=ご使用のコンピューターに [name] がセットアップされました。%n%n最初に開くと、お知らせが 1 つ出ます。同意すると、はじめの準備（約 5.3 GB のダウンロード・10 分ほど）が始まります。途中で最大 15 GB ほどの空きが要ります。
-ja.FinishedLabelNoIcons=ご使用のコンピューターに [name] がセットアップされました。%n%n最初に開くと、お知らせが 1 つ出ます。同意すると、はじめの準備（約 5.3 GB のダウンロード・10 分ほど）が始まります。途中で最大 15 GB ほどの空きが要ります。
-#endif
+;   ・両対応版（裁定 168-2）＝どちらの素性の setup も同じ中身なので、量の札も 1 つにする。量は使う GPU で変わる
+;     （RTX＝約 5.3 GB・Radeon＝約 4.8〜5.2 GB）ので「約 5 GB」、空きは多い方（RTX の 15 GB）を言う。
+ja.ReadyLabel2a=ここで入るのはアプリ本体（約 96 MB）だけです。動かすための一式と声のデータ（約 5 GB）は、最初にこのアプリを開いたときにダウンロードします。%n%nインストールを続行するには「インストール」を、設定の確認や変更を行うには「戻る」をクリックしてください。
+ja.ReadyLabel2b=ここで入るのはアプリ本体（約 96 MB）だけです。動かすための一式と声のデータ（約 5 GB）は、最初にこのアプリを開いたときにダウンロードします。%n%nインストールを続行するには「インストール」をクリックしてください。
+ja.FinishedLabel=ご使用のコンピューターに [name] がセットアップされました。%n%n最初に開くと、お知らせが 1 つ出ます。同意すると、はじめの準備（約 5 GB のダウンロード・10 分ほど）が始まります。途中で最大 15 GB ほどの空きが要ります。
+ja.FinishedLabelNoIcons=ご使用のコンピューターに [name] がセットアップされました。%n%n最初に開くと、お知らせが 1 つ出ます。同意すると、はじめの準備（約 5 GB のダウンロード・10 分ほど）が始まります。途中で最大 15 GB ほどの空きが要ります。
 
 [Code]
 
@@ -382,17 +415,11 @@ const
     ここに据えるのは **その版が選ばせる変種の最大**＝「最大 … の空きが要ります」を嘘にしないため
     （敵対検分 medium 3）。設計書 §6-3 ⑵ は種を分ける前の値（cu130 の 11.56 GiB）なので卓へ回した。
     旧値 12413511598 はこのリポのどこからも導けない手作りの数字だった（同 low 2）。}
-#if Flavor == "radeon"
-  PeakDiskBytes = 10252286678;
-  PeakDiskText  = '10 GB';
-  FetchText     = '約 4.8 GB';
-  VariantText   = 'Radeon（ROCm）';
-#else
+  { 両対応版（裁定 168-2）＝どちらの素性の setup も同じ中身＝選ばれうる動かし方の最大（cu126）で言う。
+    試作の世代の Radeon の台帳は、いちばん大きい物（gfx1200）でも cu126 より小さい。 }
   PeakDiskBytes = 15515873265;
   PeakDiskText  = '15 GB';
-  FetchText     = '約 5.3 GB';
-  VariantText   = 'RTX（CUDA）';
-#endif
+  FetchText     = '約 5 GB';
   BytesPerGiB = 1073741824;
   { 画面に出す桁は 10 進で丸める（憲章 §6-1＝画面は GB・詳細と帳面は GiB のまま）＝
     上の PeakDiskBytes は 1 バイトも動かさない（空きの判定はバイトで行う）。 }
@@ -471,7 +498,7 @@ begin
   SuppressibleMsgBox('ダウンロードした物は ' + DataDir() + ' に入ります。'
        + 'このドライブの空きは約 ' + IntToStr(FreeBytes div BytesPerGB) + ' GB です。' + #13#10
        + 'はじめの準備には途中で最大 ' + PeakDiskText + ' ほどの空きが要ります'
-       + '（' + VariantText + ' でダウンロードするのは ' + FetchText + '）。' + #13#10
+       + '（ダウンロードするのは ' + FetchText + '）。' + #13#10
        + 'このまま入れられます。準備を始めるときに、アプリがもう一度確かめます。',
        mbInformation, MB_OK, IDOK);
 end;

@@ -124,13 +124,18 @@ trap {
 # nothing to do with the distributable. Measured 2026-09-11 when exactly that happened.
 # 裁定 165/166 (2026-10-12): server\ywk_emoji.py and server\ywk_dictionary.py joined the tree (98 -> 100 files,
 # 5,391,358 -> 5,421,255 B, measured at the v2.0.11 build). Moved on purpose.
-$ExpectedAppFiles = 100
+# 裁定 168-2 (2026-12-24, the dual release): the five experimental Radeon ledgers joined the tree
+# (ledger\runtime-rocm-gfx1100/1101/1102/1200/1201.json; 100 -> 105 files). Moved on purpose.
+$ExpectedAppFiles = 105
 # 裁定 160 (2026-09-24): 11 preset wavs (28,739,044 B) left the tree; measured 5,389,166 B at v2.0.7 final (executor bound, 98 files).
 # v2.0.12 (2026-12-23): two files grew and nothing else moved (100 files). server\ywk_server.py (the stdio
 # guard, /ywk/status.synthesis, the parent watch) and licenses\README.md + licenses\dotnet\README.md (the
 # note that five native libraries now sit next to the exe). 5,421,255 -> 5,436,515 B, measured at the
 # v2.0.12 build after the review fixes. The five libraries themselves are outside build\out\app.
-$ExpectedAppBytes = @([int64]5436515)
+# v2.1.0 build (2026-12-24): 5,436,515 -> 5,826,929 B = the five ledgers above plus server\ywk_server.py
+# and ywk_params.py (the control fields, /ywk/quiesce, the warmup audio check). Measured at the first
+# dual-release build on this branch.
+$ExpectedAppBytes = @([int64]5826929)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --
@@ -213,7 +218,12 @@ $SetupBandLabel = '51.0-59.0 MiB'
 # Ledgers. The .iss names them one by one per flavour (it cannot use a wildcard: a rocm ledger in a
 # CUDA install makes ReleaseFlavor.cs:32-34 report "Radeon" and cu130/cu126 vanish from the UI).
 $LedgerShared = @('README.md', 'models.json', 'python-embed.json', 'vc_redist.json')
-$LedgerKnownRuntimes = @('runtime-cpu.json', 'runtime-cu126.json', 'runtime-cu130.json', 'runtime-rocm-gfx1151.json')
+# 裁定 168-2 (2026-12-24, the dual release): BOTH flavours ship EVERY runtime ledger. Which release an
+# installation is no longer follows from its ledgers -- the launcher reads {app}\release-flavor.txt and the
+# install folder name instead (ReleaseFlavor.cs TryDetectFromMarker) -- so the old rule above ("a rocm
+# ledger in a CUDA install turns it into Radeon") no longer applies. The five rocm-gfx11xx/12xx ledgers
+# are the experimental Radeon generations (RX 7000 / RX 9000, never run on real hardware).
+$LedgerKnownRuntimes = @('runtime-cpu.json', 'runtime-cu126.json', 'runtime-cu130.json', 'runtime-rocm-gfx1151.json', 'runtime-rocm-gfx1100.json', 'runtime-rocm-gfx1101.json', 'runtime-rocm-gfx1102.json', 'runtime-rocm-gfx1200.json', 'runtime-rocm-gfx1201.json')
 
 # ------------------------------------------------------------------ helpers
 
@@ -224,10 +234,8 @@ function Get-YwkFlavorRuntimeLedgers {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$Name)
-    if ($Name -eq 'radeon') {
-        return @('runtime-rocm-gfx1151.json', 'runtime-cpu.json')
-    }
-    return @('runtime-cu130.json', 'runtime-cu126.json', 'runtime-cpu.json')
+    # The same set for both flavours (裁定 168-2). $Name is kept so the call sites do not move.
+    return @('runtime-cu130.json', 'runtime-cu126.json', 'runtime-rocm-gfx1151.json', 'runtime-rocm-gfx1100.json', 'runtime-rocm-gfx1101.json', 'runtime-rocm-gfx1102.json', 'runtime-rocm-gfx1200.json', 'runtime-rocm-gfx1201.json', 'runtime-cpu.json')
 }
 
 function Get-YwkPowerShellHost {
