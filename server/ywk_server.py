@@ -432,6 +432,16 @@ def apply_variant_defaults() -> dict[str, str]:
     ):
         device = str(os.environ.get(device_env, "auto")).strip().lower()
         precision = str(os.environ.get(precision_env, "")).strip().lower()
+        if (
+            role == "model"
+            and precision in _FP32_SPELLINGS
+            and str(os.environ.get("YWK_ROCM_FP32_MODEL", "")).strip() == "1"
+            and str(os.environ.get("IRODORI_CODEC_DEVICE", "auto")).strip().lower() == "cpu"
+        ):
+            # The older Radeon generations (RX 6000 / RX 5700, experimental): the model runs in
+            # fp32 because bf16 is reported to crash there, and the decode -- the part whose fp32
+            # path measured 11x slower on gfx1151 -- sits on the CPU, so that path is never taken.
+            continue
         if precision in _FP32_SPELLINGS and device != "cpu":
             _die(
                 f"{precision_env}={precision} is not supported on variant "

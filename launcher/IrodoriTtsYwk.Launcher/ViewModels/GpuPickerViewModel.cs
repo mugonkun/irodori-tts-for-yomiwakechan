@@ -157,6 +157,10 @@ public sealed class GpuPickerViewModel : ObservableObject
             if (IsExperimental(row.Entry))
             {
                 lines.Add(UiStrings.GpuPickerExperimentalNote);
+                if (IsLegacy(row.Entry))
+                {
+                    lines.Add(UiStrings.GpuPickerLegacyNote);
+                }
             }
 
             if (row.NeedsAcquisition)
@@ -171,6 +175,10 @@ public sealed class GpuPickerViewModel : ObservableObject
     /// <summary>試作の板か（<b>純関数</b>）＝使える（か、取得すれば使える）が、実機で確かめていない世代。</summary>
     public static bool IsExperimental(GpuEntry entry) =>
         !entry.Verified && (entry.Usable || NeedsAcquisition(entry)) && entry.Vendor == "amd";
+
+    /// <summary>旧世代の試作の板か（<b>純関数</b>）＝RX 6000／RX 5700。</summary>
+    public static bool IsLegacy(GpuEntry entry) =>
+        IsExperimental(entry) && Contracts.RadeonGenerations.ForArch(entry.Arch) is { Legacy: true };
 
     /// <summary>釦の字＝部品の取得が要る板は、そう言ってから進む。</summary>
     public string SwitchText =>
@@ -193,7 +201,9 @@ public sealed class GpuPickerViewModel : ObservableObject
 
         if (IsExperimental(entry))
         {
-            label += UiStrings.GpuPickerExperimentalSuffix;
+            label += IsLegacy(entry)
+                ? UiStrings.GpuPickerLegacySuffix
+                : UiStrings.GpuPickerExperimentalSuffix;
         }
         else if (entry.Usable && !entry.Verified)
         {

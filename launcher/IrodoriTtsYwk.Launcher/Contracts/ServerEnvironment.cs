@@ -47,6 +47,22 @@ public static class ServerEnvironment
     /// </summary>
     public static bool CodecOnCpu(string? variant) => RadeonGenerations.IsExperimental(variant);
 
+    /// <summary>
+    /// wrapper への合図＝Radeon 用でも、モデルだけ fp32 を許す（復号が CPU の回に限る）。
+    /// </summary>
+    public const string RocmFp32Model = "YWK_ROCM_FP32_MODEL";
+
+    /// <summary>
+    /// モデルを fp32 で動かす世代か（<b>純関数</b>）＝旧世代の試作（RX 6000／RX 5700）。
+    /// <para>
+    /// Radeon 用は bf16 に固定してきた（8060S で fp32 が 11 倍遅かった＝遅さの元は GPU での復号）。
+    /// 旧世代は、bf16 が「使える」と答えるのに落ちた、という他の方の報告が複数在る。
+    /// 試作の世代は復号を CPU に置くので、fp32 の遅さの元（GPU での復号）は通らない。
+    /// どちらも旧世代の実機では確かめていない。
+    /// </para>
+    /// </summary>
+    public static bool ModelInFp32(string? variant) => RadeonGenerations.IsLegacy(variant);
+
     /// <summary>契約 ⑽＝ランチャが実際に開いた制御の口の番号（開けなかった回は載せない）。</summary>
     public const string ControlPort = "YWK_CONTROL_PORT";
 
@@ -183,7 +199,12 @@ public static class ServerEnvironment
         // 配信中に起きると事故になるので、確かめるまでは安全側に置く。確かめた世代（8060S）と RTX は今のまま。
         // 開発の確かめ用＝env `YWK_LAUNCHER_CODEC_CPU=1` で、確かめた世代でも同じ置き方を試せる
         // （試作の世代の板が手元に無いので、「復号だけ CPU」の組み合わせそのものは 8060S で確かめる）。
-        var codecDevice = CodecOnCpu(variant)
+        // 開発の確かめ用＝env `YWK_LAUNCHER_LEGACY_RADEON=1` で、確かめた世代でも旧世代と同じ動かし方
+        // （モデル fp32・復号 CPU）を試せる。
+        var legacyTrial = RuntimeVariants.IsRocm(variant)
+                          && System.Environment.GetEnvironmentVariable("YWK_LAUNCHER_LEGACY_RADEON") == "1";
+        var fp32Model = ModelInFp32(variant) || legacyTrial;
+        var codecDevice = CodecOnCpu(variant) || legacyTrial
                           || (RuntimeVariants.UsesGpu(variant)
                               && System.Environment.GetEnvironmentVariable("YWK_LAUNCHER_CODEC_CPU") == "1")
             ? "cpu"
@@ -277,6 +298,13 @@ public static class ServerEnvironment
         {
             env[ModelPrecision] = precision;
             env[CodecPrecision] = precision;
+        }
+
+        // 旧世代の試作（RX 6000／RX 5700）＝モデルだけ fp32。復号は CPU（上）なので精度は載せない。
+        if (fp32Model)
+        {
+            env[ModelPrecision] = "fp32";
+            env[RocmFp32Model] = "1";
         }
 
         // 起動時暖機。ランチャは原則 POST /ywk/warmup を明示で叩くが（契約 ⑺ 7-2）、

@@ -204,12 +204,14 @@
   <header>
     <p class="brand">irodori-TTS for 読み分けちゃん</p>
     <h1>文字を打つと、しゃべります。</h1>
-    <p class="tagline">Windows のパソコンで動く、無料の日本語 読み上げ（音声合成）アプリ</p>
+    <p class="tagline">irodori-TTS を Windows で手軽に使える、無料の日本語 読み上げ（音声合成）アプリです。<br>
+      <strong>読み分けちゃん2 を使っていない方も、これだけで使えます。</strong></p>
     <ul class="lead">
       <li>むずかしい準備は要りません。<strong>入れて、開いて、打つだけ</strong>です。Python も要りません。</li>
       <li><strong>声は自分の音声ファイルから作ります。</strong>最初から入っている声は「シャンパンコール（ホスクラ）」の 1 つだけです。</li>
-      <li><strong>これだけで使えます。</strong>配信ソフト <strong>読み分けちゃん2</strong> の読み上げにも、<a href="developers.html">自分のアプリやスクリプト</a>（OpenAI 互換の API）からも使えます。</li>
-      <li>NVIDIA の <strong>GeForce RTX</strong> でも、AMD の <strong>Radeon</strong> でも動きます。2 つ入っているパソコンでは、使う方を画面で選べます。</li>
+      <li>配信ソフト <strong>読み分けちゃん2</strong> の読み上げにも、<a href="developers.html">自分のアプリやスクリプト</a>（OpenAI 互換の API）からも使えます。</li>
+      <li>NVIDIA の <strong>GeForce RTX</strong> と、AMD の <strong>Radeon</strong>（一部は試作）で動きます。2 つ入っているパソコンでは、使う方を画面で選べます。</li>
+      <li>使わない間は〔休止〕でグラフィックスのメモリを空けられます。ゲームや配信ソフトと同じパソコンで使う方に。</li>
     </ul>
   </header>
 
@@ -219,14 +221,16 @@
       ネットにつないだままお待ちください。<strong>一度すませば、次からはすぐ使えます。</strong></p>
   </div>
 
+  <p class="aside"><strong>Radeon RX 9000／7000／6000／5700 をお持ちの方へ</strong>　動作確認にご協力いただける方を募集しています。<a href="#radeon-testers">詳しく見る</a></p>
+
   <div class="buttons">
     <a class="btn btn-cuda" id="dl-cuda"
        href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/latest">
-      ダウンロード
-      <small>NVIDIA の GeForce RTX でも、AMD の Radeon でも、この 1 つで動きます。パソコンに入っているグラフィックスを見て、アプリが合う方を用意します。</small>
+      Windows 版をダウンロード
+      <small>GeForce RTX・Radeon 共通</small>
     </a>
   </div>
-  <p class="aside">ファイル名の終わりは「-cuda」ですが、Radeon のパソコンでも同じ物を使います。</p>
+  <p class="aside">ファイル名に「-cuda」とありますが、Radeon でもこのファイルで合っています。</p>
   <!-- 版の番号は直書きしない。下の JS が最新のリリースから tag_name を拾えたときだけ
        「最新版 v…」へ書き換わる。拾えないとき（JS を切っている・API に届かない・
        まだ公開していない）は番号を出さないまま、釦は releases のページへ送る。 -->
@@ -239,36 +243,43 @@
   </details>
 
   <div class="card notice" id="radeon-testers">
-    <p><strong>Radeon RX 7000／RX 9000 シリーズをお持ちの方へ：試してくださる方を募っています。</strong></p>
-    <p>この 2 つのシリーズは<strong>試作</strong>です。作っている側の手元に実機がなく、<strong>1 度も動かせていません</strong>。お持ちの方に動かしていただくしか、確かめる方法がありません。</p>
+    <p><strong>お持ちの Radeon で、声が出るか試していただけませんか</strong></p>
+    <p>Radeon RX 9000／7000／6000 シリーズと RX 5700 は<strong>試作</strong>です。開発者の手元に実機がなく、まだ動作を確認できていません。<strong>動かなかったという報告も助かります。</strong></p>
     <ul class="plain">
-      <li>対象：RX 7900 XTX／7900 XT／7900 GRE／7800 XT／7700 XT／7600 XT／7600、RX 9070 XT／9070／9070 GRE／9060 XT</li>
-      <li>アプリの一覧では、名前の後ろに「（試作・動作未確認）」と出ます。そのまま選んで使えます。</li>
-      <li><strong>動いたときも、動かなかったときも</strong>、結果を知らせていただけると助かります。「設定」のタブの「使う GPU」にある〔結果の知らせ方〕を押すと、知らせる中身（GPU の名前・ドライバの版・うまくいったかどうか）がまとめて写されます。それを貼り付けて、X の <a href="https://x.com/yomiwakechan"><strong>@yomiwakechan</strong></a> へ送ってください。</li>
-      <li>読み上げの速さ（短い文を〔読み上げ〕してから鳴るまでの秒数）も一言あると、次の版の目安になります。</li>
-      <li>うまく動かないときは、アプリを消せば元に戻ります（このアプリが置いた物はすべて一緒に消えます）。</li>
+      <li><strong>対象</strong>：RX 9070 XT／9070／9070 GRE／9060 XT、RX 7900 XTX／7900 XT／7900 GRE／7800 XT／7700 XT／7600 XT／7600、RX 6950 XT／6900 XT／6800 XT／6800／6750 XT／6700 XT／6700／6650 XT／6600 XT／6600、RX 5700 XT／5700／5600 XT</li>
+      <li><strong>試すのに必要なもの</strong>：初回のダウンロードは約 5 GB・10 分ほど。空き容量は 12 GB ほど必要です。アプリの一覧では、名前の後ろに「（試作・動作未確認）」と出ます。そのまま選んで使えます。</li>
+      <li><strong>RX 6000／5700 をお持ちの方へ</strong>：旧い世代で、ほかの方の報告では不具合や遅さの声が多い世代です。声が出ても、配信には遅すぎる可能性があります。短い文を読ませて、声が出るまで何秒かかったかも教えていただけるとうれしいです。</li>
     </ul>
-    <p class="aside">RX 6000 シリーズ・RX 5700・Radeon 890M などの内蔵（Radeon 8060S／8050S を除く）は、まだ用意がありません。</p>
+    <p><strong>知らせ方</strong></p>
+    <ol>
+      <li>アプリの「設定」→「使う GPU」→〔結果の知らせ方〕を押します。短いまとめ（GPU の名前・ドライバの版・結果・かかった秒数）がコピーされます。</li>
+      <li>貼り付けて、中身を確かめます（<strong>アプリが自動で送ることはありません</strong>）。</li>
+      <li>X の <a href="https://x.com/yomiwakechan"><strong>@yomiwakechan</strong></a> に送ります。</li>
+    </ol>
+    <p class="aside">使わない場合は、Windows の「設定 → アプリ」からアンインストールできます。</p>
   </div>
 
   <h2 id="gpus">対応しているグラフィックス（GPU）</h2>
   <div class="tbl">
   <table>
     <tr><th>グラフィックス</th><th>このアプリでの扱い</th></tr>
-    <tr><td>NVIDIA GeForce RTX（ドライバ 528.33 以上）</td><td><strong>使えます</strong>（実機で確認済み）</td></tr>
-    <tr><td>AMD Radeon 8060S／8050S（Ryzen AI Max の内蔵）</td><td><strong>使えます</strong>（8060S の実機で確認済み）</td></tr>
-    <tr><td>AMD Radeon RX 9070 XT／9070／9070 GRE／9060 XT</td><td><strong>試作</strong>（実機で未確認・<a href="#radeon-testers">試してくださる方を募っています</a>）</td></tr>
-    <tr><td>AMD Radeon RX 7900 XTX／7900 XT／7900 GRE／7800 XT／7700 XT／7600 XT／7600</td><td><strong>試作</strong>（実機で未確認・同上）</td></tr>
-    <tr><td>AMD Radeon RX 6000 シリーズ・RX 5700・ほかの内蔵 Radeon（890M など）</td><td>まだ用意がありません</td></tr>
-    <tr><td>それより古い Radeon（R9 290 など）</td><td>使えません</td></tr>
+    <tr><td>NVIDIA GeForce RTX</td><td><strong>動作確認済み</strong>（ドライバ 528.33 以上）</td></tr>
+    <tr><td>AMD Radeon 8060S／8050S（Ryzen AI Max の内蔵）</td><td><strong>対応</strong>（8060S で確認済み）</td></tr>
+    <tr><td>AMD Radeon RX 9000／RX 7000 シリーズの対象機種</td><td><strong>試作</strong>・実機未確認（<a href="#radeon-testers">ご協力のお願い</a>）</td></tr>
+    <tr><td>AMD Radeon RX 6000 シリーズの対象機種・RX 5700／5600 XT</td><td><strong>試作</strong>・実機未確認・速度に注意（<a href="#radeon-testers">ご協力のお願い</a>）</td></tr>
+    <tr><td>その他の内蔵 Radeon（890M など）・RX 6500 XT／6400</td><td>未対応</td></tr>
+    <tr><td>それより古い Radeon（R9 290 など）</td><td>使用不可</td></tr>
   </table>
   </div>
-  <ul class="plain">
-    <li><strong>使うのは、いつも 1 つだけです。</strong>2 つ以上入っているパソコンでは「設定」のタブの「使う GPU」で選べて、開いたまま切り替えられます。</li>
-    <li><strong>外付けで GPU を足して使う方へ</strong>（OCuLink・ライザー・M.2 の変換など）：確かめた組み合わせは <strong>Radeon 8060S（内蔵）＋ GeForce RTX 3090（OCuLink の外付け）</strong> の 1 台だけです。ほかの組み合わせは確かめていません。</li>
-    <li>GPU を足したり外したりしたあとは、アプリが同じ名前の GPU を探して、そのまま使い続けます。見つからないとき（外した・同じ名前が 2 つある）は、「使う GPU」で選び直してください。</li>
-    <li>型番ごとの細かい表は <a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/docs/radeon-generations.md">Radeon の型番と、このアプリでの扱い</a> にあります。</li>
-  </ul>
+  <details>
+    <summary>くわしく（2 つ入っているパソコン・外付けの GPU・型番の一覧）</summary>
+    <ul class="plain">
+      <li><strong>使うのは、いつも 1 つだけです。</strong>2 つ以上入っているパソコンでは「設定」のタブの「使う GPU」で選べて、開いたまま切り替えられます。</li>
+      <li><strong>外付けで GPU を足して使う方へ</strong>（OCuLink・ライザー・M.2 の変換など）：確かめた組み合わせは <strong>Radeon 8060S（内蔵）＋ GeForce RTX 3090（OCuLink の外付け）</strong> の 1 台だけです。ほかの組み合わせは確かめていません。</li>
+      <li>GPU を足したり外したりしたあとは、アプリが同じ名前の GPU を探して、そのまま使い続けます。見つからないとき（外した・同じ名前が 2 つある）は、「使う GPU」で選び直してください。</li>
+      <li>型番ごとの表は <a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/docs/radeon-generations.md">Radeon の型番と、このアプリでの扱い</a> にあります。</li>
+    </ul>
+  </details>
 
   <h2>使い方（3 ステップ）</h2>
   <ol class="steps">
@@ -322,7 +333,7 @@
   <ul class="plain">
     <li><strong>Windows 11 / 10（64 ビット）</strong> のパソコン</li>
     <li><strong>NVIDIA のグラフィックス（GeForce / RTX など）</strong>、または <strong>AMD の Radeon</strong>
-      （Radeon で確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S だけです。RX 7000／RX 9000 シリーズは<a href="#radeon-testers">試作</a>で、まだ実機で動かせていません）</li>
+      （Radeon で確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S だけです。RX 9000／7000／6000 シリーズと RX 5700 は<a href="#radeon-testers">試作</a>で、まだ実機で動かせていません）</li>
     <li>グラフィックスのメモリ（VRAM）は <strong>6 GB 以上</strong>が目安です（確かめた 2 つでは、読み上げに約 4.5 GB 使いました）</li>
     <li><strong>グラフィックスドライバ</strong>が新しいこと。NVIDIA なら <strong>580.00 以上</strong>だと CUDA 13.0 で、
       <strong>528.33 以上</strong>なら CUDA 12.6 で動きます。古いままだと、アプリが理由と直し方を出します。</li>

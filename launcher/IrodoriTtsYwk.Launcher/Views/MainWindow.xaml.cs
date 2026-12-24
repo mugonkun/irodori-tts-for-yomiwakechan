@@ -315,45 +315,16 @@ public partial class MainWindow : Window
     /// </summary>
     private string? CopyGpuReport()
     {
-        var text = new StringBuilder();
-        text.AppendLine("irodori-TTS for 読み分けちゃん " + AppVersion.Display + "　GPU の結果の知らせ");
-        var settings = AppServices.Settings;
-        text.AppendLine("動かし方: " + settings.Variant + " / 選んである GPU: " + (settings.GpuName ?? "（なし）"));
-
-        if (AppServices.Control is { } control)
-        {
-            var snapshot = control.Snapshot();
-            text.AppendLine("状態: " + snapshot.State
-                + (snapshot.ReasonCode is null ? string.Empty : " / " + snapshot.ReasonCode)
-                + (snapshot.Reason is null ? string.Empty : " / " + snapshot.Reason));
-            if (snapshot.LastOperation is { } last)
-            {
-                text.AppendLine("直前の操作: " + last.Kind + " / " + last.Result
-                    + (last.Error is null ? string.Empty : " / " + last.Error));
-            }
-        }
-
-        text.AppendLine("GPU:");
-        foreach (var row in _model.GpuPicker.Rows)
-        {
-            var e = row.Entry;
-            text.AppendLine(
-                "- " + e.Name + " / " + e.Vendor + " / " + (e.Runtime ?? "-") + " / " + (e.Arch ?? "-")
-                + " / ドライバ " + (e.DriverVersion ?? "-") + " / usable=" + (e.Usable ? "true" : "false")
-                + " verified=" + (e.Verified ? "true" : "false")
-                + (e.ReasonCode is null ? string.Empty : " / " + e.ReasonCode));
-        }
-
-        text.AppendLine("記録の終わり:");
-        var lines = _model.Status.FullLogLines;
-        foreach (var line in lines.Skip(Math.Max(0, lines.Count - 30)))
-        {
-            text.AppendLine(Services.Control.ControlStateTracker.Scrub(line) ?? string.Empty);
-        }
+        var picker = _model.GpuPicker;
+        var entry = picker.Selected?.Entry
+                    ?? picker.Rows.Select(static r => r.Entry).FirstOrDefault(static e => e.Current);
+        var snapshot = AppServices.Control?.Snapshot();
+        var text = Services.Control.GpuReport.Short(
+            AppVersion.Display, entry, AppServices.Settings.Variant, snapshot, _model.Status.FullLogLines);
 
         try
         {
-            Clipboard.SetText(text.ToString());
+            Clipboard.SetText(text);
             return UiStrings.GpuReportCopied;
         }
         catch (System.Runtime.InteropServices.ExternalException)

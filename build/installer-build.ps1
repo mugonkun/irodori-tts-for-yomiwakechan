@@ -126,7 +126,9 @@ trap {
 # 5,391,358 -> 5,421,255 B, measured at the v2.0.11 build). Moved on purpose.
 # 裁定 168-2 (2026-12-24, the dual release): the five experimental Radeon ledgers joined the tree
 # (ledger\runtime-rocm-gfx1100/1101/1102/1200/1201.json; 100 -> 105 files). Moved on purpose.
-$ExpectedAppFiles = 105
+# Same day, later: the four older Radeon generations (RX 6000 / RX 5700) joined as experimental too
+# (ledger\runtime-rocm-gfx1030/1031/1032/1010.json; 105 -> 109 files).
+$ExpectedAppFiles = 109
 # 裁定 160 (2026-09-24): 11 preset wavs (28,739,044 B) left the tree; measured 5,389,166 B at v2.0.7 final (executor bound, 98 files).
 # v2.0.12 (2026-12-23): two files grew and nothing else moved (100 files). server\ywk_server.py (the stdio
 # guard, /ywk/status.synthesis, the parent watch) and licenses\README.md + licenses\dotnet\README.md (the
@@ -135,7 +137,8 @@ $ExpectedAppFiles = 105
 # v2.1.0 build (2026-12-24): 5,436,515 -> 5,826,929 B = the five ledgers above plus server\ywk_server.py
 # and ywk_params.py (the control fields, /ywk/quiesce, the warmup audio check). Measured at the first
 # dual-release build on this branch.
-$ExpectedAppBytes = @([int64]5826929)
+# 5,826,929 -> 6,133,231 B with those four ledgers and the fp32-model rule in server\ywk_server.py.
+$ExpectedAppBytes = @([int64]6133231)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --
@@ -223,7 +226,7 @@ $LedgerShared = @('README.md', 'models.json', 'python-embed.json', 'vc_redist.js
 # install folder name instead (ReleaseFlavor.cs TryDetectFromMarker) -- so the old rule above ("a rocm
 # ledger in a CUDA install turns it into Radeon") no longer applies. The five rocm-gfx11xx/12xx ledgers
 # are the experimental Radeon generations (RX 7000 / RX 9000, never run on real hardware).
-$LedgerKnownRuntimes = @('runtime-cpu.json', 'runtime-cu126.json', 'runtime-cu130.json', 'runtime-rocm-gfx1151.json', 'runtime-rocm-gfx1100.json', 'runtime-rocm-gfx1101.json', 'runtime-rocm-gfx1102.json', 'runtime-rocm-gfx1200.json', 'runtime-rocm-gfx1201.json')
+$LedgerKnownRuntimes = @('runtime-cpu.json', 'runtime-cu126.json', 'runtime-cu130.json', 'runtime-rocm-gfx1151.json', 'runtime-rocm-gfx1100.json', 'runtime-rocm-gfx1101.json', 'runtime-rocm-gfx1102.json', 'runtime-rocm-gfx1200.json', 'runtime-rocm-gfx1201.json', 'runtime-rocm-gfx1030.json', 'runtime-rocm-gfx1031.json', 'runtime-rocm-gfx1032.json', 'runtime-rocm-gfx1010.json')
 
 # ------------------------------------------------------------------ helpers
 
@@ -235,7 +238,7 @@ function Get-YwkFlavorRuntimeLedgers {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$Name)
     # The same set for both flavours (裁定 168-2). $Name is kept so the call sites do not move.
-    return @('runtime-cu130.json', 'runtime-cu126.json', 'runtime-rocm-gfx1151.json', 'runtime-rocm-gfx1100.json', 'runtime-rocm-gfx1101.json', 'runtime-rocm-gfx1102.json', 'runtime-rocm-gfx1200.json', 'runtime-rocm-gfx1201.json', 'runtime-cpu.json')
+    return @('runtime-cu130.json', 'runtime-cu126.json', 'runtime-rocm-gfx1151.json', 'runtime-rocm-gfx1100.json', 'runtime-rocm-gfx1101.json', 'runtime-rocm-gfx1102.json', 'runtime-rocm-gfx1200.json', 'runtime-rocm-gfx1201.json', 'runtime-rocm-gfx1030.json', 'runtime-rocm-gfx1031.json', 'runtime-rocm-gfx1032.json', 'runtime-rocm-gfx1010.json', 'runtime-cpu.json')
 }
 
 function Get-YwkPowerShellHost {

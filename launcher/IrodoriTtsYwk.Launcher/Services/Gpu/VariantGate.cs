@@ -88,6 +88,10 @@ public static class VariantGate
         "rocm-gfx1102",
         "rocm-gfx1200",
         "rocm-gfx1201",
+        "rocm-gfx1030",
+        "rocm-gfx1031",
+        "rocm-gfx1032",
+        "rocm-gfx1010",
         RuntimeVariants.Cpu,
     ];
 

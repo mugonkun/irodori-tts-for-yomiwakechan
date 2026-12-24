@@ -21,7 +21,7 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 
 - NVIDIA の GeForce RTX でも、AMD の Radeon でも、同じ 1 つのアプリで動きます（v2.1.0 から）。2 つ入っている
   パソコンでは、使う方を画面で選べます。Radeon で動作を確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S だけで、
-  RX 7000／RX 9000 シリーズは試作（実機で未確認）です＝[`docs/radeon-generations.md`](docs/radeon-generations.md)。
+  RX 9000／7000／6000 シリーズと RX 5700 は試作（実機で未確認）です＝[`docs/radeon-generations.md`](docs/radeon-generations.md)。
 - **はじめて開いたときに、動かすための一式（約 5 GB）をダウンロードします**（10 分ほど）。
   ほかの方が作ったプログラムや音声モデルを勝手に配って回らない方針なので、そのぶんをあなたのパソコンへ入れます。
   一度すませば、次からはすぐ使えます。

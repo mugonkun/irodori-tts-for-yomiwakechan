@@ -198,6 +198,18 @@
 #if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1201.json")
   #error ledger/runtime-rocm-gfx1201.json is missing (both releases ship every runtime ledger since the dual release)
 #endif
+#if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1030.json")
+  #error ledger/runtime-rocm-gfx1030.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1031.json")
+  #error ledger/runtime-rocm-gfx1031.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1032.json")
+  #error ledger/runtime-rocm-gfx1032.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\runtime-rocm-gfx1010.json")
+  #error ledger/runtime-rocm-gfx1010.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
 #if !FileExists(SrcApp + "\ledger\runtime-cpu.json")
   #error ledger/runtime-cpu.json is missing (both releases ship every runtime ledger since the dual release)
 #endif
@@ -325,6 +337,10 @@ Source: "{#SrcApp}\ledger\runtime-rocm-gfx1101.json"; DestDir: "{app}\ledger"; F
 Source: "{#SrcApp}\ledger\runtime-rocm-gfx1102.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\runtime-rocm-gfx1200.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\runtime-rocm-gfx1201.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-rocm-gfx1030.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-rocm-gfx1031.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-rocm-gfx1032.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-rocm-gfx1010.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\runtime-cpu.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
 ; **どちらの素性の setup で入れたかの印**（1 語＝cuda／radeon）。台帳が全部入るようになったので、
 ; アプリは台帳からは素性を決められない。この 1 檔と導入先の名で決める（データの置き場・錠・更新の行き先）。

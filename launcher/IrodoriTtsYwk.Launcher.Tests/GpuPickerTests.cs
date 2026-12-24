@@ -152,7 +152,7 @@ public sealed class GpuPickerTests
             [
                 new GpuAdapterInfo("0x2", "AMD Radeon(TM) 8060S Graphics", 64 * GiB, GpuCatalog.VendorAmd, 0x1586, 2, 0xC1),
                 new GpuAdapterInfo("0x3", "AMD Radeon RX 7900 XTX", 24 * GiB, GpuCatalog.VendorAmd, 0x744C, 3, 0xC8),
-                new GpuAdapterInfo("0x4", "AMD Radeon RX 6800 XT", 16 * GiB, GpuCatalog.VendorAmd, 0x73BF, 4, 0xC1),
+                new GpuAdapterInfo("0x4", "AMD Radeon RX 6500 XT", 8 * GiB, GpuCatalog.VendorAmd, 0x743F, 4, 0xC1),
             ],
             null,
             null);
@@ -174,8 +174,8 @@ public sealed class GpuPickerTests
         Assert.True(GpuPickerViewModel.IsExperimental(navi31));
         Assert.Equal("AMD Radeon RX 7900 XTX（24 GB）（試作・動作未確認）　— はじめに、動かすための一式の取得が要ります", GpuPickerViewModel.LabelFor(navi31));
 
-        // 表に無い世代（RX 6800）＝まだ用意が無い（当て推量で落とさせない）。
-        var old = list.Single(g => g.Name.Contains("6800", StringComparison.Ordinal));
+        // 表に無い世代（RX 6500 XT）＝まだ用意が無い（当て推量で落とさせない）。
+        var old = list.Single(g => g.Name.Contains("6500", StringComparison.Ordinal));
         Assert.Equal(ControlContract.GpuUnsupportedGeneration, old.ReasonCode);
         Assert.Null(old.Variant);
     }
@@ -192,7 +192,7 @@ public sealed class GpuPickerTests
         Assert.Equal("gfx1102", RadeonGenerations.ForDevice(0x7480)!.Arch); // RX 7600
         Assert.Equal("gfx1201", RadeonGenerations.ForDevice(0x7550)!.Arch); // RX 9070
         Assert.Equal("gfx1200", RadeonGenerations.ForDevice(0x7590)!.Arch); // RX 9060 XT
-        Assert.Null(RadeonGenerations.ForDevice(0x73BF));                    // RX 6800 XT
+        Assert.Null(RadeonGenerations.ForDevice(0x743F));                    // RX 6500 XT
         Assert.Null(RadeonGenerations.ForDevice(0x150E));                    // Radeon 890M（表に無い）
 
         Assert.All(RadeonGenerations.All.Where(static g => g.Arch != "gfx1151"), static g => Assert.False(g.Verified));
@@ -470,5 +470,48 @@ public sealed class GpuPickerTests
         await vm.RefreshAsync();
         vm.ApplyControl(ControlContract.StateSleeping, null, "id-B");
         Assert.Equal("いま使っている GPU：B", vm.CurrentText);
+    }
+
+    [Fact]
+    public void 旧世代のRadeonは試作で_モデルはfp32_復号はCPU()
+    {
+        Assert.Equal("gfx1030", RadeonGenerations.ForDevice(0x73BF)!.Arch); // RX 6800 / 6900 XT
+        Assert.Equal("gfx1031", RadeonGenerations.ForDevice(0x73DF)!.Arch); // RX 6700 XT
+        Assert.Equal("gfx1032", RadeonGenerations.ForDevice(0x73FF)!.Arch); // RX 6600
+        Assert.Equal("gfx1010", RadeonGenerations.ForDevice(0x731F)!.Arch); // RX 5700 / 5600 XT
+        Assert.Null(RadeonGenerations.ForDevice(0x743F));                   // RX 6500 XT / 6400 は載せていない
+
+        foreach (var variant in new[] { "rocm-gfx1030", "rocm-gfx1031", "rocm-gfx1032", "rocm-gfx1010" })
+        {
+            Assert.True(RadeonGenerations.IsExperimental(variant));
+            Assert.True(RadeonGenerations.IsLegacy(variant));
+            Assert.True(ServerEnvironment.CodecOnCpu(variant));
+            Assert.True(ServerEnvironment.ModelInFp32(variant));
+        }
+
+        Assert.False(RadeonGenerations.IsLegacy("rocm-gfx1151"));
+        Assert.False(RadeonGenerations.IsLegacy("rocm-gfx1201"));
+        Assert.False(ServerEnvironment.ModelInFp32("rocm-gfx1201"));
+        Assert.False(ServerEnvironment.ModelInFp32("cu130"));
+    }
+
+    [Fact]
+    public void 結果の短いまとめは暖機の秒数を拾い_パスを含まない()
+    {
+        string[] log =
+        [
+            "INFO warmup shot 1/2 kind=no_ref key=2s seconds=2 ms=900",
+            "something else",
+            "INFO warmup shot 1/3 kind=no_ref key=2s seconds=2 ms=2140",
+            "INFO warmup shot 2/3 kind=no_ref key=6s seconds=6 ms=1380",
+            "INFO warmup shot 3/3 kind=voice key=a seconds=- ms=1290",
+            @"loaded C:\Users\someone\AppData\x",
+        ];
+
+        Assert.Equal([2.14, 1.38, 1.29], IrodoriTtsYwk.Launcher.Services.Control.GpuReport.WarmupSeconds(log));
+        var text = IrodoriTtsYwk.Launcher.Services.Control.GpuReport.Short("v2.1.0", null, "rocm-gfx1031", null, log);
+        Assert.Contains("暖機: 2.1/1.4/1.3 秒", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Users", text, StringComparison.Ordinal);
+        Assert.True(text.Length <= 140, text.Length.ToString());
     }
 }

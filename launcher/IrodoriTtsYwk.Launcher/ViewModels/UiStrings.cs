@@ -112,13 +112,21 @@ public static class UiStrings
     /// <summary>試作の板の添え書き（選ぶ欄の 1 行）。</summary>
     public const string GpuPickerExperimentalSuffix = "（試作・動作未確認）";
 
+    /// <summary>旧世代の試作の板の添え書き（RX 6000／RX 5700）。</summary>
+    public const string GpuPickerLegacySuffix = "（試作・動作未確認・旧世代）";
+
+    /// <summary>旧世代の試作の板を選んでいる間に足す 1 行。</summary>
+    public const string GpuPickerLegacyNote =
+        "旧い世代の Radeon です。動いても、読み上げには遅すぎるかもしれません。声が出るまでの秒数も知らせていただけると助かります。";
+
     /// <summary>結果を知らせるための中身をコピーする釦。</summary>
     public const string GpuReportButton = "結果の知らせ方";
 
     /// <summary>コピーした後の 1 行。</summary>
     public const string GpuReportCopied =
-        "知らせるのに要る内容（GPU の名前・ドライバ・状態・記録の終わりの数行）をコピーしました。"
-        + "X の @yomiwakechan 宛てに、貼り付けて送ってください。";
+        "短いまとめ（GPU の名前・ドライバ・結果・かかった秒数）をコピーしました。"
+        + "X の @yomiwakechan 宛てに、貼り付けて送ってください（このアプリが自動で送ることはありません）。"
+        + "くわしい記録が要るときは、〔このアプリについて〕の〔報告用のログを保存〕でできるファイルを DM で送ってください。";
 
     /// <summary>いま使っている板の 1 行（{0}＝板の名前）。</summary>
     public const string GpuPickerCurrentFormat = "いま使っている GPU：{0}";

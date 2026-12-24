@@ -10,8 +10,9 @@ namespace IrodoriTtsYwk.Launcher.Contracts;
 /// <param name="Cards">この世代の板の呼び名（画面に出せる日本語）。</param>
 /// <param name="Verified">配布版が実機で確かめた世代か。偽＝<b>試作</b>。</param>
 /// <param name="DeviceIds">この世代の板の PCI のデバイス番号（ベンダ <c>0x1002</c>）。</param>
+/// <param name="Legacy">旧世代（RX 6000／RX 5700）か＝試作の中でも、モデルを fp32 で動かし、遅さを先に断る世代。</param>
 public sealed record RadeonGeneration(
-    string Arch, string Variant, string Cards, bool Verified, IReadOnlyList<uint> DeviceIds);
+    string Arch, string Variant, string Cards, bool Verified, IReadOnlyList<uint> DeviceIds, bool Legacy = false);
 
 /// <summary>
 /// <b>どの Radeon を、どの一式で動かすかの表</b>（両対応版・司令官の裁定 2026-12-24）。
@@ -52,6 +53,18 @@ public static class RadeonGenerations
             [0x7480, 0x7483, 0x7487, 0x7489, 0x748B, 0x7499, 0x749F, 0x73F0]),
         new("gfx1200", "rocm-gfx1200", "Radeon RX 9060 XT / 9050", Verified: false, [0x7590]),
         new("gfx1201", "rocm-gfx1201", "Radeon RX 9070 XT / 9070 / 9070 GRE", Verified: false, [0x7550, 0x7551]),
+
+        // ---- 旧世代の試作（司令官の裁定 2026-12-24＝「RX 6000 と RX 5700 も試作に載せて、レポートして
+        //      もらえる形にしたい。／Xのアカウトへ。」）。AMD の配布（torch 2.13.0+rocm10.0.0）に部品は在るが、
+        //      ほかの方の報告では不具合と遅さの声が多い世代。1 度も動かしていない。
+        //      RX 6500 XT／6400（gfx1034）は載せていない＝VRAM 4 GB の板が主で、読み上げに要る量（約 4.5 GB）に届かない。
+        new("gfx1030", "rocm-gfx1030", "Radeon RX 6950 XT / 6900 XT / 6800 XT / 6800", Verified: false,
+            [0x73A5, 0x73AF, 0x73BF, 0x73A2, 0x73A3, 0x73AB], Legacy: true),
+        new("gfx1031", "rocm-gfx1031", "Radeon RX 6750 XT / 6700 XT / 6700", Verified: false, [0x73DF], Legacy: true),
+        new("gfx1032", "rocm-gfx1032", "Radeon RX 6650 XT / 6600 XT / 6600", Verified: false,
+            [0x73FF, 0x73EF, 0x73E3, 0x73E1], Legacy: true),
+        new("gfx1010", "rocm-gfx1010", "Radeon RX 5700 XT / 5700 / 5600 XT", Verified: false,
+            [0x731F, 0x7310, 0x7312, 0x7319, 0x731B], Legacy: true),
     ];
 
     /// <summary>取得台帳の変種名の一覧（確かめた世代が先）。</summary>
@@ -81,4 +94,7 @@ public static class RadeonGenerations
 
     /// <summary>その変種が試作か（Radeon 用で、実機で確かめていない世代）。</summary>
     public static bool IsExperimental(string? variant) => ForVariant(variant) is { Verified: false };
+
+    /// <summary>その変種が旧世代の試作か（RX 6000／RX 5700）。</summary>
+    public static bool IsLegacy(string? variant) => ForVariant(variant) is { Legacy: true };
 }
