@@ -120,6 +120,11 @@ public static class AppServices
     /// </summary>
     public static Services.Voices.IVoiceInbox? VoiceInbox { get; set; }
 
+    /// <summary>
+    /// 契約 ⑽＝制御の口の持ち主（主窓が差す）。差さっていなければ口は無い＝画面は今までどおり動く。
+    /// </summary>
+    public static Services.Control.ControlCoordinator? Control { get; set; }
+
     /// <summary>設定を書き戻す（原子的）。</summary>
     public static void SaveSettings() => SettingsStore.Save(Settings);
 
@@ -141,5 +146,6 @@ public static class AppServices
         VoiceStore = null;
         VoicesJsonWriter = null;
         VoiceInbox = null;
+        Control = null;
     }
 }

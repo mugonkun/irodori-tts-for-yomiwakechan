@@ -99,11 +99,24 @@
                    AutomationProperties.AutomationId="MainBandStateText"
                    Text="{Binding Status.BandStateText, Mode=OneWay}" />
 
-        <Button Grid.Row="0" Grid.Column="2" Margin="12,0,0,0" Padding="12,3"
+        <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal">
+        <Button Margin="12,0,0,0" Padding="12,3"
                 AutomationProperties.AutomationId="MainBandActionButton"
                 Content="{Binding Status.BandActionText, Mode=OneWay}"
                 Visibility="{Binding Status.HasBandAction, Converter={StaticResource BoolToVis}}"
                 Click="OnBandActionClick" />
+
+        <!--
+          休止（両対応版・司令官の裁定 2026-12-24）＝配信中に手が届く所＝帯の上。帯の 1 手と同じ列に
+          横に並べる（声が載っている間はこちら・休止中は帯の 1 手が〔再開〕になる＝ふだん 2 つは同時に出ない。
+          帯が別の 1 手〔入れ直す〕を出している回だけ、その右隣に並ぶ）。押すと別の窓は出さず、下に 1 段ひらく。
+        -->
+        <Button Margin="12,0,0,0" Padding="12,3"
+                AutomationProperties.AutomationId="MainSleepButton"
+                Content="{x:Static vm:UiStrings.SleepButton}"
+                Visibility="{Binding Status.SleepButtonVisible, Converter={StaticResource BoolToVis}}"
+                Click="OnSleepClick" />
+        </StackPanel>
 
         <!-- 開発ビルドのときだけ本文が入る（要素と id は残す＝裁定 109 の註）。 -->
         <TextBlock Grid.Row="0" Grid.Column="3" x:Name="HeaderText" Margin="16,0,0,0"
@@ -124,11 +137,33 @@
                 AutomationProperties.Name="{x:Static vm:UiStrings.GearName}"
                 Content="⚙" Click="OnGearClick" />
 
-        <TextBlock Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="7" Margin="18,4,0,0"
+        <!-- 休止の確かめ＝その場で 1 段ひらく（何が起きるか・どれだけ空くか・戻すのに掛かる目安）。 -->
+        <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="7">
+        <StackPanel Margin="18,6,0,2"
+                    AutomationProperties.AutomationId="MainSleepConfirmPanel"
+                    Visibility="{Binding Status.SleepConfirmOpen, Converter={StaticResource BoolToVis}}">
+          <TextBlock TextWrapping="Wrap"
+                     AutomationProperties.AutomationId="MainSleepConfirmText"
+                     Text="{Binding Status.SleepConfirmText, Mode=OneWay}" />
+          <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Foreground="#555555"
+                     AutomationProperties.AutomationId="MainSleepEstimateText"
+                     Text="{x:Static vm:UiStrings.SleepConfirmEstimate}" />
+          <WrapPanel Margin="0,6,0,0">
+            <Button Padding="14,3" Margin="0,0,8,0"
+                    AutomationProperties.AutomationId="MainSleepConfirmButton"
+                    Content="{x:Static vm:UiStrings.SleepConfirmButton}" Click="OnSleepConfirmClick" />
+            <Button Padding="14,3"
+                    AutomationProperties.AutomationId="MainSleepCancelButton"
+                    Content="{x:Static vm:UiStrings.SleepCancelButton}" Click="OnSleepCancelClick" />
+          </WrapPanel>
+        </StackPanel>
+
+        <TextBlock Margin="18,4,0,0"
                    TextWrapping="Wrap"
                    AutomationProperties.AutomationId="MainBandReasonText"
                    Text="{Binding Status.BandReasonText, Mode=OneWay}"
                    Visibility="{Binding Status.HasBandReason, Converter={StaticResource BoolToVis}}" />
+        </StackPanel>
 
         <!--
           GPU メモリのメーター（司令官の指示 2026-09-13）＝帯の名乗りの下に **1 行占有・左右に伸びる**。

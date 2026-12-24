@@ -1,0 +1,247 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using IrodoriTtsYwk.Launcher.Contracts;
+using IrodoriTtsYwk.Launcher.Services.Gpu;
+
+namespace IrodoriTtsYwk.Launcher.Services.Control;
+
+/// <summary>
+/// 1 つの実行系（変種）で torch／nvidia-smi が見た GPU の組。
+/// </summary>
+/// <param name="Variant">取得台帳の変種名（<c>cu130</c>・<c>cu126</c>・<c>rocm-gfx1151</c>）。</param>
+/// <param name="Gpus">その実行系から見えた GPU。</param>
+/// <param name="Probed">列挙が答えたか（偽＝落ちた・期限切れ＝「見えなかった」と「居ない」を分ける）。</param>
+public sealed record ProbedRuntime(string Variant, IReadOnlyList<GpuInfo> Gpus, bool Probed);
+
+/// <summary>
+/// GPU の一覧を組む（契約 ⑽ 10-3・<b>純関数</b>）。
+/// <para>
+/// 材料は 2 つ＝⑴ 実行系ごとの列挙（<b>使える GPU</b>＝UUID が取れる）⑵ OS のアダプタ一覧
+/// （<b>使えない GPU も含めて全部</b>）。⑴ に居る板は使える・⑵ にしか居ない板は理由つきで使えない。
+/// </para>
+/// </summary>
+public static class GpuCatalog
+{
+    public const uint VendorNvidia = 0x10DE;
+    public const uint VendorAmd = 0x1002;
+    public const uint VendorAmdAlt = 0x1022;
+    public const uint VendorIntel = 0x8086;
+
+    /// <summary>これ未満の専用メモリの板は載らない（bf16 の常駐が 3.1〜3.2 GiB＝<c>docs/acceptance.md</c>）。</summary>
+    public const long MinimumVramBytes = 3_500L * 1024 * 1024;
+
+    /// <summary>配布版が実機で確かめた Radeon の世代（契約 ⑹＝確認済みは gfx1151 だけ）。</summary>
+    public static readonly string[] VerifiedRocmArchs = ["gfx1151"];
+
+    /// <summary>統合メモリの世代（内蔵 GPU）＝「VRAM」は共有の割り当て分であって板の VRAM ではない。</summary>
+    public static readonly string[] SharedMemoryArchs =
+        ["gfx1033", "gfx1035", "gfx1036", "gfx1037", "gfx1103", "gfx1150", "gfx1151", "gfx1152", "gfx1153"];
+
+    public static string VendorName(uint vendorId) => vendorId switch
+    {
+        VendorNvidia => "nvidia",
+        VendorAmd or VendorAmdAlt => "amd",
+        VendorIntel => "intel",
+        _ => "other",
+    };
+
+    /// <summary>使える GPU の id（UUID から。<b>不透明な文字列として渡す</b>）。</summary>
+    public static string IdForUuid(string uuid) => "gpu-" + GpuResolver.NormalizeUuid(uuid);
+
+    /// <summary>
+    /// 使えない GPU の id（OS の素性から）。同じ型の板が複数在るときは <paramref name="ordinal"/> で分ける。
+    /// LUID は再起動で変わるので使わない。
+    /// </summary>
+    public static string IdForAdapter(GpuAdapterInfo adapter, int ordinal)
+    {
+        ArgumentNullException.ThrowIfNull(adapter);
+        return string.Format(
+            CultureInfo.InvariantCulture,
+            "adapter-{0:x4}{1:x4}{2:x8}{3:x2}-{4}",
+            adapter.VendorId, adapter.DeviceId, adapter.SubSysId, adapter.Revision, ordinal);
+    }
+
+    public static string RuntimeOf(string variant) =>
+        RuntimeVariants.IsRocm(variant) ? "rocm" : "cuda";
+
+    /// <summary>
+    /// 一覧を組む。<paramref name="selectedUuid"/>／<paramref name="currentId"/> は
+    /// <c>GET /ywk/control</c> の写し（正はあちら）。
+    /// </summary>
+    public static IReadOnlyList<GpuEntry> Build(
+        IReadOnlyList<ProbedRuntime> runtimes,
+        IReadOnlyList<GpuAdapterInfo> adapters,
+        string? selectedUuid,
+        string? currentId)
+    {
+        ArgumentNullException.ThrowIfNull(runtimes);
+        ArgumentNullException.ThrowIfNull(adapters);
+
+        var entries = new List<GpuEntry>();
+        var unclaimed = adapters.ToList();
+        var claimed = new List<GpuAdapterInfo>();
+
+        foreach (var runtime in runtimes)
+        {
+            if (RuntimeVariants.IsCpu(runtime.Variant))
+            {
+                continue; // CPU は一覧に出さない（配信に使える速さではない）
+            }
+
+            foreach (var gpu in runtime.Gpus)
+            {
+                var id = IdForUuid(gpu.Uuid);
+                if (entries.Any(e => e.Id == id))
+                {
+                    continue; // cu130 と cu126 の両方から見えた同じ板
+                }
+
+                var adapter = Claim(unclaimed, gpu.Name);
+                if (adapter is not null)
+                {
+                    claimed.Add(adapter);
+                }
+                var arch = string.IsNullOrWhiteSpace(gpu.GcnArch) ? null : gpu.GcnArch!.Split(':')[0].Trim();
+                var isRocm = RuntimeVariants.IsRocm(runtime.Variant);
+                var shared = arch is not null && SharedMemoryArchs.Contains(arch, StringComparer.OrdinalIgnoreCase);
+                long? vram = adapter is { DedicatedVideoMemoryBytes: > 0 }
+                    ? adapter.DedicatedVideoMemoryBytes
+                    : gpu.TotalMemoryBytes > 0 ? gpu.TotalMemoryBytes : null;
+
+                var tooSmall = !shared && vram is long bytes && bytes < MinimumVramBytes;
+                var verified = !isRocm
+                    || (arch is not null && VerifiedRocmArchs.Contains(arch, StringComparer.OrdinalIgnoreCase));
+
+                entries.Add(new GpuEntry(
+                    id,
+                    gpu.Name,
+                    adapter is not null ? VendorName(adapter.VendorId) : isRocm ? "amd" : "nvidia",
+                    RuntimeOf(runtime.Variant),
+                    vram,
+                    shared,
+                    Usable: !tooSmall,
+                    Verified: verified,
+                    Reason: tooSmall ? "GPU のメモリが足りません（4 GB 以上が要ります）。" : null,
+                    ReasonCode: tooSmall ? ControlContract.GpuVramTooSmall : null,
+                    Current: false,
+                    Selected: false,
+                    gpu.DriverVersion,
+                    arch)
+                {
+                    Uuid = gpu.Uuid,
+                    Variant = runtime.Variant,
+                    PciBusId = gpu.PciBusId,
+                });
+            }
+        }
+
+        // **使える板の「写し」を落とす**（実機で見つけた・2026-12-24）。Windows は、遠隔操作などの
+        // 仮想ディスプレイ（MS Idd Device）を、絵を描いている GPU と**同じ名前・同じ PCI の素性**の
+        // アダプタとしてもう 1 枚ずつ並べる（この機体では 8060S が 4 枚に見えた）。使える板と素性が
+        // 同じ残りは、同じ板の写しである（同じ型の板が本当に 2 枚在れば、実行系からも 2 枚見える）。
+        unclaimed.RemoveAll(a => claimed.Any(c => SameDevice(c, a)));
+
+        // OS にしか見えない板＝使えない。理由は「どの実行系が在って、そこから見えたか」で決まる。
+        var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var adapter in unclaimed)
+        {
+            var key = IdForAdapter(adapter, 0);
+            ordinals.TryGetValue(key, out var ordinal);
+            ordinals[key] = ordinal + 1;
+
+            var vendor = VendorName(adapter.VendorId);
+            var (code, reason) = WhyUnusable(vendor, runtimes);
+            entries.Add(new GpuEntry(
+                IdForAdapter(adapter, ordinal),
+                adapter.Name,
+                vendor,
+                Runtime: null,
+                adapter.DedicatedVideoMemoryBytes > 0 ? adapter.DedicatedVideoMemoryBytes : null,
+                SharedMemory: false,
+                Usable: false,
+                Verified: false,
+                reason,
+                code,
+                Current: false,
+                Selected: false,
+                DriverVersion: null,
+                Arch: null));
+        }
+
+        var selectedId = string.IsNullOrWhiteSpace(selectedUuid) ? null : IdForUuid(selectedUuid);
+        return entries
+            .Select(e => e with { Current = e.Id == currentId, Selected = e.Id == selectedId })
+            .OrderBy(static e => e.Usable ? 0 : 1)
+            .ThenBy(static e => BusKey(e.PciBusId))
+            .ThenBy(static e => e.Name, StringComparer.Ordinal)
+            .ThenBy(static e => e.Id, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>使えない理由（<b>純関数</b>）。</summary>
+    public static (string Code, string Reason) WhyUnusable(string vendor, IReadOnlyList<ProbedRuntime> runtimes)
+    {
+        ArgumentNullException.ThrowIfNull(runtimes);
+
+        if (vendor is not ("nvidia" or "amd"))
+        {
+            return (ControlContract.GpuUnsupportedVendor, "この GPU には対応していません（RTX か Radeon が要ります）。");
+        }
+
+        var matching = runtimes
+            .Where(r => !RuntimeVariants.IsCpu(r.Variant)
+                        && RuntimeVariants.IsRocm(r.Variant) == (vendor == "amd"))
+            .ToList();
+
+        if (matching.Count == 0)
+        {
+            return (ControlContract.GpuRuntimeNotInstalled,
+                vendor == "amd"
+                    ? "Radeon を動かす部品が、まだ入っていません。"
+                    : "RTX を動かす部品が、まだ入っていません。");
+        }
+
+        if (matching.All(static r => !r.Probed))
+        {
+            return (ControlContract.GpuProbeFailed, "GPU を調べられませんでした。");
+        }
+
+        return (ControlContract.GpuUnsupportedGeneration,
+            vendor == "amd"
+                ? "この世代の Radeon には対応していません。"
+                : "この GPU には対応していません（ドライバが古いか、対応していない世代です）。");
+    }
+
+    /// <summary>PCI の素性が同じか（素性を読めていない＝0 の回は、名前で見る）。</summary>
+    private static bool SameDevice(GpuAdapterInfo left, GpuAdapterInfo right) =>
+        left.VendorId == 0 && left.DeviceId == 0
+            ? Normalize(left.Name) == Normalize(right.Name)
+            : left.VendorId == right.VendorId && left.DeviceId == right.DeviceId
+              && left.SubSysId == right.SubSysId && left.Revision == right.Revision;
+
+    /// <summary>名前が同じ OS のアダプタを 1 枚取り出す（同じ型が 2 枚なら 1 枚ずつ）。</summary>
+    private static GpuAdapterInfo? Claim(List<GpuAdapterInfo> unclaimed, string name)
+    {
+        var wanted = Normalize(name);
+        var index = unclaimed.FindIndex(a => Normalize(a.Name) == wanted);
+        if (index < 0)
+        {
+            return null;
+        }
+
+        var found = unclaimed[index];
+        unclaimed.RemoveAt(index);
+        return found;
+    }
+
+    private static string Normalize(string? name) =>
+        string.Join(' ', (name ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .ToUpperInvariant();
+
+    private static long BusKey(string? pciBusId) =>
+        long.TryParse(pciBusId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var bus)
+            ? bus
+            : long.MaxValue;
+}

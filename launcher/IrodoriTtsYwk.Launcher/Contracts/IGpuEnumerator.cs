@@ -65,7 +65,18 @@ public sealed record GpuInfo(
 
 /// <param name="PythonExe">torch 経路で使う変種の python（無ければ nvidia-smi だけ試す）。</param>
 /// <param name="Timeout">列挙の期限（受け入れ条件 D-2＝≤ 5 s）。</param>
-public sealed record GpuEnumerationRequest(string? PythonExe, TimeSpan Timeout);
+public sealed record GpuEnumerationRequest(string? PythonExe, TimeSpan Timeout)
+{
+    /// <summary>
+    /// <b><c>nvidia-smi</c> を飛ばして、その実行系の torch にだけ聞く</b>（両対応版・2026-12-24）。
+    /// <para>
+    /// RTX と Radeon が同じ機体に居ると、<c>nvidia-smi</c> は Radeon の実行系のための問いにも
+    /// <b>RTX の一覧</b>で答えてしまう＝その番号で ROCm の子を起こすと、別の板を掴むか範囲外で落ちる。
+    /// Radeon（ROCm）の実行系について聞く呼び手は、ここを真にする。
+    /// </para>
+    /// </summary>
+    public bool SkipNvidiaSmi { get; init; }
+}
 
 /// <param name="Gpus">見つかった GPU（index 昇順）。</param>
 /// <param name="Source">実際に使った路。</param>

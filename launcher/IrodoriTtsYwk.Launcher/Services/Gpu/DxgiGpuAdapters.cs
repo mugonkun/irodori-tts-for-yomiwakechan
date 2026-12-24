@@ -111,7 +111,11 @@ public sealed class DxgiGpuAdapters : IGpuAdapterInfoSource
                     found.Add(new GpuAdapterInfo(
                         OsGpuMemory.LuidToken(desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart),
                         name,
-                        dedicated > long.MaxValue ? long.MaxValue : (long)dedicated));
+                        dedicated > long.MaxValue ? long.MaxValue : (long)dedicated,
+                        desc.VendorId,
+                        desc.DeviceId,
+                        desc.SubSysId,
+                        desc.Revision));
                 }
                 finally
                 {

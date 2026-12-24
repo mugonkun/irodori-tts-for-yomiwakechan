@@ -62,6 +62,9 @@ public enum BandActionKind
     /// 連れて行くだけで、決めるのは利用者である。
     /// </summary>
     OpenSmartAppControl,
+
+    /// <summary>休止からの再開（両対応版・2026-12-24）＝1 押しで読み上げの用意を始める。</summary>
+    Wake,
 }
 
 /// <summary>
@@ -133,7 +136,8 @@ public sealed record BandContext(
     bool FirstRunPending = false,
     int? ElapsedSeconds = null,
     bool SmartAppControlBlocked = false,
-    SmartAppControlState SmartAppControl = SmartAppControlState.Off);
+    SmartAppControlState SmartAppControl = SmartAppControlState.Off,
+    string? ControlState = null);
 
 /// <summary>帯の 1 行（丸・ひとこと・理由 1 行・1 手）。</summary>
 /// <param name="Severity">丸の色。</param>
@@ -211,6 +215,28 @@ public static class BandText
             : Preparing;
 
     /// <summary>発話待機中（緑・旧「使えます」＝司令官の指示 2026-09-13）。</summary>
+    // ---- 休止と再開・GPU の切り替え（両対応版・司令官の裁定 2026-12-24） ----
+    // 言葉は「休止」「再開」（詳しく書く所は「休止（VRAM を解放）」「再開（VRAM を確保）」）。
+
+    /// <summary>休止へ向かっている間（数秒）。秒は <see cref="WithSeconds"/> が添える。</summary>
+    public const string Suspending = "休止しています…";
+
+    /// <summary>休止中。</summary>
+    public const string Sleeping = "休止中";
+
+    /// <summary>休止中の理由 1 行＝何が起きていて、何が止まっているか。</summary>
+    public const string SleepingWhy =
+        "GPU のメモリを空けてあります。そのあいだ、このアプリの声での読み上げは止まります。";
+
+    /// <summary>GPU を切り替えている間。</summary>
+    public const string Switching = "GPU を切り替えています…";
+
+    /// <summary>名乗りに待っている秒を添える（<c>休止しています…（3 秒）</c>）。秒が無ければそのまま。</summary>
+    public static string WithSeconds(string headline, int? seconds) =>
+        seconds is int value && value >= 0
+            ? headline + "（" + value.ToString(CultureInfo.InvariantCulture) + PreparingSecondsTail
+            : headline;
+
     public const string Ready = "発話待機中";
 
     /// <summary>発話待機中（声を先に用意している間）。</summary>
@@ -327,6 +353,33 @@ public static class BandText
                 "反応がなくなりました。 返事が返らなくなりました。",
                 "いったん止めて、動かし直す",
                 BandActionKind.Restart);
+        }
+
+        // **休止と切り替えは、子の状態より先に名乗る**（両対応版）＝その間、子は止まって起き直すので、
+        // 子の状態だけを見ると「止まっています」「準備しています…」と、頼んだ事と違う字が出る。
+        // 向かっている間は 1 手を出さない（処理中は押せない）。休止中は〔再開〕の 1 押しだけを出す。
+        switch (facts.ControlState)
+        {
+            case Services.Control.ControlContract.StateSuspending:
+                return new BandLine(
+                    BandSeverity.Neutral, WithSeconds(Suspending, facts.ElapsedSeconds), null, null,
+                    BandActionKind.None);
+
+            case Services.Control.ControlContract.StateSwitching:
+                return new BandLine(
+                    BandSeverity.Neutral, WithSeconds(Switching, facts.ElapsedSeconds), null, null,
+                    BandActionKind.None);
+
+            // 再開を押した直後＝子をまだ起こしていない数秒（GPU を数えている間）。ここが無いと、
+            // 押した直後の帯が「止まっています」＋〔もう一度動かす〕に戻って見える。
+            case Services.Control.ControlContract.StateLoading when state is ServerState.Stopped:
+                return new BandLine(
+                    BandSeverity.Neutral, PreparingWith(facts.ElapsedSeconds), null, null,
+                    BandActionKind.None);
+
+            case Services.Control.ControlContract.StateSleeping when state is ServerState.Stopped:
+                return new BandLine(
+                    BandSeverity.Neutral, Sleeping, SleepingWhy, UiStrings.WakeButton, BandActionKind.Wake);
         }
 
         if (state is ServerState.Failed)

@@ -171,7 +171,131 @@ public partial class MainWindow : Window
         _model.ApplyStatusSample(
             AppServices.Server.LatestStatus, AppServices.Server.LatestOsGpuMemory);
 
+        StartControl();
+
         Loaded += OnLoaded;
+    }
+
+    /// <summary>
+    /// 契約 ⑽＝<b>制御の口</b>（<c>127.0.0.1:18089</c>）を開ける。読み分けちゃん2 はここで
+    /// 「今の GPU」「GPU の一覧」「切り替え」「休止と復帰」を頼む。
+    /// <para>
+    /// <b>最初の起動より前に開ける</b>＝開いた番号を子（wrapper）へ渡すので（<c>/ywk/status.control</c>）。
+    /// <b>掴めなければ別の番号へは逃げない</b>＝理由 1 行を出して、口なしで今までどおり動く。
+    /// </para>
+    /// </summary>
+    private void StartControl()
+    {
+        var tracker = new Services.Control.ControlStateTracker();
+        var coordinator = new Services.Control.ControlCoordinator(
+            new Services.Control.WindowControlHost(Dispatcher, _model, AppServices.Paths),
+            AppServices.Server,
+            tracker,
+            AppVersion.Display,
+            serverPort: static () => AppServices.Settings.Port,
+            selectedUuid: static () => AppServices.Settings.GpuUuid);
+
+        var server = new Services.Control.ControlHttpServer(coordinator);
+        AppServices.Control = coordinator;
+        _control = server;
+
+        // 帯は休止・切り替えを子の状態より先に名乗る＝口の状態が動くたびに画面の糸で読み直す。
+        tracker.Changed += OnControlChanged;
+        _model.Status.SleepAction = RequestSleepAsync;
+        _model.Status.ApplyControl(tracker.State);
+
+        if (!server.TryStart(Services.Control.ControlContract.DefaultPort, out _))
+        {
+            _model.AppendLog(
+                Services.Control.ControlHttpServer.BindFailureMessage(Services.Control.ControlContract.DefaultPort));
+        }
+    }
+
+    private Services.Control.ControlHttpServer? _control;
+
+    /// <summary>ランチャの画面から押した休止と切り替えの、走っている合成を待つ上限（秒）。</summary>
+    private const int ScreenDrainSeconds = 5;
+
+    /// <summary>直前に画面へ配った口の状態（再開が済んだ回を 1 度だけ拾うため）。</summary>
+    private string? _lastControlState;
+
+    /// <summary>この窓の画面から再開を押した（済んだ回に案内を 1 行出す）。</summary>
+    private bool _wakeRequestedHere;
+
+    private void OnControlChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (AppServices.Control is not { } control)
+            {
+                return;
+            }
+
+            var state = control.Tracker.State;
+            _model.Status.ApplyControl(state);
+
+            // 再開が済んだ回にだけ、読み分けちゃん2 の側の事を 1 行（このアプリの字では約束しない）。
+            if (_wakeRequestedHere
+                && state == Services.Control.ControlContract.StateReady
+                && _lastControlState != state)
+            {
+                _wakeRequestedHere = false;
+                _model.AppendLog(UiStrings.WakeHostHint);
+            }
+
+            _lastControlState = state;
+        });
+
+    /// <summary>〔休止する〕＝制御の口と同じ 1 本を、出所を「ランチャの画面」にして頼む。</summary>
+    private System.Threading.Tasks.Task RequestSleepAsync()
+    {
+        if (AppServices.Control is { } control)
+        {
+            var reply = control.Sleep(ScreenDrainSeconds, Services.Control.ControlContract.ByLauncherUi);
+            if (reply.Status >= 400)
+            {
+                _model.AppendLog("休止を始められませんでした（別の操作が進んでいます）。");
+            }
+            else
+            {
+                _model.AppendLog("休止します。GPU のメモリを空けます。");
+            }
+        }
+
+        return System.Threading.Tasks.Task.CompletedTask;
+    }
+
+    private void RequestWake()
+    {
+        if (AppServices.Control is not { } control)
+        {
+            return;
+        }
+
+        var reply = control.Wake(Services.Control.ControlContract.ByLauncherUi);
+        if (reply.Status >= 400)
+        {
+            _model.AppendLog("再開を始められませんでした（別の操作が進んでいます）。");
+            return;
+        }
+
+        _wakeRequestedHere = true;
+        _model.AppendLog("再開します。声を読み込みなおします。");
+    }
+
+    private void OnSleepClick(object sender, RoutedEventArgs e) => _model.Status.OpenSleepConfirm();
+
+    private void OnSleepCancelClick(object sender, RoutedEventArgs e) => _model.Status.SleepConfirmOpen = false;
+
+    private async void OnSleepConfirmClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await _model.Status.ConfirmSleepAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _model.AppendLog("休止が失敗しました：" + Mvvm.AsyncRelayCommand.Describe(ex));
+        }
     }
 
     /// <summary>
@@ -212,6 +336,14 @@ public partial class MainWindow : Window
 
         _player.Stop();
 
+        // 制御の口を先に閉じる＝終わりかけのアプリが新しい頼み事を受けない。
+        _control?.Dispose();
+        _control = null;
+        if (AppServices.Control is { } closing)
+        {
+            closing.Tracker.Changed -= OnControlChanged;
+        }
+
         AppServices.Server.StateChanged -= OnServerStateChanged;
         AppServices.Server.LogLine -= OnServerLogLine;
         AppServices.Server.StatusSampled -= OnStatusSampled;
@@ -247,6 +379,8 @@ public partial class MainWindow : Window
 
         if (AppServices.Settings.AutoStartServer)
         {
+            // 契約 ⑽＝この 1 回は「自動起動」（利用者が画面で押した起動と分ける）。
+            AppServices.Control?.Tracker.MarkNextStartAsStartup();
             _ = _model.StartServerAsync();
         }
     }
@@ -404,6 +538,11 @@ public partial class MainWindow : Window
             // Windows セキュリティそのものへ落ちる道を持つ。
             case BandActionKind.OpenSmartAppControl:
                 OpenSmartAppControlSettings();
+                break;
+
+            // 休止からの再開＝1 押し（両対応版）。頼むのは制御の口と同じ 1 本で、出所だけが違う。
+            case BandActionKind.Wake:
+                RequestWake();
                 break;
 
             case BandActionKind.None:

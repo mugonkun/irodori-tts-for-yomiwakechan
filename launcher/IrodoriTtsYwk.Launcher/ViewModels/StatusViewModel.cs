@@ -462,7 +462,18 @@ public sealed class StatusViewModel : ObservableObject
     public bool CanStop => IsRunning || HasProcess;
 
     /// <summary>状態の日本語（裁定 52＝UI は日本語のみ）。</summary>
-    public string StateText => StateLabel(State);
+    /// <remarks>
+    /// <b>休止と切り替えは、帯と同じ語で名乗る</b>（実機で見つけた・2026-12-24）＝帯が「休止中」と
+    /// 言っているのに、窓の下の 1 行が「止まっています」のままだった。
+    /// </remarks>
+    public string StateText => _controlState switch
+    {
+        Services.Control.ControlContract.StateSuspending => BandText.Suspending,
+        Services.Control.ControlContract.StateSwitching => BandText.Switching,
+        Services.Control.ControlContract.StateSleeping when State is ServerState.Stopped => BandText.Sleeping,
+        Services.Control.ControlContract.StateLoading when State is ServerState.Stopped => BandText.Preparing,
+        _ => StateLabel(State),
+    };
 
     /// <summary>起こしてある（起動中・読込中・待機・暖機中）。</summary>
     public bool IsRunning => State is ServerState.Starting or ServerState.Listening
@@ -752,7 +763,8 @@ public sealed class StatusViewModel : ObservableObject
             FirstRunPending: _firstRunPending,
             ElapsedSeconds: PreparingTicker.IsRunning ? PreparingTicker.Seconds : null,
             SmartAppControlBlocked: _smartAppControlBlocked,
-            SmartAppControl: _smartAppControl);
+            SmartAppControl: _smartAppControl,
+            ControlState: _controlState);
 
         var next = BandText.For(State, Reason, context);
         if (!Equals(_band, next))
@@ -940,8 +952,30 @@ public sealed class StatusViewModel : ObservableObject
             _smartAppControlBlocked = false;
         }
 
-        // 待っている間だけ秒を刻む（決裁 137 ⒞）＝使えるようになった・止まった回は 0 に戻す。
-        if (state is ServerState.Starting or ServerState.Listening)
+        // 使えなくなった回は、ひらいたままの確かめの段を畳む（確かめる相手がもう居ない）。
+        if (!CanSleep)
+        {
+            SleepConfirmOpen = false;
+        }
+
+        UpdateTicker();
+        RebuildRuntimeCommand.RaiseCanExecuteChanged();
+        RaiseSleepChanged();
+        RefreshBand();
+    }
+
+    /// <summary>
+    /// 待っている間だけ秒を刻む（決裁 137 ⒞）＝使えるようになった・止まった回は 0 に戻す。
+    /// <b>休止へ向かっている間・GPU を切り替えている間も刻む</b>（押した後は経過の秒数を見せる）。
+    /// </summary>
+    private void UpdateTicker()
+    {
+        // 再開を押した直後（子をまだ起こしていない数秒）も、押した時から数える。
+        var waiting = State is ServerState.Starting or ServerState.Listening
+            || _controlState is Services.Control.ControlContract.StateSuspending
+                or Services.Control.ControlContract.StateSwitching
+            || (_controlState is Services.Control.ControlContract.StateLoading && State is ServerState.Stopped);
+        if (waiting)
         {
             PreparingTicker.Start();
         }
@@ -949,9 +983,115 @@ public sealed class StatusViewModel : ObservableObject
         {
             PreparingTicker.Stop();
         }
+    }
 
-        RebuildRuntimeCommand.RaiseCanExecuteChanged();
+    // ---- 休止と再開（両対応版・司令官の裁定 2026-12-24） ----------------------
+
+    private string? _controlState;
+    private bool _sleepConfirmOpen;
+
+    /// <summary>休止を実際に頼む手（主窓が差す。差さっていなければ釦は出ない）。</summary>
+    public Func<Task>? SleepAction { get; set; }
+
+    /// <summary>
+    /// 制御の口の状態（<c>sleeping</c>・<c>suspending</c>・<c>switching</c> …）を受ける。
+    /// 帯はこれを子の状態より先に名乗る（<see cref="BandText.For"/>）。
+    /// </summary>
+    public void ApplyControl(string? controlState)
+    {
+        if (_controlState == controlState)
+        {
+            return;
+        }
+
+        _controlState = controlState;
+        if (!CanSleep)
+        {
+            SleepConfirmOpen = false;
+        }
+
+        UpdateTicker();
+        RaiseSleepChanged();
+        RaisePropertyChanged(nameof(StateText));
         RefreshBand();
+    }
+
+    /// <summary>
+    /// 〔休止（VRAM を解放）〕を出してよいか＝声が載っていて、休止・切り替えの最中でない。
+    /// <b>処理中は釦そのものを出さない</b>（帯が「休止しています…」と名乗っている）。
+    /// </summary>
+    public bool CanSleep =>
+        SleepAction is not null
+        && State is ServerState.Ready or ServerState.Warming
+        && _controlState is not (Services.Control.ControlContract.StateSuspending
+            or Services.Control.ControlContract.StateSwitching
+            or Services.Control.ControlContract.StateSleeping);
+
+    /// <summary>釦を見せるか（確かめの段をひらいている間は、段の中の 2 つに任せる）。</summary>
+    public bool SleepButtonVisible => CanSleep && !SleepConfirmOpen;
+
+    /// <summary>確かめの段をひらいているか（別の窓は出さない＝その場で 1 段ひらく）。</summary>
+    public bool SleepConfirmOpen
+    {
+        get => _sleepConfirmOpen;
+        set
+        {
+            if (SetProperty(ref _sleepConfirmOpen, value))
+            {
+                RaisePropertyChanged(nameof(SleepButtonVisible));
+                RaisePropertyChanged(nameof(SleepConfirmText));
+            }
+        }
+    }
+
+    /// <summary>確かめの段の 1 行目（空く量が判れば添える＝OS の計数でこのアプリが使っている分）。</summary>
+    public string SleepConfirmText => DescribeSleepConfirm(_osGpuRows);
+
+    /// <summary>確かめの段の 1 行目を組む（<b>純関数</b>）。</summary>
+    public static string DescribeSleepConfirm(IReadOnlyList<OsGpuMemoryRow>? rows)
+    {
+        long bytes = 0;
+        foreach (var row in rows ?? [])
+        {
+            bytes += Math.Max(0, row.ProcessBytes);
+        }
+
+        // 100 MB に満たない数は「読めていない」と同じに扱う（半端な数で約束しない）。
+        if (bytes < 100L * 1000 * 1000)
+        {
+            return UiStrings.SleepConfirmLine;
+        }
+
+        var amount = (bytes / 1e9).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " GB";
+        return string.Format(
+            System.Globalization.CultureInfo.InvariantCulture, UiStrings.SleepConfirmLineWithAmountFormat, amount);
+    }
+
+    /// <summary>確かめの段をひらく。</summary>
+    public void OpenSleepConfirm()
+    {
+        if (CanSleep)
+        {
+            SleepConfirmOpen = true;
+        }
+    }
+
+    /// <summary>〔休止する〕＝段を畳んでから頼む。</summary>
+    public async Task ConfirmSleepAsync()
+    {
+        var action = SleepAction;
+        var allowed = CanSleep;
+        SleepConfirmOpen = false;
+        if (action is not null && allowed)
+        {
+            await action().ConfigureAwait(true);
+        }
+    }
+
+    private void RaiseSleepChanged()
+    {
+        RaisePropertyChanged(nameof(CanSleep));
+        RaisePropertyChanged(nameof(SleepButtonVisible));
     }
 
     /// <summary>

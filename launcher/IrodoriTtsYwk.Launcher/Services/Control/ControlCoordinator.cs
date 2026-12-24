@@ -1,0 +1,453 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using IrodoriTtsYwk.Launcher.Contracts;
+
+namespace IrodoriTtsYwk.Launcher.Services.Control;
+
+/// <summary>
+/// 制御の口がランチャに頼む手（<b>窓の側が実装する</b>＝起動・停止は画面の糸で回っている）。
+/// 試験は偽物を差す。
+/// </summary>
+public interface IControlHost
+{
+    /// <summary>画面の〔起動〕と同じ 1 本（材料を組んで ready まで待つ）。真＝起きた。</summary>
+    Task<bool> StartServerAsync(CancellationToken cancellationToken);
+
+    /// <summary>画面の〔停止〕と同じ 1 本（ツリー kill）。</summary>
+    Task StopServerAsync();
+
+    /// <summary>GPU の一覧。<paramref name="refresh"/> が真なら調べ直す（数秒）。</summary>
+    Task<IReadOnlyList<GpuEntry>> ListGpusAsync(bool refresh, CancellationToken cancellationToken);
+
+    /// <summary>選んだ GPU を設定の 1 か所へ書く（次に起こすときに使う）。</summary>
+    Task ApplySelectionAsync(GpuEntry gpu);
+
+    /// <summary>
+    /// 子に「もう新しい合成は受けない」と伝える（契約 ⑽ 10-4）。伝えられなくても投げない
+    /// （古い子・もう居ない子）。
+    /// </summary>
+    Task QuiesceAsync(CancellationToken cancellationToken);
+
+    /// <summary>いま走っている本物の合成の数（読めなければ null＝「判らない」）。</summary>
+    Task<int?> InFlightAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 契約 ⑽ の頼み事（切り替え・休止・復帰）を回す。<b>同時に走るのは 1 つ</b>。
+/// <para>
+/// 口（<see cref="ControlHttpServer"/>）はここの 5 つの手を呼ぶだけ＝HTTP を知らない側に
+/// 判断を全部置く（実機もソケットも無しでテストできる）。
+/// </para>
+/// </summary>
+public sealed class ControlCoordinator
+{
+    /// <summary>暖機が終わって <c>ready</c> になるのを待つ上限（過ぎたら頼み事は済んだ事にする）。</summary>
+    public static readonly TimeSpan WarmupWait = TimeSpan.FromMinutes(5);
+
+    private readonly IControlHost _host;
+    private readonly IServerProcess _server;
+    private readonly Func<DateTimeOffset> _clock;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly string _version;
+    private readonly Func<int> _serverPort;
+    private readonly Func<string?> _selectedUuid;
+
+    private DateTimeOffset? _memorySampledAt;
+    private IReadOnlyList<GpuEntry> _gpus = [];
+    private DateTimeOffset _gpusScannedAt;
+    private bool _gpusLoaded;
+
+    public ControlCoordinator(
+        IControlHost host,
+        IServerProcess server,
+        ControlStateTracker tracker,
+        string version,
+        Func<DateTimeOffset>? clock = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<int>? serverPort = null,
+        Func<string?>? selectedUuid = null)
+    {
+        _selectedUuid = selectedUuid ?? (static () => null);
+        _serverPort = serverPort ?? (static () => LauncherSettings.DefaultPort);
+        _host = host ?? throw new ArgumentNullException(nameof(host));
+        _server = server ?? throw new ArgumentNullException(nameof(server));
+        Tracker = tracker ?? throw new ArgumentNullException(nameof(tracker));
+        _version = version ?? string.Empty;
+        _clock = clock ?? (static () => DateTimeOffset.UtcNow);
+        _delay = delay ?? Task.Delay;
+
+        _server.StateChanged += (_, e) => Tracker.OnServerState(e.Current, e.Reason);
+        _server.StatusSampled += (_, _) => _memorySampledAt = _clock();
+    }
+
+    public ControlStateTracker Tracker { get; }
+
+    /// <summary>制御の口が実際に開いた番号（開けなかった・まだ開けていないなら null）。</summary>
+    public int? Port { get; set; }
+
+    /// <summary>直前の頼み事の走り（試験が待つための口）。</summary>
+    public Task LastRun { get; private set; } = Task.CompletedTask;
+
+    // ---- 読む口 -------------------------------------------------------------
+
+    /// <summary><c>GET /ywk/control</c>。手元の値を返すだけ＝待たせない。</summary>
+    public ControlSnapshot Snapshot()
+    {
+        SyncSelected();
+        long? dedicated = null;
+        var rows = _server.LatestOsGpuMemory;
+        if (_server.ProcessId is not null && rows is { Count: > 0 })
+        {
+            dedicated = rows.Sum(static r => r.ProcessBytes);
+        }
+
+        var memory = new ControlMemory(
+            dedicated,
+            dedicated is null || _memorySampledAt is null ? null : ControlContract.Stamp(_memorySampledAt.Value));
+
+        // **居ない子の pid を出さない**（実機で見つけた・2026-12-24）＝落ちた個体の台帳は、利用者が
+        // 〔停止〕を押すまでランチャに残る。口の外には「いま居る子」の数だけを出す。
+        var alive = _server.State is not (ServerState.Failed or ServerState.Stopped);
+        return Tracker.Snapshot(
+            _version,
+            memory,
+            new ControlServer(_serverPort(), alive ? _server.ProcessId : null));
+    }
+
+    /// <summary><c>GET /ywk/gpus</c>。</summary>
+    public async Task<ControlReply> ListGpusAsync(bool refresh, CancellationToken cancellationToken)
+    {
+        if (refresh && Tracker.Operation is { } busy)
+        {
+            return Busy(busy);
+        }
+
+        SyncSelected();
+        var gpus = await LoadGpusAsync(refresh, cancellationToken).ConfigureAwait(false);
+        return ControlReply.Ok(new GpuListResponse(ControlContract.Stamp(_gpusScannedAt), Mark(gpus)));
+    }
+
+    // ---- 頼む口 -------------------------------------------------------------
+
+    /// <summary><c>POST /ywk/gpu/select</c>。</summary>
+    public async Task<ControlReply> SelectAsync(string id, int drainSeconds, CancellationToken cancellationToken)
+    {
+        if (Tracker.Operation is { } running)
+        {
+            return Busy(running);
+        }
+
+        SyncSelected();
+        var gpus = await LoadGpusAsync(refresh: false, cancellationToken).ConfigureAwait(false);
+        var gpu = gpus.FirstOrDefault(g => string.Equals(g.Id, id, StringComparison.Ordinal));
+        if (gpu is null)
+        {
+            // 挿し替えた直後かもしれない＝1 度だけ調べ直す。
+            gpus = await LoadGpusAsync(refresh: true, cancellationToken).ConfigureAwait(false);
+            gpu = gpus.FirstOrDefault(g => string.Equals(g.Id, id, StringComparison.Ordinal));
+        }
+
+        if (gpu is null)
+        {
+            return ControlReply.Error(400, ControlContract.ErrorGpuUnknown, "その GPU は見つかりません。", "id");
+        }
+
+        if (!gpu.Usable)
+        {
+            return ControlReply.Error(
+                409, ControlContract.ErrorGpuUnusable, gpu.Reason ?? "この GPU は使えません。", "id");
+        }
+
+        var state = Tracker.State;
+        var alreadySelected = Tracker.SelectedGpu == gpu.Id;
+
+        if (state is ControlContract.StateSleeping or ControlContract.StateStopped)
+        {
+            // 起こさない＝選択だけ書き換える。次の復帰・起動でその GPU を使う。
+            if (!alreadySelected)
+            {
+                await _host.ApplySelectionAsync(gpu).ConfigureAwait(false);
+                Tracker.SetSelected(gpu.Id);
+            }
+
+            return ControlReply.Ok(new ControlAccepted(state, !alreadySelected, null));
+        }
+
+        if (state != ControlContract.StateFailed && alreadySelected && Tracker.CurrentGpu == gpu.Id)
+        {
+            return ControlReply.Ok(new ControlAccepted(state, false, null));
+        }
+
+        if (!Tracker.TryBegin(
+                ControlContract.KindSwitch, gpu.Id, ControlContract.PhaseDraining, out var operation))
+        {
+            return Busy(operation);
+        }
+
+        LastRun = Task.Run(() => RunSwitchAsync(gpu, drainSeconds), CancellationToken.None);
+        return ControlReply.Accepted(new ControlAccepted(ControlContract.StateSwitching, null, operation));
+    }
+
+    /// <summary><c>POST /ywk/sleep</c>。</summary>
+    /// <param name="drainSeconds">走っている合成を待つ上限（秒）。</param>
+    /// <param name="origin">誰が頼んだか（口＝<c>api</c>・ランチャの画面＝<c>launcher_ui</c>）。</param>
+    public ControlReply Sleep(int drainSeconds, string origin = ControlContract.ByApi)
+    {
+        if (Tracker.Operation is { } running)
+        {
+            return Busy(running);
+        }
+
+        var state = Tracker.State;
+        if (state is ControlContract.StateSleeping or ControlContract.StateStopped)
+        {
+            return ControlReply.Ok(new ControlAccepted(state, false, null));
+        }
+
+        if (!Tracker.TryBegin(
+                ControlContract.KindSleep, null, ControlContract.PhaseDraining, out var operation, origin))
+        {
+            return Busy(operation);
+        }
+
+        LastRun = Task.Run(() => RunSleepAsync(drainSeconds), CancellationToken.None);
+        return ControlReply.Accepted(new ControlAccepted(ControlContract.StateSuspending, null, operation));
+    }
+
+    /// <summary><c>POST /ywk/wake</c>。</summary>
+    public ControlReply Wake(string origin = ControlContract.ByApi)
+    {
+        if (Tracker.Operation is { } running)
+        {
+            return Busy(running);
+        }
+
+        var state = Tracker.State;
+        if (state == ControlContract.StateStopped)
+        {
+            return ControlReply.Error(
+                409,
+                ControlContract.ErrorStoppedByUser,
+                "アプリの画面で止めてあります。アプリの画面から起動してください。");
+        }
+
+        if (state is not (ControlContract.StateSleeping or ControlContract.StateFailed))
+        {
+            return ControlReply.Ok(new ControlAccepted(state, false, null));
+        }
+
+        if (!Tracker.TryBegin(
+                ControlContract.KindWake, null, ControlContract.PhaseStarting, out var operation, origin))
+        {
+            return Busy(operation);
+        }
+
+        LastRun = Task.Run(RunWakeAsync, CancellationToken.None);
+        return ControlReply.Accepted(new ControlAccepted(ControlContract.StateLoading, null, operation));
+    }
+
+    // ---- 走り ---------------------------------------------------------------
+
+    private async Task RunSwitchAsync(GpuEntry gpu, int drainSeconds)
+    {
+        string? error = null;
+        try
+        {
+            using (Tracker.EnterHostCall())
+            {
+                await DrainAsync(drainSeconds).ConfigureAwait(false);
+
+                // **止めてから起こす**＝メインメモリが 2 本分にならない（契約 ⑽ 10-2）。
+                Tracker.SetPhase(ControlContract.PhaseStopping);
+                await _host.StopServerAsync().ConfigureAwait(false);
+
+                await _host.ApplySelectionAsync(gpu).ConfigureAwait(false);
+                Tracker.SetSelected(gpu.Id);
+
+                Tracker.SetPhase(ControlContract.PhaseStarting);
+                var ok = await _host.StartServerAsync(CancellationToken.None).ConfigureAwait(false);
+                if (!ok)
+                {
+                    // **前の GPU へは戻さない**（黙って戻ると、空けたつもりの GPU をまた掴む）。
+                    error = _server.FailureReason ?? "新しい GPU で起動できませんでした。";
+                }
+            }
+
+            if (error is null)
+            {
+                await WaitReadyAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            error = Describe(ex);
+        }
+        finally
+        {
+            Tracker.Finish(error);
+        }
+    }
+
+    private async Task RunSleepAsync(int drainSeconds)
+    {
+        string? error = null;
+        try
+        {
+            using (Tracker.EnterHostCall())
+            {
+                await DrainAsync(drainSeconds).ConfigureAwait(false);
+                Tracker.SetPhase(ControlContract.PhaseStopping);
+                await _host.StopServerAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            error = Describe(ex);
+        }
+        finally
+        {
+            Tracker.Finish(error);
+        }
+    }
+
+    private async Task RunWakeAsync()
+    {
+        string? error = null;
+        try
+        {
+            bool ok;
+            using (Tracker.EnterHostCall())
+            {
+                ok = await _host.StartServerAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            if (!ok)
+            {
+                error = _server.FailureReason ?? "起動できませんでした。";
+            }
+            else
+            {
+                await WaitReadyAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            error = Describe(ex);
+        }
+        finally
+        {
+            Tracker.Finish(error);
+        }
+    }
+
+    /// <summary>
+    /// 走っている合成が終わるのを待つ（合成は途中で取り消せない＝契約 ⑶ 3-4）。
+    /// 読めない回（子が居ない・まだ口が無い）は待たない。
+    /// </summary>
+    private async Task DrainAsync(int drainSeconds)
+    {
+        Tracker.SetPhase(ControlContract.PhaseDraining);
+
+        // **先に「もう受けない」と伝える**＝待っている間に新しい合成が入り続けると、数が 0 にならず
+        // 待ちが上限まで延びる。伝えた後の新しい合成は、子が待たせずに 503 で断る。
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await _host.QuiesceAsync(cts.Token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // 伝えられなくても止める手は進める。
+        }
+
+        if (drainSeconds <= 0)
+        {
+            return;
+        }
+
+        var deadline = _clock() + TimeSpan.FromSeconds(drainSeconds);
+        while (_clock() < deadline)
+        {
+            int? inFlight;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                inFlight = await _host.InFlightAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                inFlight = null;
+            }
+
+            if (inFlight is null or <= 0)
+            {
+                return;
+            }
+
+            await _delay(TimeSpan.FromMilliseconds(250), CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>暖機が済むまで待つ（「使える」は暖機の後）。落ちたら待ちをやめる。</summary>
+    private async Task WaitReadyAsync()
+    {
+        var deadline = _clock() + WarmupWait;
+        while (_clock() < deadline)
+        {
+            if (_server.State is not ServerState.Warming)
+            {
+                return;
+            }
+
+            await _delay(TimeSpan.FromMilliseconds(500), CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    // ---- 一覧 ---------------------------------------------------------------
+
+    private async Task<IReadOnlyList<GpuEntry>> LoadGpusAsync(bool refresh, CancellationToken cancellationToken)
+    {
+        if (_gpusLoaded && !refresh)
+        {
+            return _gpus;
+        }
+
+        var gpus = await _host.ListGpusAsync(refresh || !_gpusLoaded, cancellationToken).ConfigureAwait(false);
+        _gpus = gpus;
+        _gpusScannedAt = _clock();
+        _gpusLoaded = true;
+        return gpus;
+    }
+
+    /// <summary>一覧の <c>current</c>／<c>selected</c> は control の写し（正は <see cref="Tracker"/>）。</summary>
+    private IReadOnlyList<GpuEntry> Mark(IReadOnlyList<GpuEntry> gpus)
+    {
+        var current = Tracker.CurrentGpu;
+        var selected = Tracker.SelectedGpu;
+        return gpus.Select(g => g with { Current = g.Id == current, Selected = g.Id == selected }).ToList();
+    }
+
+    /// <summary>
+    /// 選んである GPU は<b>設定の 1 か所が正</b>（利用者がランチャの画面で選んでも、口で頼まれても同じ所）。
+    /// 読むたびに写す＝画面で選び直された回も、次の問い合わせから合う。
+    /// </summary>
+    private void SyncSelected()
+    {
+        var uuid = _selectedUuid();
+        Tracker.SetSelected(string.IsNullOrWhiteSpace(uuid) ? null : GpuCatalog.IdForUuid(uuid));
+    }
+
+    private static ControlReply Busy(ControlOperation operation) =>
+        ControlReply.Error(
+            409,
+            ControlContract.ErrorBusy,
+            "別の頼み事が進んでいます。終わるまでお待ちください。",
+            operation: operation);
+
+    /// <summary>理由 1 行（<b>例外の文は載せない</b>＝絶対パスが混じりうる。型の名だけ）。</summary>
+    private static string Describe(Exception ex) =>
+        "頼まれた操作の途中で失敗しました（" + ex.GetType().Name + "）。";
+}

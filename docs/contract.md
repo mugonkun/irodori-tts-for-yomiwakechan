@@ -744,6 +744,13 @@ Content-Type: application/json
   （`IRODORI_MODEL_DEVICE`／`IRODORI_CODEC_DEVICE`）だけで決まる＝1 プロセス 1 デバイス。
   ランチャで選んだ GPU が**暗黙に**使われる（`decisions.md` 15・⑼ の D-7）。
   `/ywk/status` は**表示と記録のため**の口であって、切り替えの口ではない。
+  **切り替え・休止・復帰の口は ⑽（制御の口・18089）**に在る（次の版）。
+- **次の版で `/ywk/status` に足す 2 欄（⑽・`schema` は上げない）**：
+  - **`control`**（`object`）＝`{"port":18089|null}`。**ランチャが実際に開いた制御の口の番号**
+    （ランチャが env `YWK_CONTROL_PORT` で wrapper に渡した値）。開けなかった・渡されていない
+    ときは `null`。**欄そのものが無い個体（v2.0.12 以前）は「制御の口が無い版」**である。
+  - **`device.id`**（`string|null`）＝⑽ 10-3 の一覧と同じ GPU の id（ランチャが env `YWK_GPU_ID` で
+    渡した値の写し）。渡されていなければ `null`。
 
 ### 6-1 `memory`＝GPU メモリと潜在の大きさ（`decisions.md` 87 ⑴）
 
@@ -991,6 +998,10 @@ Content-Type: application/json
   `/ywk/status` に欄が 1 つ増えるだけ。変わるのは答えの中身（辞書で置き換えた本文が読まれる）。
 - **上流の pin**＝`/ywk/status.upstream` に `irodori_tts`・`server` の短い commit を載せる。
   上流を上げるときは、`/params` と上流 openapi の突合ログ（⑸）に差分が出るので、それを見て本書を直す。
+- **次の版の制御の口（⑽）も `/params` の `schema` を上げない**（司令官の号令 2026-12-24）＝18088 の口は
+  1 つも消えず、意味も変わらない。増えるのは `/ywk/status` の 2 欄（`control`・`device.id`＝⑹）と、
+  **ランチャが持つ別のポート（18089）の口**である。制御の口は自分の `schema`（`GET /ywk/control` の
+  `schema: 1`）を持ち、上げる規則はここと同じ（欄を消す・意味を変えるときだけ）。
 - **配布版の版**＝`/ywk/status.version`。
 - **変更時の告知**＝本書を直し、契約テストの題目を書き換え、本体側（便 F）に知らせる。
   **本書と実装が食い違ったら実装が正で本書が誤り**ではなく、**契約テストが正**である
@@ -1019,6 +1030,272 @@ Content-Type: application/json
 **本書の読み替え**（原文の記号 ④⑦・決定 16 は調査便のもの）：④＝`/params`（⑸）、⑦＝話者 N 件（⑷）、
 決定 16＝`decisions.md` 2（**18088 に確定**）。**D-10 は調査便の表に無い**＝v2.0.7 で新しく建った口（⑷ 4-5）なので、配布版の側から足した行である。**D-8 は配布版で消える**＝配布版の
 `GET /v1/audio/voices` は台帳が壊れても 500 を返さず「0 件＋理由」を返す（⑷）。
+
+---
+
+## ⑽ GPU の選択・休止・復帰（制御の口・`127.0.0.1:18089`）＝**次の版**
+
+> **この節は、作る前に本体の席と形を合わせた約束である**（司令官の号令 2026-12-24・本体の席との往復）。
+> **口の実装は入った**（ランチャの `Services/Control/`・釘は `ControlEndpointTests`）。
+> **実機＝Radeon 8060S（gfx1151）の 1 台で、休止・再開・くり返し・落ちた回・18089 の塞がりを確かめた**
+> （2026-12-24・開発ビルド・数字は 10-6）。**RTX では未確認・GPU の切り替えは実機で未確認**。
+> **RTX ⇔ Radeon をまたぐ切り替えは、2 つの版を 1 つのアプリにまとめる作業の後**に効く（いまの版は
+> 片方の実行系しか持たない＝もう一方の板は `runtime_not_installed` で「使えない」と出る）。
+> 形が動いたら、本書を直して本体の席へ知らせる（⑻ の告知と同じ手順）。
+>
+> **実際の応答の写し＝`tests/contract/control-samples.json`**（control を状態ごと・gpus・頼み事の答え・
+> エラーを code ごと）。ランチャの釘 `応答の写しは実物と同じ` が毎回つき合わせるので、形が動けばそこで落ちる。
+> 本体の席はこの 1 枚を自分の試験の元にしてよい。
+>
+> **司令官の言葉（2026-12-24・逐語）**＝「ROCmとCUDAの両対応版の作成を指示せよ。／次のリリースで統合する。／
+> 複数のRTXとRADEONが存在しても、同時に使用するのは1枚のみ。／ユーザーがUI上で選択可能。／
+> 本体との通信で現在使用中のGPUを返す口を設ける。／本体との通信で使用可能なGPUの一覧を返す。／
+> 本体の指定で使用GPUを切り替える／本体の指定でメモリを解放し休止状態、および復帰。」
+
+**制御の口はランチャが持つ。合成の口（18088・⑴〜⑼）は 1 つも変えない。
+同時に使う GPU は 1 枚・wrapper は常に 1 本。切り替えは「止めてから起こす」。**
+
+### 10-1 なぜ別のポートか・接続
+
+- **切り替えと休止は wrapper のプロセスを落として行う**。理由 2 つ＝⑴ torch は CUDA 用と ROCm 用が
+  別の実行系で、1 プロセスに両方は入らない（⑹＝1 プロセス 1 デバイス）⑵ VRAM を確実に返す実測が
+  在るのはプロセスの終了だけ（RTX 3090 で 1.35 s・4.15 GiB 返却。Radeon は解放したブロックを
+  溜め込む記録が在る）。⇒ **その間 18088 は閉じる**ので、状態を読む口・復帰を頼む口は wrapper の中に置けない。
+- **`http://127.0.0.1:18089` の 1 本だけ**。`localhost` 名は使わない・api_key は無い・bind は
+  `127.0.0.1` 固定（⑴ と同じ規律）。
+- **ランチャが生きている限り、18089 は開いている**＝起動から終了まで、**どの状態でも
+  （休止中・停止中・失敗の後も）`GET /ywk/control` は 200 を返す**。
+  ⇒ **「18089 が 200 で `state=sleeping`」＝休止中**／**「18089 も繋がらない」＝ランチャが居ない**、と
+  本体は分けて読める。
+- **18089 を掴めなかったとき、ランチャは別の番号へ逃げない**（裁定 52 と同じ流儀）＝ランチャの画面に
+  理由を出し、制御の口は無しで動く（合成は今までどおり）。そのとき `/ywk/status.control.port` は
+  **`null`**（⑹）。本体の見方＝固定の 18089 を先に見て、駄目なら `/ywk/status.control` を見る。
+- **POST の守りは ⑷ 4-5 と同じ**＝`Content-Type` は `application/json` だけ（他は **415**
+  `ywk_control_json_only`）・**`Origin` か `Referer` が付いていたら 403** `ywk_browser_origin`
+  （GET も同じ）・CORS のヘッダは 1 つも返さない。body の白名簿の外の鍵は 400 `ywk_unknown_field`。
+  **空の本文は `{}` と読む**（`Content-Type` は要る）。本文は 64 KiB まで（超えたら 413 `ywk_request_too_large`）。
+- **`Host` ヘッダが `127.0.0.1`（番号つきでもよい）でなければ 403** `ywk_bad_host`＝`localhost` 名で
+  繋いだ要求も断る（⑴ と同じ「名前では繋がない」を、こちらは口の側でも守る）。
+- 知らない口は 404 `ywk_not_found`・呼び方違いは 405 `ywk_method_not_allowed`。
+- **エラーの body は ⑶ 3-3 と同じ形**（`{"error":{"message","type","param","code"}}`・絶対パス 0 件）。
+
+| 司令官の言葉 | 口 |
+|---|---|
+| 現在使用中の GPU を返す | `GET /ywk/control`（10-2） |
+| 使用可能な GPU の一覧を返す | `GET /ywk/gpus`（10-3） |
+| 本体の指定で使用 GPU を切り替える | `POST /ywk/gpu/select`（10-4） |
+| 本体の指定でメモリを解放し休止・復帰 | `POST /ywk/sleep`・`POST /ywk/wake`（10-5） |
+
+### 10-2 `GET /ywk/control`＝状態の口（即答・頼んだ後はここを読む）
+
+```json
+{"schema":1,"engine":"irodori-ywk","version":"<配布版の版>",
+ "state":"stopped|loading|warming|ready|switching|suspending|sleeping|failed",
+ "reason":"<理由 1 行>|null","reason_code":"<機械用の名>|null",
+ "since":"<この state に入った時刻・ISO 8601・UTC・末尾 Z>",
+ "changed_by":"launcher_ui|api|startup|crash",
+ "operation":{"id":"<小文字 16 進>","kind":"switch|sleep|wake","target":"<GPU の id>|null",
+              "phase":"draining|stopping|starting|loading|warming","started_at":"…Z"}|null,
+ "last_operation":{"id":"…","kind":"switch|sleep|wake","target":"<GPU の id>|null",
+                   "result":"done|failed","finished_at":"…Z","error":"<理由 1 行>|null"}|null,
+ "gpu":{"current":"<GPU の id>|null","selected":"<GPU の id>|null","previous":"<GPU の id>|null"},
+ "memory":{"dedicated":int|null,"sampled_at":"…Z"|null},
+ "server":{"port":18088,"pid":int|null}}
+```
+
+- **所要は 100 ms 以内・どの状態でも待たせない**（ランチャが手元に持っている値を返すだけ）。
+  本体は **1〜2 秒おき**に読んでよい。
+- **`gpu.current`**＝いまモデルが載っている（または載せている最中の）GPU。wrapper が居なければ `null`。
+  **`gpu.selected`**＝次に起こすときに使う GPU（利用者がランチャの画面で選んだ物・本体が select した物＝
+  **同じ 1 か所**＝ランチャの `settings.json`）。
+  **`gpu.previous`**＝**直前に動いていた GPU**（切り替えの前に `current` だった物）。切り替えが
+  失敗したとき、`selected` は**失敗した方のまま**で、`previous` に元の GPU が残る＝本体は
+  ［元の GPU に戻す］を `previous` への select で出せる。1 度も切り替えていなければ `null`。
+- **GPU の正はここ**＝10-3 の一覧の `current`／`selected` は**同じ値の写し**である。
+- **`changed_by`**＝**直前の状態の変化を起こした出所**。
+  `launcher_ui`＝利用者がランチャの画面で押した／`api`＝この節の口で頼まれた／
+  `startup`＝ランチャの起動（自動起動）／`crash`＝頼まれていないのに wrapper が居なくなった。
+  **頼み事に続く自動の進み（`loading`→`warming`→`ready`）では書き換えない**＝復帰を `api` で頼めば、
+  `ready` に着いても `api` のまま。
+  ⇒ 本体が頼んでいない休止（`state=sleeping`・`changed_by=launcher_ui`）は**壊れではない**。
+- **wrapper が落ちたら `failed`**（`reason_code=server_crashed`・`changed_by=crash`）＝
+  **`sleeping`／`stopped` と混ぜない**。`sleeping` と `stopped` は、頼まれて止めた回にしか入らない。
+- **`operation`** は頼み事が進んでいる間だけ非 `null`。終わると `null` に戻り、結末は
+  **`last_operation`** に残る（`result`＝`done`／`failed`）。`phase` には将来 `downloading`
+  （足りない実行系の取得）が加わりうる＝**知らない `phase` は「進行中」と読む**。
+- **`memory.dedicated`**＝**いま wrapper のプロセスが掴んでいる GPU の専用メモリ**（バイト・Windows の
+  計数＝`GPU Process Memory\Dedicated Usage`・ランチャが 2 秒ごとに採っている値）。取れない・
+  wrapper が居ないときは `null`（`0` ではない）。**統合メモリの機体では「専用」の読みが離散 GPU と
+  違う**（⑹ 6-1 の註と同じ）＝目安であって保証ではない。
+- **`server.pid`** は wrapper が居ない間 `null`（`failed`／`stopped`／`sleeping` では必ず `null`）。
+  `/ywk/status.pid`（⑹）と同じ数。
+- **`reason` に絶対パスは出ない**＝ドライブ名や `\\` で始まる路は `<path>` に畳み、300 字で切る
+  （落ちた回の理由には、子が最後に吐いた 1 行が続くことがある）。
+
+#### 状態 8 つ
+
+| `state` | 意味 | 18088 | 合成 |
+|---|---|---|---|
+| `stopped` | 止まっている（利用者がランチャで止めた・まだ起こしていない） | 閉 | 投げない |
+| `loading` | 起動〜モデルの読込中 | 途中で開く | 開いた後は ⑵ のとおり待たされて 200 |
+| `warming` | 載った・暖機や事前計算が走っている | 開 | 撃てる（遅いことがある） |
+| `ready` | **使える**＝暖機が済んだ（暖機をしない設定なら読込の直後） | 開 | 撃てる |
+| `switching` | 切り替え中（頼んだ時から、新しい GPU で `ready` になるか `failed` になるまで） | 途中で閉じて開く | 投げない |
+| `suspending` | 休止へ向かっている（数秒＋ drain） | 途中で閉じる | 投げない |
+| `sleeping` | **休止中**＝wrapper は居ない・VRAM もメインメモリも返っている・ランチャは生きている | 閉 | 投げない |
+| `failed` | 失敗（`reason` に 1 行・`reason_code` に名） | 不定 | 投げない |
+
+- **遷移**＝起動 `stopped → loading → warming → ready`／切り替え `ready｜warming｜loading → switching
+  （draining → stopping → starting → loading → warming）→ ready｜failed`／休止 `ready｜warming｜loading →
+  suspending（draining → stopping）→ sleeping`／復帰 `sleeping → loading → warming → ready｜failed`。
+- **切り替えは「止めてから起こす」**＝メインメモリは 2 本分にならない。
+- **切り替えに失敗しても、前の GPU へ自動では戻さない**（黙って戻ると、空けたつもりの GPU をまた掴む）
+  ＝`failed` のまま理由を出し、`gpu.previous` を残す。
+- **自動では復帰しない**＝休止中に合成が来ても起きない（18088 は閉じている）。
+- **`failed` の `reason_code`**＝`server_crashed`・`load_failed`・`port_in_use`・`gpu_not_found`・
+  **`start_failed`**（起動の途中の失敗で、上のどれとも言えない回＝いまの実装が返す既定）。
+  `start_timeout`・`driver_too_old`・`runtime_not_installed`・`runtime_fetch_failed` は**名だけ先に約束**
+  （いまは `start_failed` に畳まれている）。**知らない名は「失敗」とだけ読む**（名は足されうる）。
+- **知らない `state` が来たら「使えない」と読む**＝合成も頼み事も投げず、次の標本を待つ
+  （状態は足されうる。`phase`・`reason_code` と同じ向きの決まり）。
+- **`/ywk/status.control.port` が 18089 と名乗るのに 18089 が答えない回は在り得る**＝ランチャが固まっている・
+  終わりかけている短い間（wrapper はランチャが居なくなれば数秒で自分も終わる＝裁定 2026-12-23 の親の見張り）。
+  読み方＝**「いまは制御の口が使えない」**（古い版とは別）。合成は 18088 の `runtime.loaded` のとおりに続けてよく、
+  頼み事は出さずに数秒おいて読み直す。
+- **18088 の `runtime` と食い違って見える瞬間は在る**（ランチャは wrapper を 2 秒おきに見ている）＝
+  **合成してよいかの最後の判断は今までどおり 18088 の `runtime.loaded`**・切り替えと休止の進みは 18089。
+
+### 10-3 `GET /ywk/gpus`＝一覧（使えない GPU も理由つき）
+
+```json
+{"scanned_at":"…Z",
+ "gpus":[{"id":"<変わらない識別子>","name":"NVIDIA GeForce RTX 3090","vendor":"nvidia|amd|intel|other",
+          "runtime":"cuda|rocm"|null,"vram_total":int|null,"shared_memory":bool,
+          "usable":bool,"verified":bool,"reason":"<理由 1 行>|null","reason_code":"<名>|null",
+          "current":bool,"selected":bool,"driver_version":"616.92"|null,"arch":"gfx1151"|null}]}
+```
+
+- **`id` は不透明な文字列**＝本体は中身を解釈せず、そのまま select に返す。**同じ板を同じ場所に
+  挿している限り、再起動をまたいで変わらない**。index は使わない（再起動で変わりうる＝⑹）。
+  使える GPU と使えない GPU とで id の作りが違ってよい（使えない GPU は torch から UUID が取れない）。
+- **`runtime`**＝どちらの実行系で動くか（`cuda`＝RTX／`rocm`＝Radeon）。動かせる実行系が無ければ `null`。
+- **`vram_total`** はバイト。**`shared_memory: true`**（統合メモリの機体）では共有の割り当て分であって、
+  板の VRAM ではない。
+- **`usable: false` の GPU は select できない**（409）。`reason`／`reason_code` が必ず付く。
+  `reason_code`＝`unsupported_generation`・`unsupported_vendor`・`driver_too_old`・`vram_too_small`・
+  `probe_failed`。**`runtime_not_installed` は `usable: true` のまま付きうる**＝選べば取得してから起こす
+  （取得の段の形は実行系の入れ方の裁定の後で確定）。
+- **`verified`**＝配布版が実機で確かめた世代か。**`usable: true`・`verified: false`＝「試せます
+  （動作は未確認）」**＝**選べる**（司令官の裁定 2026-12-24 夜＝未検証の世代の Radeon〔RX 7000／9000〕は
+  選べるようにして「動作は未確認」と添える）。`verified: true` は確かめた世代（gfx1151 と CUDA）だけ。
+- **並び**＝**使える物が先**・その中は**変わらない順**（PCI のバス番号の昇順・読めなければ名前順）。
+- **`current`／`selected` は 10-2 の `gpu.current`／`gpu.selected` の写し**（正は control）。
+- **即答**＝ランチャが起動時に調べた物を返す。**調べ直しは `GET /ywk/gpus?refresh=true`**（数秒かかる＝
+  Radeon の列挙は torch を起こすので 1.2〜4 s の実測）。頼み事の進行中の `refresh` は 409 `ywk_control_busy`。
+- **CPU は一覧に出さない**（配信に使える速さではない）。
+
+### 10-4 `POST /ywk/gpu/select`＝切り替え
+
+body＝`{"id":"<GPU の id>","drain_seconds":15}`（`drain_seconds` は任意・**0〜60**・省けば 15）。
+
+| 応答 | いつ |
+|---|---|
+| **202** `{"operation":{…},"state":"switching"}` | 受け付けた＝以後は `GET /ywk/control` を読む |
+| **200** `{"state":"…","changed":false}` | もうその GPU で動いている・同じ物が選んである |
+| **200** `{"state":"sleeping｜stopped","changed":true}` | 休止中・停止中＝**選択だけ書き換える**（起こさない）。次の復帰・起動でその GPU を使う |
+| **202**（`failed` の間） | その GPU で起こし直す |
+| **400** `ywk_gpu_unknown` | 知らない id |
+| **409** `ywk_gpu_unusable` | `usable: false` の GPU（`message` に理由） |
+| **409** `ywk_control_busy` | 別の頼み事が進行中（body の `error` に加えて `operation` を返す） |
+
+- **`drain_seconds` の外れ**＝0〜60 の外は 400 `ywk_out_of_range`・整数でなければ 400 `ywk_type_error`
+  （どちらも `param` は `drain_seconds`）。`null` は省いたのと同じ。
+- **draining の間に来た新しい合成は、待たせずに 503 で断る**（`ywk_runtime_unavailable`＝本体が
+  「混んでいるだけ」と読む code）。ランチャは待ちに入る前に、子へ「もう受けない」と伝える
+  （**ランチャの口＝`POST /ywk/quiesce`・18088・本体は叩かない**。`DELETE` で戻る・`Origin`／`Referer`
+  つきは 403）。伝えた後は `/ywk/status.requests.quiesced` が `true` になる（欄を足しただけ＝`schema` は
+  上げない）。**なぜ要るか**＝制御の口を知らない本体は、待ちの間も合成を送り続ける＝数が 0 にならず、
+  待ちが上限まで延び、最後に走っていた 1 件が切れる。**503 の間のコメントは、今の本体では読まれず
+  代わりの声にも回らない**（本体の席が確かめた事＝503 は「壊れた」に数えない）ので、待ちは短いほど良い
+  ＝**ランチャの画面から押す休止と切り替えは、待ちの上限を 5 秒にする**。
+- **`failed` の個体は口を開けたまま残さない**＝読込に失敗した・切り替えに失敗した子は、ランチャが落として
+  18088 を閉じる（起動の待ちの最中は前から・載った後の見張りで届いた回は今回から）。生きたまま 503 を
+  返し続けると、今の本体はその間ずっと担当のコメントを読まない。閉じれば「つながらない」になり、
+  本体の「代わりの声」の路に乗る。理由 1 行は `GET /ywk/control` の `reason` に残る。
+- **`drain_seconds`**＝走っている合成が終わるのを待つ上限（合成は途中で取り消せない＝⑶ 3-4）。
+  過ぎても終わらなければ止める＝その 1 件は接続が切れる。**0 は待たずに止める**。
+  数えるのは `/ywk/status.requests.in_flight`（⑹）。本体は頼む前に新しい合成を自分で止める想定。
+
+### 10-5 `POST /ywk/sleep`・`POST /ywk/wake`＝休止と復帰
+
+body＝sleep は `{"drain_seconds":15}`（任意・同上）／wake は `{}`。
+
+| 口 | 応答 | いつ |
+|---|---|---|
+| sleep | **202** `{"operation":{…},"state":"suspending"}` | 受け付けた |
+| sleep | **200** `{"state":"sleeping","changed":false}` | もう休止中（`stopped` のときも 200・`changed:false`・`state` は `stopped` のまま） |
+| sleep | **202**（`failed` の間） | **残っている子を確実に落として `sleeping` にする**＝`failed` で wrapper が半端に残っていても VRAM が返る |
+| wake | **202** `{"operation":{…},"state":"loading"}` | `sleeping` から・**`failed` から（起こし直し）** |
+| wake | **200** `{"state":"…","changed":false}` | 休止していない（`loading`／`warming`／`ready`） |
+| wake | **409** `ywk_stopped_by_user` | `stopped`＝利用者がランチャで止めた物を、本体からは起こさない |
+| 両方 | **409** `ywk_control_busy` | 別の頼み事が進行中 |
+
+- **休止＝wrapper のプロセスを終える**＝VRAM もメインメモリも OS に返る。ランチャと 18089 は残る。
+- **休止は次の起動へ持ち越さない**（ランチャを起こし直せば普通に起動する）。**選んだ GPU は持ち越す**
+  （司令官の裁定 2026-12-24 夜＝「休止のまま起こす」起動引数は作らない）。
+- **利用者が休止と再開を押せる所は、当面ランチャの画面だけ**（同じ裁定＝本体はまだ休止と再開の画面を
+  作らない）。口は本体が後で使うために在る。言葉は「休止」「再開」。
+
+### 10-6 時間の目安と期限
+
+- 止める＝1〜8 s（＋ drain）。起こす＝ランチャが起こしてから 18088 が開くまで約 9 s・モデルが載るまで
+  さらに 20〜70 s（⑵）。Radeon はその後に暖機と事前計算が続く。
+  **これは 1 本ずつの実測からの見積もりで、切り替えとしては未実測**。
+- **実測（2026-12-24・Radeon 8060S gfx1151・開発ビルド・この 1 台だけ）**＝
+  休止＝走っている合成が無ければ **0.2〜2 秒**で `sleeping`（子は居なくなり、18088 は閉じる。閉じた口への
+  接続は **約 2.0 秒**で拒否が返る）。走っている長い合成（約 11 秒）が在る回は、それが 200 で終わるのを待って
+  **9.7 秒**（`drain_seconds` 30）。その待ちの間の新しい合成は **0.02 秒**で 503。
+  再開＝18088 が開くまで **6〜8 秒**・`ready` まで **31〜34 秒**（暖機と事前計算を含む）。開いた直後に投げた
+  合成は **約 21 秒**待たされて 200。休止の前に掴んでいた専用メモリは **約 4.45 GB**（`memory.dedicated`）。
+  休止 → 再開を **10 回**くり返して、毎回 `ready`・毎回 1 射 200・子の残り 0・ランチャの使用メモリは
+  257 → 261 MB。子を外から落とした回は 0.4 秒で `failed`／`changed_by=crash`／`server_crashed`、
+  そこからの休止（2.0 秒）→ 再開（34 秒）も通った。18089 を別のソフトが掴んでいる回は、
+  `/ywk/status.control` が `{"port":null}`・ランチャの記録に理由 1 行・合成は今までどおり。
+- **本体の側の期限は 180 秒**を勧める。
+
+### 10-7 新旧の組み合わせ
+
+| 組み合わせ | 振る舞い |
+|---|---|
+| 古い本体 × 新しい配布版 | 18088 は何も変わらない＝今までどおり動く。利用者がランチャで GPU を替えた・休止させた間は「エンジンが起動していない」と見える（他のエンジンは無傷・戻れば次のスキャンで戻る） |
+| 新しい本体 × 古い配布版（v2.0.12 以前） | 18089 に繋がらず、`/ywk/status` に `control` の欄が無い＝**制御の口が無い版**。合成は今までどおり |
+| どちらも繋がらない | ランチャが動いていない |
+
+- **判定の順**＝`GET http://127.0.0.1:18089/ywk/control` が 200 で `engine=irodori-ywk` → 新しい版／
+  繋がらず `/ywk/status` が 200 で `control` 無し → 古い版／`control.port` が `null` → 新しい版だが
+  制御の口を開けなかった回。
+
+題目＝`状態は8つ`／`起動前はstoppedで出所はstartup`／`自動起動でreadyまで進むと今のGPUとpidが載る`／
+`wrapperが落ちたらfailedでsleepingと混ぜない`／`起動の途中の失敗は頼んだ者の出所のまま`／
+`画面で止めた回はstoppedで出所はlauncher_ui`／`休止は202で止めてsleepingになる`／`休止中の休止は200で何もしない`／
+`復帰は202でloadingからreadyへ進み出所はapiのまま`／`stoppedからのwakeは409`／`failedからのsleepは落としてsleepingにする`／
+`failedからのwakeは起こし直す`／`drainは走っている合成を待ち期限で打ち切る`／`drainが0なら待たずに止める`／
+`drainは0から60で既定15`／`切り替えは止めてから起こす`／`切り替えの間はswitchingのままで段が進む`／
+`失敗しても前のGPUへ戻さずpreviousを残す`／`もうそのGPUなら200で何もしない`／`休止中のselectは選択だけ書き換える`／
+`使えないGPUのselectは409`／`知らないidは400`／`進行中に重ねると409でoperationが載る`／
+`一覧は使える物が先で順は変わらない`／`一覧のcurrentとselectedはcontrolの写し`／`ブラウザ由来の要求は403`／
+`Hostが127_0_0_1でなければ403`／`JSON以外は415`／`休止中も停止中もcontrolは200`／`掴めなければ逃げずに偽を返す`／
+`大きすぎる本文は413`／`応答の写しは実物と同じ`（`ControlEndpointTests`）・wrapper の側＝
+`test_status_repeats_the_control_port_and_the_gpu_id` ほか 3 本（`tests/contract/test_status.py`）。
+
+設計の段での題目（上に吸われた）＝`制御の口は18089でlocalhost名は使わない`／`休止中も停止中もcontrolは200`／
+`controlは100ms以内に答える`／`状態は8つ`／`wrapperが落ちたらfailedでsleepingと混ぜない`／
+`changedbyは頼み事の出所を保つ`／`切り替えは止めてから起こす`／`失敗しても前のGPUへ戻さずpreviousを残す`／
+`一覧は使える物が先で順は変わらない`／`一覧のcurrentとselectedはcontrolの写し`／
+`使えないGPUのselectは409`／`知らないidは400`／`進行中に重ねると409でoperationが載る`／
+`休止中のselectは選択だけ書き換える`／`stoppedからのwakeは409`／`drainは0から60で既定15`／
+`ブラウザ由来の要求は403`／`JSON以外は415`／`18089を掴めなければcontrolportはnull`／
+`ywkstatusにcontrolとdeviceidが載る`。
 
 ---
 

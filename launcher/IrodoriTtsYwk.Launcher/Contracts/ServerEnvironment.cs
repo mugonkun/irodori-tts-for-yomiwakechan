@@ -38,6 +38,12 @@ public static class ServerEnvironment
     public const string Host = "IRODORI_HOST";
     public const string Port = "IRODORI_PORT";
     public const string Variant = "YWK_VARIANT";
+
+    /// <summary>契約 ⑽＝ランチャが実際に開いた制御の口の番号（開けなかった回は載せない）。</summary>
+    public const string ControlPort = "YWK_CONTROL_PORT";
+
+    /// <summary>契約 ⑽ 10-3＝この起動で使う GPU の id（一覧と同じ綴り・判らない回は載せない）。</summary>
+    public const string GpuId = "YWK_GPU_ID";
     public const string DataDir = "YWK_DATA_DIR";
     public const string WarmupOnStart = "YWK_WARMUP_ON_START";
     public const string WarmupStages = "YWK_WARMUP_STAGES";

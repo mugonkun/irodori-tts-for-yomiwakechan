@@ -189,6 +189,34 @@ def parent_pid_from_env() -> int | None:
     return pid if pid > 0 else None
 
 
+def control_port_from_env() -> int | None:
+    """契約 ⑽: the port the launcher's control endpoint really opened.
+
+    The launcher owns that endpoint (18089); this process only repeats what it
+    was told in ``YWK_CONTROL_PORT``.  Unset, empty or not a port -> ``None``,
+    which the app reads as "this build has the control endpoint but it is not
+    open this run".  An instance without the field at all is an older build.
+    """
+    raw = (os.environ.get("YWK_CONTROL_PORT") or "").strip()
+    if not raw.isdigit():
+        return None
+    port = int(raw)
+    return port if 0 < port < 65536 else None
+
+
+def gpu_id_from_env() -> str | None:
+    """契約 ⑽ 10-3: the launcher's id for the GPU it started this process on.
+
+    Opaque here: the launcher builds it, the app hands it back to the launcher.
+    Bounded and single-line so an odd environment cannot put a path or a page
+    of text into ``/ywk/status``.
+    """
+    raw = (os.environ.get("YWK_GPU_ID") or "").strip()
+    if not raw or len(raw) > 128 or any(ord(ch) < 0x20 for ch in raw):
+        return None
+    return raw
+
+
 def _exit_because_parent_is_gone(pid: int) -> None:
     # ``sys.exit`` in a thread would only end the thread, and uvicorn's graceful
     # shutdown waits on requests nobody is going to read.  The OS returns the
@@ -1528,6 +1556,15 @@ async def ywk_create_speech(request: Request):  # noqa: ANN201
     body iterator's ``finally`` instead (client disconnect closes the generator,
     so that path releases too).  Non-SSE still releases at the handler's exit.
     """
+    if is_quiesced():
+        # Not counted as in flight and not a synthesis failure: nothing ran.
+        return ywk_error(
+            QUIESCED_MESSAGE,
+            status_code=503,
+            code="ywk_runtime_unavailable",
+            error_type="server_error",
+        )
+
     tracker = _real_request_in_flight()
     tracker.__enter__()
     try:
@@ -2546,7 +2583,13 @@ def ywk_status() -> dict[str, Any]:
             actual=actual,
             precision=precision,
             **_cuda_device_info(device_obj),
+            # 契約 ⑽ 10-3: the same id ``GET /ywk/gpus`` lists (an echo of what
+            # the launcher passed; ``None`` when it passed nothing).
+            id=gpu_id_from_env(),
         ),
+        # 契約 ⑽: where the launcher's control endpoint is.  Adding the field
+        # keeps ``schema`` (契約 ⑻); its absence is how an older build is told.
+        "control": {"port": control_port_from_env()},
         "torch": {
             "version": torch.__version__,
             "cuda": getattr(torch.version, "cuda", None),
@@ -2575,7 +2618,7 @@ def ywk_status() -> dict[str, Any]:
         # ``warmup``／``precompute`` と揃えるため＝top-level の ``in_flight`` では
         # 読み手が「何の in flight か」を取り違える。**欄の追加は schema を上げない**
         # （契約 ⑻）。整数 1 つなので絶対パスも秘密も載らない。
-        "requests": {"in_flight": pending_real_requests()},
+        "requests": {"in_flight": pending_real_requests(), "quiesced": is_quiesced()},
         # 2026-12-23: 「生きているが合成が壊れている」の申告（5c）。**欄の追加は
         # schema を上げない**（契約 ⑻）・``runtime.error`` の意味は動かさない。
         "synthesis": synthesis_snapshot(),
@@ -2666,6 +2709,58 @@ class _SlotBusy(Exception):
 
 def pending_real_requests() -> int:
     return _pending_real_requests
+
+
+# --------------------------------------------------------------------------
+# 7a. "no more requests" (契約 ⑽ 10-4 の draining)
+#
+# Before the launcher takes this process down (休止・GPU の切り替え) it waits for
+# the synthesis that is already running.  Without a word from the launcher the
+# app keeps sending new ones into that wait: the count never reaches zero, the
+# wait runs to its limit, and whatever is running at the end is cut off.  So the
+# launcher says "no more" first, and from then on a new request is refused at
+# once with the same 503 the app already reads as "busy, not broken".  The flag
+# is one-way in practice -- the process is about to be killed -- but ``DELETE``
+# puts it back, for a launcher that changed its mind.
+# --------------------------------------------------------------------------
+
+_quiesced = False
+
+QUIESCED_MESSAGE = "休止か GPU の切り替えの準備をしています。新しい読み上げは受け付けていません。"
+
+
+def is_quiesced() -> bool:
+    return _quiesced
+
+
+def set_quiesced(value: bool) -> None:
+    global _quiesced
+    _quiesced = bool(value)
+
+
+def _quiesce_answer(request: Request, value: bool):  # noqa: ANN202
+    # Same guard as the intake route (⑷ 4-5): a browser page must not be able
+    # to silence the reader by posting here.
+    for header in ("origin", "referer"):
+        if (request.headers.get(header) or "").strip():
+            return ywk_error(
+                "this port does not accept browser-originated writes",
+                status_code=403,
+                code="ywk_browser_origin",
+            )
+    set_quiesced(value)
+    return {"quiesced": is_quiesced(), "in_flight": pending_real_requests()}
+
+
+@app.post("/ywk/quiesce")
+def ywk_quiesce(request: Request):  # noqa: ANN201
+    """ランチャの口。本体は叩かない（契約 ⑽ 10-4）."""
+    return _quiesce_answer(request, True)
+
+
+@app.delete("/ywk/quiesce")
+def ywk_unquiesce(request: Request):  # noqa: ANN201
+    return _quiesce_answer(request, False)
 
 
 class _real_request_in_flight:  # noqa: N801 -- a context manager used as a verb

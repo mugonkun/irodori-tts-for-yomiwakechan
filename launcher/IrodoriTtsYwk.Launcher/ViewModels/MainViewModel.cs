@@ -540,6 +540,10 @@ public sealed class MainViewModel : ObservableObject
         // 直っていれば次の射で音が出るし、直っていなければその射がまた立てる。
         Status.ApplySmartAppControlBlock(false);
 
+        // 契約 ⑽＝「誰が起こしたか」と「動いているべき」を制御の口へ伝える（口の頼み事の中から
+        // 呼ばれた回は、あちらが出所を書き換えない）。使う GPU は解決した後でもう 1 度渡す。
+        AppServices.Control?.Tracker.NoteLocalStart(null);
+
         var pythonExe = _paths.ResolvePythonExe(_settings.Variant);
         if (pythonExe is null)
         {
@@ -584,7 +588,13 @@ public sealed class MainViewModel : ObservableObject
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 cts.CancelAfter(TimeSpan.FromSeconds(6));
                 var gpus = await enumerator
-                    .EnumerateAsync(new GpuEnumerationRequest(pythonExe, TimeSpan.FromSeconds(5)), cts.Token)
+                    .EnumerateAsync(
+                        new GpuEnumerationRequest(pythonExe, TimeSpan.FromSeconds(5))
+                        {
+                            // Radeon の実行系の問いに nvidia-smi（RTX の一覧）で答えさせない。
+                            SkipNvidiaSmi = RuntimeVariants.IsRocm(_settings.Variant),
+                        },
+                        cts.Token)
                     .ConfigureAwait(true);
 
                 driverVersion = GpuEnumerator.DriverVersionOf(gpus.Gpus);
@@ -663,7 +673,11 @@ public sealed class MainViewModel : ObservableObject
             gpuIndex,
             offlineHuggingFace: true,
             driverVersion: driverVersion,
-            installedVariants: VariantGate.DetectInstalled(_paths.LedgerDir));
+            installedVariants: VariantGate.DetectInstalled(_paths.LedgerDir),
+            extraEnvironment: ControlEnvironment(resolvedGpu));
+
+        AppServices.Control?.Tracker.NoteGpu(
+            resolvedGpu is null ? null : Services.Control.GpuCatalog.IdForUuid(resolvedGpu.Uuid));
 
         Status.AppendLog("起動：" + request.BaseAddress + "（変種 " + _settings.Variant + "）");
 
@@ -695,6 +709,26 @@ public sealed class MainViewModel : ObservableObject
         }
 
         return result.Ok;
+    }
+
+    /// <summary>
+    /// 契約 ⑽＝子に渡す 2 つ（制御の口の番号・この起動で使う GPU の id）。
+    /// 口が開いていない・GPU が判らない回は、その鍵を載せない（wrapper は null と答える）。
+    /// </summary>
+    private static Dictionary<string, string> ControlEnvironment(GpuInfo? gpu)
+    {
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (AppServices.Control?.Port is int port)
+        {
+            env[ServerEnvironment.ControlPort] = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (gpu is not null)
+        {
+            env[ServerEnvironment.GpuId] = Services.Control.GpuCatalog.IdForUuid(gpu.Uuid);
+        }
+
+        return env;
     }
 
     /// <summary>
@@ -850,6 +884,10 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>停止＝ツリー kill（上限つき）。</summary>
     public async Task StopServerAsync()
     {
+        // 契約 ⑽＝画面から止めた回は「止まっている」（休止とは混ぜない）。口の頼み事の中から
+        // 呼ばれた回は、あちらが何もしない。
+        AppServices.Control?.Tracker.NoteLocalStop();
+
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));

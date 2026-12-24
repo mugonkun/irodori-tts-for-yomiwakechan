@@ -85,6 +85,40 @@ public static class UiStrings
     /// <summary>準備へ進む 1 手（旧「取得へ進む」）。</summary>
     public const string StatusAcquireButton = "はじめの準備をする";
 
+    // ---- 休止と再開（両対応版・司令官の裁定 2026-12-24＝言葉は「休止」「再開」） ----
+
+    /// <summary>帯の右の 1 手＝休止（押すと、その場で 1 段ひらいて確かめる）。</summary>
+    public const string SleepButton = "休止（VRAM を解放）";
+
+    /// <summary>休止中の帯の 1 手＝再開（1 押し）。</summary>
+    public const string WakeButton = "再開（VRAM を確保）";
+
+    /// <summary>確かめの段の〔休止する〕。</summary>
+    public const string SleepConfirmButton = "休止する";
+
+    /// <summary>確かめの段の〔やめる〕。</summary>
+    public const string SleepCancelButton = "やめる";
+
+    /// <summary>確かめの段の 1 行目（空く量が判らない回）。</summary>
+    public const string SleepConfirmLine =
+        "休止すると、このアプリが使っている GPU のメモリを空けます。そのあいだ、このアプリの声での読み上げは止まります。";
+
+    /// <summary>確かめの段の 1 行目（空く量が判る回＝{0} は「4.4 GB」の形）。</summary>
+    public const string SleepConfirmLineWithAmountFormat =
+        "休止すると、このアプリが使っている GPU のメモリ（約 {0}）を空けます。そのあいだ、このアプリの声での読み上げは止まります。";
+
+    /// <summary>確かめの段の 2 行目＝押す前の目安（残りの秒数や割合は約束しない）。</summary>
+    public const string SleepConfirmEstimate =
+        "休止は数秒で終わります。再開には、声を読み込みなおすので 30 秒から 1 分ほどかかります。";
+
+    /// <summary>
+    /// 再開した後の案内（読み分けちゃん2 の側の操作の名は、あちらの画面の字のまま）。
+    /// このアプリの「使えます」は、読み分けちゃん2 が読み始める時までは約束しない。
+    /// </summary>
+    public const string WakeHostHint =
+        "再開しました。読み分けちゃん2 がこのアプリの声に戻るまで、1 分ほどかかることがあります。"
+        + "戻らないときは、読み分けちゃん2 の「ステータス」で［ソフト再検出 ↻］を押してください。";
+
     /// <summary>動かすための一式を入れ直す 1 手（旧「実行系を組み直す」）。</summary>
     public const string StatusRebuildButton = "動かすための一式を入れ直す";
 

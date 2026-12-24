@@ -44,7 +44,18 @@ public sealed record GpuInstanceName(int? Pid, string Luid, int? Phys, int? Part
 /// <c>DedicatedVideoMemory</c>＝<b>専用 GPU メモリだけ</b>（司令官の指示 2＝共有は除外＝
 /// <c>SharedSystemMemory</c> は読まない・出さない）。
 /// </param>
-public sealed record GpuAdapterInfo(string Luid, string Name, long DedicatedVideoMemoryBytes);
+/// <param name="VendorId">PCI のベンダ（<c>0x10DE</c>＝NVIDIA・<c>0x1002</c>＝AMD・<c>0x8086</c>＝Intel）。読んでいなければ 0。</param>
+/// <param name="DeviceId">PCI のデバイス。契約 ⑽ の「使えない GPU の id」の材料（LUID は再起動で変わる）。</param>
+/// <param name="SubSysId">同上。</param>
+/// <param name="Revision">同上。</param>
+public sealed record GpuAdapterInfo(
+    string Luid,
+    string Name,
+    long DedicatedVideoMemoryBytes,
+    uint VendorId = 0,
+    uint DeviceId = 0,
+    uint SubSysId = 0,
+    uint Revision = 0);
 
 /// <summary>
 /// 状態帯に出す OS 側の 1 行（GPU 1 枚ぶん・裁定 110）。
