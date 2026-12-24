@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="favicon.ico" sizes="any">
 <title>irodori-TTS for 読み分けちゃん</title>
 <meta name="description" content="文字を打つと、しゃべります。Windows のパソコンで動く、無料の日本語 読み上げ（音声合成）アプリ。読み分けちゃん2 の読み上げにも使えます。非公式。">
 <meta name="color-scheme" content="light dark">
@@ -193,6 +194,13 @@
     .btn{font-size:1.05rem;padding:1.1rem 1rem}
     details{padding:0 .9rem}
   }
+  .tbl{overflow-x:auto;margin:.8rem 0}
+  .tbl table{border-collapse:collapse;width:100%;font-size:.95rem}
+  .tbl th,.tbl td{border:1px solid var(--line,#d9d9d9);padding:.45rem .6rem;text-align:left;vertical-align:top}
+  .features{list-style:none;display:flex;flex-wrap:wrap;gap:.6rem;margin:1rem 0 .4rem;padding:0}
+  .features li{flex:1 1 14.5rem;border:2px solid var(--line);border-radius:.7rem;padding:.7rem .9rem;background:rgba(127,127,127,.06)}
+  .features strong{display:block;font-size:1.02rem;line-height:1.35;white-space:nowrap}
+  .features span{display:block;font-size:.88rem;color:var(--ink-soft);margin-top:.15rem}
 </style>
 </head>
 <body>
@@ -201,44 +209,87 @@
   <header>
     <p class="brand">irodori-TTS for 読み分けちゃん</p>
     <h1>文字を打つと、しゃべります。</h1>
-    <p class="tagline">Windows のパソコンで動く、無料の日本語 読み上げ（音声合成）アプリ</p>
+    <p class="tagline">irodori-TTS を Windows で手軽に使える、無料の日本語 読み上げ（音声合成）アプリです。<br>
+      <strong>読み分けちゃん2 を使っていない方も、これだけで使えます。</strong></p>
+    <ul class="features">
+      <li><strong>RTX・Radeon 両対応</strong><span>Radeon は一部が試作（<a href="#gpus">対応 GPU の一覧</a>）</span></li>
+      <li><strong>インストーラーで導入</strong><span>Python も WSL も不要</span></li>
+      <li><strong>マルチ GPU 切り替え対応</strong><span>使う GPU を画面で切り替え</span></li>
+    </ul>
     <ul class="lead">
-      <li>むずかしい準備は要りません。<strong>入れて、開いて、打つだけ</strong>です。Python も要りません。</li>
       <li><strong>声は自分の音声ファイルから作ります。</strong>最初から入っている声は「シャンパンコール（ホスクラ）」の 1 つだけです。</li>
-      <li>配信ソフト <strong>読み分けちゃん2</strong> の読み上げにも使えます。</li>
+      <li>配信ソフト <strong>読み分けちゃん2</strong> の読み上げにも、<a href="developers.html">自分のアプリやスクリプト</a>（OpenAI 互換の API）からも使えます。</li>
+      <li>使わない間は〔休止〕でグラフィックスのメモリを空けられます。ゲームや配信ソフトと同じパソコンで使う方に。</li>
     </ul>
   </header>
 
   <div class="card notice">
-    <p><strong>はじめて開いたときに、動かすための一式（約 5.3 GB）をインターネットからダウンロードします。10 分ほどかかります。</strong></p>
+    <p><strong>はじめて開いたときに、動かすための一式（約 5 GB）をインターネットからダウンロードします。10 分ほどかかります。</strong></p>
     <p>ほかの方が作ったプログラムや音声モデルを、勝手に配って回らない方針だからです。そのぶんを、はじめて開いたときにあなたのパソコンへダウンロードします。
       ネットにつないだままお待ちください。<strong>一度すませば、次からはすぐ使えます。</strong></p>
   </div>
 
-  <h3>お使いのパソコンに合う方を選んでください</h3>
+  <p class="aside"><strong>Radeon RX 9000／7000／6000／5700／5600 XT をお持ちの方へ</strong><br>
+    動作確認にご協力いただけませんか。<a href="#radeon-testers">詳しく見る</a></p>
 
   <div class="buttons">
     <a class="btn btn-cuda" id="dl-cuda"
        href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/latest">
-      RTX（CUDA）をダウンロード
-      <small>NVIDIA のグラフィックス（GeForce・RTX など）が入っているパソコンの方</small>
-    </a>
-    <a class="btn btn-rocm" id="dl-rocm"
-       href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/latest">
-      Radeon（ROCm）をダウンロード
-      <small>AMD の Radeon が入っているパソコンの方。動作を確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S のパソコンで、ほかの Radeon では試していません。</small>
+      Windows 版をダウンロード
+      <small>GeForce RTX・Radeon 共通</small>
     </a>
   </div>
+  <p class="aside">ファイル名に「-cuda」とありますが、Radeon でもこのファイルで合っています。</p>
   <!-- 版の番号は直書きしない。下の JS が最新のリリースから tag_name を拾えたときだけ
        「最新版 v…」へ書き換わる。拾えないとき（JS を切っている・API に届かない・
        まだ公開していない）は番号を出さないまま、釦は releases のページへ送る。 -->
   <p class="version" id="version-line">最新版</p>
 
   <details>
-    <summary>どちらか分からないときは</summary>
-    <p>キーボードの <kbd>Windows</kbd> キーを押しながら <kbd>X</kbd> を押し →「デバイス マネージャー」→「ディスプレイ アダプター」を開いてください。
-      <strong>NVIDIA</strong> や <strong>GeForce</strong> と書いてあれば <strong>RTX（CUDA）</strong>、<strong>Radeon</strong> と書いてあれば <strong>Radeon（ROCm）</strong> です。</p>
-    <p>それでも分からないときは <strong>RTX（CUDA）</strong> をお試しください。合わないときはアプリが教えます。</p>
+    <summary>前の版（v2.0）を使っている方へ</summary>
+    <p>入れ直しは要りません。アプリの〔新しい版を確認〕から、そのまま新しい版になります。設定も、追加した声も、ダウンロードした物もそのまま使えます。</p>
+    <p>前の版で「RTX（CUDA）」と「Radeon（ROCm）」の<strong>両方</strong>を入れていた方は、新しい版ではどちらも同じことができるので、片方を Windows の「設定 → アプリ」から消してかまいません（消した方の設定と声は一緒に消えます。残したい声が入っている方を残してください）。消したあとにスタートメニューからこのアプリが見えなくなったら、このページからダウンロードし直して、残した方にもう一度入れてください（声と設定はそのままです）。</p>
+  </details>
+
+  <div class="card notice" id="radeon-testers">
+    <p><strong>お持ちの Radeon で、声が出るか試していただけませんか</strong></p>
+    <p>Radeon RX 9000／7000／6000 シリーズと RX 5700／5600 XT は<strong>試作</strong>です。開発者の手元に実機がなく、まだ動作を確認できていません。<strong>動かなかったという報告も助かります。</strong></p>
+    <p>Python も、WSL も、Docker も要りません。環境変数の設定や、毎回のコマンドも要りません。</p>
+    <ul class="plain">
+      <li><strong>対象</strong>：RX 9070 XT／9070／9070 GRE／9060 XT、RX 7900 XTX／7900 XT／7900 GRE／7800 XT／7700 XT／7600 XT／7600、RX 6950 XT／6900 XT／6800 XT／6800／6750 XT／6700 XT／6700／6650 XT／6600 XT／6600、RX 5700 XT／5700／5600 XT</li>
+      <li><strong>試すのに必要なもの</strong>：はじめて入れるときのダウンロードは約 5 GB・10 分ほど（すでに使っていて、あとから別の GPU を足すときは約 1〜3 GB）。空き容量は 12 GB ほど必要です。アプリの一覧では、名前の後ろに「（試作・動作未確認）」と出ます。一覧から選んで、そのまま試せます。</li>
+      <li><strong>RX 6000／5700／5600 XT をお持ちの方へ</strong>：この世代では、うまく動かなかったり、声が出るまで時間がかかったりする可能性があります。短い文を読ませて、声が出るまで何秒かかったかも教えていただけるとうれしいです。たとえ一言に 30 秒かかったとしても、その結果が、同じ GPU をお持ちの方の参考になります。</li>
+    </ul>
+    <p><strong>知らせ方</strong></p>
+    <ol>
+      <li>アプリの「設定」→「使う GPU」→〔結果の知らせ方〕を押します。短いまとめ（GPU の名前・ドライバの版・結果・かかった秒数）がコピーされます。</li>
+      <li>貼り付けて、中身を確かめます（<strong>アプリが自動で送ることはありません</strong>）。</li>
+      <li>X の <a href="https://x.com/yomiwakechan"><strong>@yomiwakechan</strong></a> に送ります。</li>
+    </ol>
+    <p class="aside">使わない場合は、Windows の「設定 → アプリ」からアンインストールできます。</p>
+  </div>
+
+  <h2 id="gpus">対応しているグラフィックス（GPU）</h2>
+  <div class="tbl">
+  <table>
+    <tr><th>グラフィックス</th><th>このアプリでの扱い</th></tr>
+    <tr><td>NVIDIA GeForce RTX</td><td><strong>動作確認済み</strong>（ドライバ 528.33 以上）</td></tr>
+    <tr><td>AMD Radeon 8060S（Ryzen AI Max の内蔵）</td><td><strong>動作確認済み</strong></td></tr>
+    <tr><td>AMD Radeon 8050S（Ryzen AI Max の内蔵）</td><td>対応の見込みが高い（報告なし・動いた／動かなかったのお知らせを歓迎します）</td></tr>
+    <tr><td>AMD Radeon RX 9000／RX 7000 シリーズの対象機種</td><td><strong>試作</strong>・実機未確認（<a href="#radeon-testers">ご協力のお願い</a>）</td></tr>
+    <tr><td>AMD Radeon RX 6000 シリーズの対象機種・RX 5700／5600 XT</td><td><strong>試作</strong>・実機未確認・速度に注意（<a href="#radeon-testers">ご協力のお願い</a>）</td></tr>
+    <tr><td>その他の内蔵 Radeon（890M など）・RX 6500 XT／6400</td><td>未対応</td></tr>
+    <tr><td>それより古い Radeon（R9 290 など）</td><td>使用不可</td></tr>
+  </table>
+  </div>
+  <details>
+    <summary>くわしく（2 つ入っているパソコン・外付けの GPU・型番の一覧）</summary>
+    <ul class="plain">
+      <li><strong>使うのは、いつも 1 つだけです。</strong>2 つ以上入っているパソコンでは「設定」のタブの「使う GPU」で選べて、開いたまま切り替えられます。</li>
+      <li><strong>外付けで GPU を足して使う方へ</strong>（OCuLink・ライザー・M.2 の変換など）：確かめた組み合わせは <strong>Radeon 8060S（内蔵）＋ GeForce RTX 3090（OCuLink の外付け）</strong> の 1 台だけです。ほかの組み合わせは確かめていません。</li>
+      <li>GPU を足したり外したりしたあとは、アプリが同じ名前の GPU を探して、そのまま使い続けます。見つからないとき（外した・同じ名前が 2 つある）は、「使う GPU」で選び直してください。</li>
+      <li>型番ごとの表は <a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/docs/radeon-generations.md">Radeon の型番と、このアプリでの扱い</a> にあります。</li>
+    </ul>
   </details>
 
   <h2>使い方（3 ステップ）</h2>
@@ -250,15 +301,16 @@
            撮れたら、この註のすぐ下に次の 1 行を置いてください（画像が入るまでは何も出しません）。
            <figure><img src="img/step1-setup.png" alt="インストーラの完了画面" width="1100" height="688" loading="lazy"></figure>
            ファイル＝site/img/step1-setup.png（横 1100 px 以上・表示は 960 px 目安） -->
-      <figure><img src="img/step1-setup.png" alt="インストーラの最初の画面" width="1100" height="847" loading="lazy"></figure>
+      <figure><img src="img/step1-setup.png" alt="インストーラの最初の画面" width="612" height="471" loading="lazy"></figure>
     </li>
     <li>
       <span class="step-title">アプリが開いたら、そのまま待つ</span><br>
-      はじめの 1 回だけ、動かすための一式をダウンロードします（約 5.3 GB・10 分ほど）。途中で 1 度、Windows の許可の窓が出るので「はい」を押してください。「使えます。」と出たら終わりです。
+      はじめの 1 回だけ、動かすための一式をダウンロードします（約 5 GB・10 分ほど）。途中で 1 度、Windows の許可の窓が出るので「はい」を押してください。「使えます。」と出たら終わりです。
       <!-- 画像 2 の差し替え口（撮影＝RTX 機・v2.0 の画面）。
            撮れたら、この註のすぐ下に次の 1 行を置いてください（画像が入るまでは何も出しません）。
            <figure><img src="img/step2-setup.png" alt="はじめの準備の進み具合" width="1100" height="688" loading="lazy"></figure>
            ファイル＝site/img/step2-setup.png（横 1100 px 以上・表示は 960 px 目安） -->
+      <figure><img src="img/step2-setup.png" alt="はじめの準備の画面（ダウンロードが始まったところ）" width="884" height="632" loading="lazy"></figure>
     </li>
     <li>
       <span class="step-title">読み上げてみる</span><br>
@@ -268,7 +320,7 @@
            撮れたら、この註のすぐ下に次の 1 行を置いてください（画像が入るまでは何も出しません）。
            <figure><img src="img/step3-talk.png" alt="読み上げているところ" width="1100" height="688" loading="lazy"></figure>
            ファイル＝site/img/step3-talk.png（横 1100 px 以上・表示は 960 px 目安） -->
-      <figure><img src="img/step3-talk.png" alt="主画面で〔読み上げ〕を押した直後" width="1100" height="760" loading="lazy"></figure>
+      <figure><img src="img/step3-talk.png" alt="主画面で〔読み上げ〕を押した直後" width="1084" height="752" loading="lazy"></figure>
     </li>
   </ol>
 
@@ -282,7 +334,7 @@
     <li><span class="step-title">〔この声を追加する〕を押す</span><br>
       一覧に声が増え、「下ごしらえ」が「済み」になれば使えます。追加した声は、読み分けちゃん2 からも同じ名前で選べます。</li>
   </ol>
-  <figure><img src="img/voices-add.jpg" alt="「話者と参照ファイル」のタブで、元にする音声ファイルと名前を入れて〔この声を追加する〕を押すところ" width="1081" height="628" loading="lazy"></figure>
+  <figure><img src="img/voices-add.jpg" alt="「話者と参照ファイル」のタブ。右側の「声を追加する」の欄に、元にする音声ファイルと名前を入れます" width="1084" height="752" loading="lazy"></figure>
   <ul class="plain">
     <li>選んだ音声ファイルは、アプリが写しを取り込んで使います。元のファイルは動かしませんし、消しても声は残ります。</li>
     <li>いらなくなった声は、一覧で選んで〔削除〕で消せます。同梱の声も消せます（「デフォルト」だけは消せません）。</li>
@@ -293,7 +345,8 @@
   <ul class="plain">
     <li><strong>Windows 11 / 10（64 ビット）</strong> のパソコン</li>
     <li><strong>NVIDIA のグラフィックス（GeForce / RTX など）</strong>、または <strong>AMD の Radeon</strong>
-      （Radeon で確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S です）</li>
+      （Radeon で確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S だけです。RX 9000／7000／6000 シリーズと RX 5700／5600 XT は<a href="#radeon-testers">試作</a>で、まだ実機で動かせていません）</li>
+    <li>グラフィックスのメモリ（VRAM）は <strong>6 GB 以上</strong>が目安です（確かめた 2 つでは、読み上げに約 4.5 GB 使いました）</li>
     <li><strong>グラフィックスドライバ</strong>が新しいこと。NVIDIA なら <strong>580.00 以上</strong>だと CUDA 13.0 で、
       <strong>528.33 以上</strong>なら CUDA 12.6 で動きます。古いままだと、アプリが理由と直し方を出します。</li>
     <li><strong>空き容量 12 GB</strong> ほど（準備のあいだだけ必要です。終わったあと、このアプリが使うのは <strong>約 8 GB</strong> です）</li>
@@ -308,16 +361,22 @@
   <details>
     <summary>はじめの 1 回だけ時間がかかるのはなぜ？</summary>
     <p>このアプリには、ほかの方が作ったプログラムと音声モデルが入っていません。勝手に配って回らない方針だからです。
-      そのぶんを、はじめて開いたときにあなたのパソコンへダウンロードします（約 5.3 GB・10 分ほど）。
+      そのぶんを、はじめて開いたときにあなたのパソコンへダウンロードします（約 5 GB・10 分ほど）。
       <strong>2 回目からはすぐ使えます。</strong></p>
   </details>
 
   <details>
-    <summary>RTX（CUDA）と Radeon（ROCm）は何が違うの？</summary>
-    <p>GPU の計算のしくみが違うだけで、<strong>できることも、入っている声も同じ</strong>です。
-      NVIDIA のグラフィックスは CUDA、AMD の Radeon は ROCm を使うので、入れる物が別になっています。</p>
-    <p>まちがえて入れても、<strong>はじめの準備の画面で</strong>アプリが教えます（「このパソコンのグラフィックスは、この版では使えません。」と出ます）。そのときは、ダウンロードを始める前に閉じて、このページからもう一方をダウンロードして入れてください。まちがえた方は Windows の「<strong>設定 → アプリ</strong>」から消せます。</p>
-    <p><strong>2 つは別のアプリです。</strong>同じパソコンに両方入れられますが、設定も、追加した声も、ダウンロードした物もそれぞれ別に持ち、<strong>同時には開けません</strong>（あとから開いた方が、つなぎ口が塞がっていると出ます）。</p>
+    <summary>RTX と Radeon の両方が入っているパソコンでは、どうなるの？</summary>
+    <p>使うのは<strong>どちらか 1 つ</strong>です。「設定」のタブの「使う GPU」で選べて、アプリを開いたまま切り替えられます（切り替えには 30 秒ほどかかり、その間は読み上げが止まります）。選ばなかった方の GPU のメモリは使いません。</p>
+    <p>はじめは、アプリが 1 つ選んでおきます（グラフィックスのメモリが 6 GB 以上ある物のうち、いちばん少ない物。同じなら、メインの画面につないでいない方）。</p>
+    <p>NVIDIA のグラフィックスは CUDA、AMD の Radeon は ROCm というしくみで動かします。<strong>できることも、入っている声も同じ</strong>です。もう一方を使うのに要る物は、はじめてそちらを選んだときにダウンロードします（約 5 GB）。</p>
+    <p class="aside">2 つが入っているパソコンで確かめたのは、<strong>Radeon 8060S（内蔵）＋ GeForce RTX 3090（OCuLink の外付け）</strong>の 1 台だけです。ほかの組み合わせは確かめていません。</p>
+  </details>
+
+  <details>
+    <summary>読み上げを使わない間、グラフィックスのメモリを空けられる？</summary>
+    <p>空けられます。画面の上の〔休止〕を押すと、読み上げの用意を片づけて、グラフィックスのメモリを空けます（数秒）。〔再開〕を押すと、30 秒ほどで元どおり使えます。ゲームなどにメモリを回したいときに使ってください。</p>
+    <p>休止の間は読み上げができません。読み分けちゃん2 で使っているときは、休止の間は読み分けちゃん2 の側が別の声で読むことがあります。</p>
   </details>
 
   <details>
@@ -339,12 +398,13 @@
     <p>Windows の「<strong>設定 → アプリ</strong>」から、ふつうのアプリと同じように消せます。
       このアプリが置いていた物（ダウンロードした一式・取り込んだ声・設定・記録）は<strong>すべて一緒に消えます</strong>。<strong>何も聞かれません。</strong></p>
     <p><strong>声を追加するときに選んだ、あなたの音声ファイルには触れません。</strong>そのまま残ります。</p>
-    <p>両方の版を入れている場合、消えるのは消した方だけです。もう片方はそのまま使えます。</p>
+    <p>前の版から 2 つ（RTX（CUDA）と Radeon（ROCm））を入れている場合、消えるのは消した方だけです。もう片方はそのまま使えます。</p>
   </details>
 
   <h2>アプリ開発者の方へ</h2>
   <p>このアプリを開くと、パソコンの中（<code>127.0.0.1:18088</code>）に OpenAI 互換の読み上げ API が立ちます。読み分けちゃん2 だけでなく、
     <strong>自分のアプリやスクリプトからも使えます</strong>。Irodori-TTS の開発趣旨（MIT ライセンスと Ethical Restrictions）に沿って使う方には、機能を開放しています。</p>
+  <p>使う GPU の切り替えと、休止・再開（グラフィックスのメモリを空ける／戻す）も、ほかのソフトから指示できます（<code>127.0.0.1:18089</code>）。</p>
   <p><a href="developers.html"><strong>アプリ開発者の方へ（API の呼び方・作法・利用条件）</strong></a></p>
 
   <footer>
@@ -373,15 +433,12 @@
 
   function apply(release) {
     var assets = (release && release.assets) || [];
+    // 入口は 1 本（-cuda.exe）。-radeon.exe は、前の版の Radeon（ROCm）を使っている方の
+    // アプリ内更新のために同じ中身で置いてある物で、このページからは渡さない。
     var cuda = pick(assets, "-cuda.exe");
-    var rocm = pick(assets, "-radeon.exe");
     var got = false;
     if (cuda && cuda.browser_download_url) {
       document.getElementById("dl-cuda").href = cuda.browser_download_url;
-      got = true;
-    }
-    if (rocm && rocm.browser_download_url) {
-      document.getElementById("dl-rocm").href = rocm.browser_download_url;
       got = true;
     }
     if (got && release.tag_name) {

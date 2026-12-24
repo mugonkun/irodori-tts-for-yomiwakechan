@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="favicon.ico" sizes="any">
 <title>アプリ開発者の方へ ｜ irodori-TTS for 読み分けちゃん</title>
 <meta name="description" content="irodori-TTS for 読み分けちゃん を自分のアプリから使う方法。アプリを開くと 127.0.0.1:18088 に OpenAI 互換の読み上げ API が立ちます。目的・呼び方・作法・利用条件。">
 <meta name="color-scheme" content="light dark">
@@ -327,6 +328,30 @@ Content-Type: application/json
   <p class="aside">この口は<strong>受け取るだけ</strong>で、声の一覧を書き換えるのはこのアプリ自身です。だから JSON でしか受けず、
     <code>Origin</code>／<code>Referer</code> の付いた要求を断り、32 MiB で止めます。利用者の音声ファイルを扱う面を、
     鍵なしでウェブページから触れる形にしないためです。</p>
+
+  <h2 id="control">使う GPU の切り替えと、休止・再開（v2.1.0 から）</h2>
+  <p>読み上げの口（<code>18088</code>）とは別に、アプリの窓が <code>http://127.0.0.1:18089</code> に小さな口を開きます。
+    読み上げの用意（Python）を止めている間も答えるので、<strong>いま使えるか・なぜ使えないか</strong>はこちらで読めます。
+    番号は <code>GET /ywk/status</code> の <code>control.port</code> にも出ます（開けなかったときは <code>null</code>）。</p>
+  <div class="tbl">
+  <table>
+    <tr><th>口</th><th>何をするか</th></tr>
+    <tr><td><code>GET /ywk/control</code></td><td>いまの状態（<code>state</code>＝<code>ready</code>／<code>loading</code>／<code>warming</code>／<code>switching</code>／<code>suspending</code>／<code>sleeping</code>／<code>stopped</code>／<code>failed</code>）・使っている GPU・進んでいる操作・GPU メモリ。</td></tr>
+    <tr><td><code>GET /ywk/gpus</code></td><td>このパソコンで選べる GPU の一覧（<code>id</code>・名前・使えるか・実機で確かめた世代か）。<code>?refresh=true</code> で数え直します。</td></tr>
+    <tr><td><code>POST /ywk/gpu/select</code></td><td>使う GPU を切り替えます（<code>{"id": "…"}</code>）。30 秒ほどかかり、その間は読み上げが止まります。</td></tr>
+    <tr><td><code>POST /ywk/sleep</code></td><td><strong>休止。</strong>読み上げの用意を片づけて、GPU メモリを空けます。</td></tr>
+    <tr><td><code>POST /ywk/wake</code></td><td><strong>再開。</strong>30 秒ほどで <code>ready</code> に戻ります。</td></tr>
+  </table>
+  </div>
+  <ul>
+    <li>POST は <code>Content-Type: application/json</code> だけを受けます。ブラウザのページからは呼べません（<code>Origin</code> の付いた要求は 403）。</li>
+    <li>操作は <strong>1 度に 1 つ</strong>です。進んでいる間のもう 1 つは 409（<code>ywk_control_busy</code>）で返ります。済んだかどうかは <code>GET /ywk/control</code> の <code>state</code> と <code>last_operation</code> で見てください。</li>
+    <li>休止・切り替えの間、読み上げの口は 503 を返すか、つながりません。<strong>壊れたのではなく、止めてあるだけ</strong>かどうかは <code>state</code> で見分けられます。</li>
+    <li>アプリの画面で人が休止・切り替えをしたときも、同じ <code>state</code> に出ます（<code>changed_by</code> が <code>launcher_ui</code>）。</li>
+    <li>2 つの GPU が入っているパソコンで確かめたのは、Radeon 8060S（内蔵）＋ GeForce RTX 3090（OCuLink の外付け） の 1 台だけです。</li>
+  </ul>
+  <p>細かい決まり（応答の形・エラーの一覧・待ち時間の目安）は
+    <a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/docs/contract.md">API の仕様書</a>の ⑽ にあります。</p>
 
   <h2 id="terms">利用条件</h2>
   <p>この読み上げで作った音声は、Aratako 氏の <a href="https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small">Irodori-TTS-v4.1-Small</a> の利用条件に従います。
