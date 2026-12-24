@@ -1,20 +1,20 @@
 {
   "v": 1,
   "name": "irodori-tts-ywk",
-  "version": "v2.1.0",
-  "builtAt": "2026-12-24T13:44:30Z",
+  "version": "v2.1.1",
+  "builtAt": "2026-12-24T14:39:57Z",
   "pageUrl": "https://mugonkun.github.io/irodori-tts-for-yomiwakechan/",
-  "note": "v2.1.0: one app for GeForce RTX and Radeon, pick the GPU on screen and switch while open, sleep and resume to free GPU memory, Radeon RX 9000/7000/6000/5700 as experimental",
+  "note": "v2.1.1: the reason line returned to other apps no longer keeps part of a user name that contains a space, and is always one line",
   "installers": {
     "cuda": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.0/irodori-tts-ywk-setup-v2.1.0-cuda.exe",
-      "sha256": "3a86c869a7f12788289574c74d2f595142b44d7b439aa2c051ab8636faff129d",
-      "sizeBytes": 57494304
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.1/irodori-tts-ywk-setup-v2.1.1-cuda.exe",
+      "sha256": "34ddbbe7dfb1edabe2126d4c5f76071f6974d773c10f9cfac004e23b76d08d3e",
+      "sizeBytes": 57495689
     },
     "radeon": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.0/irodori-tts-ywk-setup-v2.1.0-radeon.exe",
-      "sha256": "e23324a5cc05b98a127fe7871dfc10aedcfc394c012b1ca9b989463812c986a0",
-      "sizeBytes": 57494291
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.1/irodori-tts-ywk-setup-v2.1.1-radeon.exe",
+      "sha256": "14507e4db57a350b4bf04b42ad5fdf2fd992d906403bab8b2f5d8845e24effc5",
+      "sizeBytes": 57495677
     }
   }
 }

@@ -1152,4 +1152,36 @@ public sealed class ControlEndpointTests
 
         Assert.Fail("条件が満たされませんでした。");
     }
+
+    [Fact]
+    public void 理由の1行は_空白の在る利用者名も改行も残さない()
+    {
+        const string Profile = @"C:\Users\Taro Yamada";
+
+        // 利用者名に空白が在る機体＝名前の後ろ半分を残さない。
+        var a = ControlStateTracker.Scrub(
+            @"python.exe を起こせませんでした（C:\Users\Taro Yamada\AppData\Local\irodori-tts-ywk-cuda\runtime\cu130\python.exe）", Profile)!;
+        Assert.DoesNotContain("Yamada", a, StringComparison.Ordinal);
+        Assert.DoesNotContain("Taro", a, StringComparison.Ordinal);
+        Assert.Contains("<path>", a, StringComparison.Ordinal);
+        Assert.StartsWith("python.exe を起こせませんでした", a, StringComparison.Ordinal);
+
+        // 区切りが / でも・大文字小文字が違っても。
+        var b = ControlStateTracker.Scrub("failed: c:/users/taro yamada/AppData/x.dll was not found", Profile)!;
+        Assert.DoesNotContain("yamada", b, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith("was not found", b, StringComparison.Ordinal);
+
+        // ほかの利用者のフォルダーも、名前を残さない。
+        var c = ControlStateTracker.Scrub(@"open D:\Users\Hanako Sato\Desktop\a.wav failed", Profile)!;
+        Assert.DoesNotContain("Sato", c, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hanako", c, StringComparison.Ordinal);
+
+        // 改行は 1 つの空白に。
+        var d = ControlStateTracker.Scrub("1 行目\r\n   2 行目\n3 行目", Profile)!;
+        Assert.Equal("1 行目 2 行目 3 行目", d);
+
+        // 今までの形（空白の無いパス・UNC）はそのまま畳まれる。
+        Assert.Equal("<path> が見つかりません", ControlStateTracker.Scrub(@"E:\data\x.bin が見つかりません", Profile));
+        Assert.Equal("<path> busy", ControlStateTracker.Scrub(@"\\server\share\x busy", Profile));
+    }
 }

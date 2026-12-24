@@ -208,15 +208,47 @@ public sealed class ControlStateTracker
     /// 口の外へ出す理由 1 行に整える（<b>純関数</b>）＝絶対パスを <c>&lt;path&gt;</c> に畳み、長すぎる行は切る
     /// （契約 ⑶ 3-3 と同じ規則。落ちた回の理由には、子が最後に吐いた 1 行が続くことがある）。
     /// </summary>
-    public static string? Scrub(string? reason)
+    public static string? Scrub(string? reason) =>
+        Scrub(reason, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+    /// <summary>
+    /// <see cref="Scrub(string?)"/> の中身（<b>純関数</b>・<paramref name="userProfile"/>＝この機体の利用者のフォルダー）。
+    /// <para>
+    /// ⑴ <b>改行は 1 つの空白に畳む</b>＝口の理由は 1 行（読む側が行で割っても崩れない）。
+    /// ⑵ <b>利用者のフォルダーを先に、字面どおりに畳む</b>＝利用者名に空白が在る機体では、空白で止まる下の規則だけだと
+    ///    名前の後ろ半分が残った（本体の席の検分・2026-12-24）。
+    /// ⑶ ほかの利用者のフォルダー（<c>X:\Users\名前\…</c>）は、名前の区切りまでを 1 つとして畳む
+    ///    （名前の後ろに区切りが無い形は、行の終わりまで畳む＝字が減っても、名前を残さない方を採る）。
+    /// ⑷ 残りの絶対パスは今までどおり、空白までを畳む。
+    /// </para>
+    /// </summary>
+    public static string? Scrub(string? reason, string? userProfile)
     {
         if (string.IsNullOrWhiteSpace(reason))
         {
             return null;
         }
 
-        var text = System.Text.RegularExpressions.Regex.Replace(
-            reason.Trim(), @"(?:[A-Za-z]:[\\/]|\\\\)[^\s""'<>|]+", "<path>");
+        const System.Text.RegularExpressions.RegexOptions Options =
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant
+            | System.Text.RegularExpressions.RegexOptions.IgnoreCase;
+        const string Tail = @"(?:[\\/][^\s""'<>|]*)*";
+
+        var text = System.Text.RegularExpressions.Regex.Replace(reason.Trim(), @"\s*[\r\n]+\s*", " ");
+
+        var profile = userProfile?.Trim().TrimEnd('\\', '/');
+        if (!string.IsNullOrEmpty(profile) && profile.Length > 3)
+        {
+            var literal = System.Text.RegularExpressions.Regex.Escape(profile)
+                .Replace(@"\\", @"[\\/]", StringComparison.Ordinal)
+                .Replace("/", @"[\\/]", StringComparison.Ordinal);
+            text = System.Text.RegularExpressions.Regex.Replace(text, literal + Tail, "<path>", Options);
+        }
+
+        text = System.Text.RegularExpressions.Regex.Replace(
+            text, @"[A-Za-z]:[\\/]Users[\\/][^\\/""'<>|]+" + Tail, "<path>", Options);
+        text = System.Text.RegularExpressions.Regex.Replace(
+            text, @"(?:[A-Za-z]:[\\/]|\\\\)[^\s""'<>|]+", "<path>");
         return text.Length <= 300 ? text : text[..300] + "…";
     }
 
