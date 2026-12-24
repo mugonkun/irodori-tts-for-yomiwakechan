@@ -138,7 +138,7 @@ $ExpectedAppFiles = 109
 # and ywk_params.py (the control fields, /ywk/quiesce, the warmup audio check). Measured at the first
 # dual-release build on this branch.
 # 5,826,929 -> 6,134,419 B with those four ledgers and the fp32-model rule in server\ywk_server.py.
-$ExpectedAppBytes = @([int64]6127263)
+$ExpectedAppBytes = @([int64]6127843)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --

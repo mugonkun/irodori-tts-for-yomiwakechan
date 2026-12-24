@@ -224,6 +224,9 @@ AppVersion={#AppVersionNumeric}
 AppVerName={#MyAppName} {#AppVersion}
 VersionInfoVersion={#AppVersionNumeric}
 AppPublisher=irodori-tts-for-yomiwakechan（非公式・Aratako 氏とは無関係）
+; アイコン（司令官の裁定 2026-12-24＝候補 B）＝setup の exe と、追加と削除の一覧に同じ絵を出す。
+SetupIconFile={#SourcePath}\..\launcher\IrodoriTtsYwk.Launcher\Assets\app.ico
+UninstallDisplayIcon={app}\IrodoriTtsYwk.Launcher.exe
 ; ↑ この値は「設定 → アプリ」と「プログラムと機能」の**発行元**として利用者の目に入る＝
 ;   出典（裁定の番号）は出さない（憲章 §6-1・是正・段 G・medium 17）。理由の 2 語は残す。
 DefaultDirName={autopf}\{#MyDirName}

@@ -13,7 +13,15 @@
     -->
     <RootNamespace>IrodoriTtsYwk.Launcher</RootNamespace>
     <AssemblyName>IrodoriTtsYwk.Launcher</AssemblyName>
+    <!-- アプリのアイコン（司令官の裁定 2026-12-24＝候補 B）＝読み分けちゃん2 のアイコンに「TTS」の青い札を足した物。
+         作り方は build/make-app-icon.ps1。exe に埋め込み（近道・タスクバー・追加と削除の一覧はここから出る）、
+         窓の左上は下の Resource を指す。 -->
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
 
   <!--
     試し撃ちの再生（裁定 52＝NAudio・MIT・再生時に −16 dBFS 相当へ揃える）。
