@@ -149,8 +149,7 @@ $Archives = @(
 # Model repositories (models.json).
 $ModelRepos = @(
     @{ repo = 'Aratako/Irodori-TTS-v4.1-Small';        revision = '2b28324dc263ed5e6638b3cf3dd94c82ead07b4b'; role = 'checkpoint' },
-    @{ repo = 'Aratako/Semantic-DACVAE-Japanese-32dim'; revision = ''; role = 'codec' },
-    @{ repo = 'sony/silentcipher';                      revision = ''; role = 'watermark' }
+    @{ repo = 'Aratako/Semantic-DACVAE-Japanese-32dim'; revision = ''; role = 'codec' }
 )
 
 $VcRedistAkaMs = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
@@ -1384,10 +1383,7 @@ if (-not $SkipModels) {
         generated = $generated
         generator = 'build/make-ledger.ps1'
         sha256_source = 'huggingface api /api/models/<repo>/tree/<rev>: lfs.oid for LFS files (that field is the sha256), git blob sha1 otherwise'
-        notes     = @(
-            'silentcipher calls snapshot_download(repo_id="sony/silentcipher") with no allow_patterns, so the whole repo is fetched (upstream silentcipher/server.py:475).',
-            'sony/silentcipher stores its .ckpt files as ordinary git blobs, not LFS, so only a git blob sha1 is available from the API.'
-        )
+        notes     = @()
         repos     = $repoEntries.ToArray()
     }
     $null = Write-YwkJsonFile -Path (Join-Path $LedgerDir 'models.json') -Value $models -Depth 20

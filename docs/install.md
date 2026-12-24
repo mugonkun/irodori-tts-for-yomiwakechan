@@ -117,7 +117,7 @@
 |---|---|---|---|
 | `%LOCALAPPDATA%\Programs\irodori-tts-ywk-cuda\`（**アプリ樹**・ROCm 版は `…-radeon\`） | ランチャ exe（69,588,729 B）・`server\`（wrapper＋**パッチ適用済みの上流の写し**＝MIT・数 MB のテキスト）・`ledger\`・`licenses\`・`voices\presets\`（プリセット話者 12 檔・29,526,288 B＝**裁定 118** 時点の実測）・`docs\`・`unins000.exe` | **インストーラの専管**（利用者の檔は 1 つも置かれない） | アンインストーラが消す |
 | `%LOCALAPPDATA%\irodori-tts-ywk\runtime\<variant>\` | 埋め込み Python ＋ site-packages（cu130／cu126／cpu／rocm-gfx1151 のいずれか） | ランチャの専管 | 消せる（次回起動で取り直し） |
-| `%LOCALAPPDATA%\irodori-tts-ywk\models\` | モデル（`HF_HOME`）＝checkpoint 2.86 GiB・コーデック 410 MB・透かし 65 MiB・tokenizer 6 MiB | 同 | 消せる（同上・**3.33 GiB の取り直し**） |
+| `%LOCALAPPDATA%\irodori-tts-ywk\models\` | モデル（`HF_HOME`）＝checkpoint 2.86 GiB・コーデック 410 MB・tokenizer 6 MiB（v2.1.2 から透かしのモデル 65 MiB は取らない＝裁定 169。前の版で入った `models--sony--silentcipher` は残るが、使わない） | 同 | 消せる（同上・**3.26 GiB の取り直し**） |
 | `%LOCALAPPDATA%\irodori-tts-ywk\cache\` | 取得中の `.part` と検証済みの原檔（cu130 で ≈1.93 GiB） | 同 | 消せる（**消すと修復が遅くなる**＝§5-2） |
 | `%LOCALAPPDATA%\irodori-tts-ywk\voices\` | 利用者の話者（参照 wav・`refs\`）・`latents\`・`voices.json`・`voices.ywk.json` | 同 | **利用者の資産＝既定では消さない** |
 | `%LOCALAPPDATA%\irodori-tts-ywk\logs\`・`miopen\` | ログ・MIOpen db（ROCm 版のみ） | 同 | 消せる |
@@ -133,7 +133,7 @@
 
 **導入後のディスク使用量**＝アプリ樹 **約 106 MiB**（実測）＋データ樹。
 データ樹の実測（この開発機・ROCm 版の材料）＝実行系 `runtime-rocm-gfx1151` が **4,636,458,599 B（4.32 GiB）**、
-モデルが 3,570,982,039 B（3.33 GiB）＝**合計 約 8.3 GB**（`cache\` を除く）。
+モデルが 3,570,982,039 B（3.33 GiB）＝**合計 約 8.3 GB**（`cache\` を除く）。v2.1.2 から新しく入れた機体のモデルは 3,500,653,343 B（3.26 GiB）＝透かしのモデル 70,328,696 B を取らない（裁定 169）。
 ※ `docs/acceptance.md` サイズ行の「導入後 ≤ 7.0 GB」は**落とすバイト**を前提にした値で、
 **展開後の実測とは合わない**。cu130 の展開後はまだ実測していない。条件値の扱いは卓の裁定待ち
 （`docs/design/ben-e-installer.md` §9 Q-E2）。

@@ -195,7 +195,7 @@ if ($SkipPatches) {
         Write-YwkLog -Level 'WARN' -Message 'patches/ has no *.patch files yet -- nothing applied'
     }
     foreach ($p in $patches) {
-        $targets = Get-YwkPatchTargets -Path $p.FullName
+        $targets = @(Get-YwkPatchTargets -Path $p.FullName)   # one "+++" header comes back as a bare string
         if ($targets.Count -eq 0) {
             throw ('patch has no "+++" header: ' + $p.FullName)
         }

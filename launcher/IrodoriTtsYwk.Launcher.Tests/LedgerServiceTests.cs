@@ -175,7 +175,9 @@ public sealed class LedgerReaderTests
         Assert.Equal(3, vc.Installer!.SilentArgs.Count);
 
         var models = reader.ReadModels();
-        Assert.Equal(3, models.Repos.Count);
+        // 裁定 169＝透かしのモデル（sony/silentcipher）は取らない。残るのは checkpoint と codec の 2 件。
+        Assert.Equal(2, models.Repos.Count);
+        Assert.DoesNotContain(models.Repos, r => r.Repo.Contains("silentcipher", StringComparison.OrdinalIgnoreCase));
         Assert.All(models.Repos, r => Assert.False(string.IsNullOrWhiteSpace(r.Revision)));
         Assert.True(models.TotalBytes > 3_000_000_000L);
     }
@@ -303,9 +305,9 @@ public sealed class FetchPlannerTests
             reader.ReadModels());
 
         // ledger/README.md §7 は「合計 約 5.4 GiB」と書くが、台帳の size を素直に足すと
-        // 5.2585 GiB（runtime 1,944.1 MiB ＋ python-embed 10.6 MiB ＋ vc_redist 24.4 MiB
-        // ＋ モデル 3,570,982,039 B）。台帳の実値のほうを釘付けする。
+        // 5.1930 GiB（runtime 1,944.1 MiB ＋ python-embed 10.6 MiB ＋ vc_redist 24.4 MiB
+        // ＋ モデル 3,500,653,343 B＝裁定 169 で透かしのモデル 70,328,696 B を外した後）。台帳の実値のほうを釘付けする。
         var gib = plan.TotalBytes / 1024d / 1024 / 1024;
-        Assert.InRange(gib, 5.24, 5.28);
+        Assert.InRange(gib, 5.17, 5.21);
     }
 }

@@ -8,6 +8,7 @@
 | 檔 | 対象 | ハンク | 状態 |
 |---|---|---|---|
 | `0001-audio-io-fallback-on-importerror.patch` | `upstream/Irodori-TTS` @ `8224daf` | 3 | 上流へ PR を出す（下書きは patch の commit message そのもの） |
+| `0002-remove-silentcipher-watermark.patch` | `upstream/Irodori-TTS` @ `8224daf` | 4 | **配布版だけの変更**（上流へは出さない）＝透かしを読み込まない・掛けない（`decisions.md` 169）。`irodori_tts/watermark.py` は残り、import されなくなるだけ。`0001` と同じ檔（`inference_runtime.py`）を触るが、ハンクは重ならない |
 
 ---
 
