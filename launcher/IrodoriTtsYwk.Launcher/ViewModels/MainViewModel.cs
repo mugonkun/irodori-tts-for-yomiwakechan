@@ -618,10 +618,13 @@ public sealed class MainViewModel : ObservableObject
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                cts.CancelAfter(TimeSpan.FromSeconds(6));
+                // 期限は 15 秒（python には 12 秒）＝入れ替えた直後やパソコンを起こした直後は、torch の読み込みが
+                // 冷えていて 5 秒では返らない事が在る（実機・2026-12-24＝v2.0.12 の上へ入れた直後の 1 回目で、
+                // 一覧が空のまま番号 0 で起き、「いま使っている GPU」が判らないままになった）。
+                cts.CancelAfter(TimeSpan.FromSeconds(15));
                 var gpus = await enumerator
                     .EnumerateAsync(
-                        new GpuEnumerationRequest(pythonExe, TimeSpan.FromSeconds(5))
+                        new GpuEnumerationRequest(pythonExe, TimeSpan.FromSeconds(12))
                         {
                             // Radeon の実行系の問いに nvidia-smi（RTX の一覧）で答えさせない。
                             SkipNvidiaSmi = RuntimeVariants.IsRocm(_settings.Variant),
