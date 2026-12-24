@@ -469,12 +469,35 @@ public sealed class MainViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 試作の板で起こせなかった事を覚え、使えるようになったら忘れる（<see cref="LauncherSettings.HeldAfterFailure"/>）。
+    /// </summary>
+    private void RememberExperimentalOutcome(ServerState state)
+    {
+        if (state is ServerState.Failed && RadeonGenerations.IsExperimental(_settings.Variant))
+        {
+            if (!_settings.HeldAfterFailure())
+            {
+                _settings.FailedGpuVariant = _settings.Variant;
+                _settings.FailedGpuName = _settings.GpuName;
+                _store.Save(_settings);
+            }
+        }
+        else if (state is ServerState.Ready && _settings.FailedGpuVariant is not null)
+        {
+            _settings.FailedGpuVariant = null;
+            _settings.FailedGpuName = null;
+            _store.Save(_settings);
+        }
+    }
+
+    /// <summary>
     /// 状態機械が動いた（窓が Dispatcher 越しに呼ぶ）。
     /// <b>状態を書くのはこの 1 本だけ</b>（low 3＝見張りは <see cref="IServerProcess"/> に寄せ、
     /// 窓は最新の標本を読むだけ）。
     /// </summary>
     public void ApplyServerState(ServerState state, string? reason)
     {
+        RememberExperimentalOutcome(state);
         Status.ApplyState(state, reason);
 
         // 起こした個体が台帳に居る間は「停止」を押せる（Failed でも＝是正・2026-09-05）。

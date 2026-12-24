@@ -761,6 +761,7 @@ public sealed class StatusViewModel : ObservableObject
             RuntimeLoaded: _runtimeLoaded,
             UserStopped: _userStopped,
             AutoStartDisabled: _desired is not null && !_desired.AutoStartServer,
+            HeldAfterFailure: _desired is not null && _desired.HeldAfterFailure(),
             DriverVersion: _driverVersion,
             Variant: _running?.Variant ?? _desired?.Variant,
             AlternativeVariant: _alternativeVariant,

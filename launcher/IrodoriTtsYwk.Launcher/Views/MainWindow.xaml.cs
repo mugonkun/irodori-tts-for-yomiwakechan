@@ -551,6 +551,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (AppServices.Settings.HeldAfterFailure())
+        {
+            // 試作の板で前回起こせなかった＝開くたびに同じ事故を繰り返さない。帯が理由と〔もう一度試す〕を出す。
+            _model.AppendLog(ViewModels.BandText.HeldAfterFailureHint);
+            return;
+        }
+
         if (AppServices.Settings.AutoStartServer)
         {
             // 契約 ⑽＝この 1 回は「自動起動」（利用者が画面で押した起動と分ける）。

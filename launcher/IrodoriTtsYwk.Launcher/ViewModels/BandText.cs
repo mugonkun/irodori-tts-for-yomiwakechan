@@ -126,6 +126,7 @@ public sealed record BandContext(
     bool RuntimeLoaded = false,
     bool UserStopped = false,
     bool AutoStartDisabled = false,
+    bool HeldAfterFailure = false,
     string? DriverVersion = null,
     string? Variant = null,
     string? AlternativeVariant = null,
@@ -296,6 +297,11 @@ public static class BandText
     /// 〔はじめの準備をやり直す〕の 3 釦しか無いので、そこを指すとこの 1 行が在る理由
     /// （行き止まりにしない）が丸ごと消える。
     /// </remarks>
+    /// <summary>試作の板で前回起こせなかった回の 1 行（自動では起こさない理由と、次の手）。</summary>
+    public const string HeldAfterFailureHint =
+        "前回、この GPU（試作）では読み上げの用意ができませんでした。自動では始めません。"
+        + "もう一度試すか、「設定」の「使う GPU」で別の GPU を選んでください。";
+
     public const string AutoStartOffHint =
         "アプリを開いても自動で準備しない設定になっています。（設定 の「"
         + UiStrings.SettingsAutoStart + "」で変えられます）";
@@ -466,6 +472,13 @@ public static class BandText
                 NotPreparedYetWhy,
                 UiStrings.StatusAcquireButton,
                 BandActionKind.FirstRun),
+            // 試作の板で前回起こせなかった＝開いても自動では起こさず、押すのを待つ。
+            ServerState.Stopped when facts.HeldAfterFailure && !facts.UserStopped => new BandLine(
+                BandSeverity.Neutral,
+                StoppedByUser,
+                HeldAfterFailureHint,
+                "もう一度試す",
+                BandActionKind.Start),
             ServerState.Stopped when facts.UserStopped || facts.AutoStartDisabled => new BandLine(
                 BandSeverity.Neutral,
                 StoppedByUser,

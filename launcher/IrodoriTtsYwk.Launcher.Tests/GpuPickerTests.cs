@@ -514,4 +514,38 @@ public sealed class GpuPickerTests
         Assert.DoesNotContain("Users", text, StringComparison.Ordinal);
         Assert.True(text.Length <= 140, text.Length.ToString());
     }
+
+    [Fact]
+    public void 試作の板で前回起こせなかったら_自動では起こさない()
+    {
+        var settings = new LauncherSettings { Variant = "rocm-gfx1031", GpuName = "AMD Radeon RX 6700 XT" };
+        Assert.False(settings.HeldAfterFailure());
+
+        settings.FailedGpuVariant = "rocm-gfx1031";
+        settings.FailedGpuName = "AMD Radeon RX 6700 XT";
+        Assert.True(settings.HeldAfterFailure());
+        Assert.True(settings.Clone().HeldAfterFailure());
+
+        // 板を替えたら、覚えは効かない。
+        settings.GpuName = "AMD Radeon RX 7800 XT";
+        settings.Variant = "rocm-gfx1101";
+        Assert.False(settings.HeldAfterFailure());
+
+        // 確かめた板には使わない（1 度の事故で止めたままにしない）。
+        var verified = new LauncherSettings
+        {
+            Variant = "rocm-gfx1151", GpuName = "AMD Radeon(TM) 8060S Graphics",
+            FailedGpuVariant = "rocm-gfx1151", FailedGpuName = "AMD Radeon(TM) 8060S Graphics",
+        };
+        Assert.False(verified.HeldAfterFailure());
+        var cuda = new LauncherSettings { Variant = "cu130", GpuName = "x", FailedGpuVariant = "cu130", FailedGpuName = "x" };
+        Assert.False(cuda.HeldAfterFailure());
+
+        // 帯＝理由と〔もう一度試す〕。利用者が止めた回は、ふつうの「止まっています」。
+        var held = BandText.For(ServerState.Stopped, null, new BandContext(HeldAfterFailure: true));
+        Assert.Equal(BandText.HeldAfterFailureHint, held.Reason);
+        Assert.Equal(BandActionKind.Start, held.Action);
+        var stopped = BandText.For(ServerState.Stopped, null, new BandContext(HeldAfterFailure: true, UserStopped: true));
+        Assert.NotEqual(BandText.HeldAfterFailureHint, stopped.Reason);
+    }
 }

@@ -287,6 +287,27 @@ public sealed class LauncherSettings
         return next;
     }
 
+    /// <summary>
+    /// <b>前回、起こせなかった試作の板</b>（動かし方の名）。使えるようになった回に消す。
+    /// <para>
+    /// 試作の世代（実機で確かめていない Radeon）は、起こすたびに落ちる・画面が乱れる事が在り得る。
+    /// 同じ板で落ちた次の回は、アプリを開いても自動では起こさず、利用者が押すのを待つ
+    /// （開くたびに同じ事故を繰り返さない）。確かめた板には使わない＝1 度の事故で止めたままにしない。
+    /// </para>
+    /// </summary>
+    [JsonPropertyName("failedGpuVariant")]
+    public string? FailedGpuVariant { get; set; }
+
+    /// <summary>その時の板の名前（板を替えたら、覚えは効かない）。</summary>
+    [JsonPropertyName("failedGpuName")]
+    public string? FailedGpuName { get; set; }
+
+    /// <summary>いま選んである板が、前回起こせなかった試作の板か（<b>純関数</b>）。</summary>
+    public bool HeldAfterFailure() =>
+        RadeonGenerations.IsExperimental(Variant)
+        && string.Equals(FailedGpuVariant, Variant, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(FailedGpuName ?? string.Empty, GpuName ?? string.Empty, StringComparison.Ordinal);
+
     /// <summary>ランチャの起動と同時にサーバを起こすか。</summary>
     [JsonPropertyName("autoStartServer")]
     public bool AutoStartServer { get; set; } = true;
@@ -369,6 +390,8 @@ public sealed class LauncherSettings
         RuntimeLedgers = CopyMap(RuntimeLedgers),
         InstalledAppVersions = CopyMap(InstalledAppVersions),
         AutoStartServer = AutoStartServer,
+        FailedGpuVariant = FailedGpuVariant,
+        FailedGpuName = FailedGpuName,
         ShowMemoryPanel = ShowMemoryPanel,
         LastTestVoice = LastTestVoice,
         LastTestNumSteps = LastTestNumSteps,
