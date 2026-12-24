@@ -103,6 +103,20 @@ public static class ServerEnvironment
     /// </summary>
     public const string CudaDeviceOrder = "CUDA_DEVICE_ORDER";
 
+    /// <summary>
+    /// torch に同梱のメモリ確保器（mimalloc）が、空いたページを OS に返すまでの猶予（ミリ秒）。
+    /// <para>
+    /// 上流の読み込みは、乱数で初期化した fp32 の重み（約 2.9 GiB）を一度作ってから捨てる。mimalloc はその領域を
+    /// 握ったままにするので、子の working set が読み込み後も 2 GiB ほど太ったままになる（裁定 170 の実測＝RTX・
+    /// 読み上げ 12 回の後で 4,233 MB → 2,098 MB）。<c>0</c>＝空いたらすぐ返す。
+    /// mimalloc は c10.dll が読まれる時に環境変数を読むので、<b>子を起こす前に</b>載せる。
+    /// </para>
+    /// </summary>
+    public const string MimallocPurgeDelay = "MIMALLOC_PURGE_DELAY";
+
+    /// <summary><c>0</c>＝空いたページをすぐ OS に返す。</summary>
+    public const string MimallocPurgeDelayNow = "0";
+
     /// <summary>MIOpen の探索の様態（Radeon（ROCm）だけ・裁定 157）。</summary>
     public const string MiopenFindMode = "MIOPEN_FIND_MODE";
 
@@ -235,6 +249,13 @@ public static class ServerEnvironment
             ["PYTHONUNBUFFERED"] = "1",
             ["PYTHONIOENCODING"] = "utf-8",
         };
+
+        // 子のメインメモリ＝捨てた重みの領域をすぐ OS に返させる（裁定 170）。親の環境に同じ名が在れば、そちらを通す
+        // （試す時に値を変えられるように）。
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(MimallocPurgeDelay)))
+        {
+            env[MimallocPurgeDelay] = MimallocPurgeDelayNow;
+        }
 
         if (hideOthers)
         {

@@ -271,6 +271,14 @@ public partial class MainWindow : Window
                 _ = RefreshGpuPickerAsync(refresh: true);
             }
 
+            // 使えるようになった・休んだ回に、起動や切り替えで触ったきりのメモリを 1 度 Windows に返す（裁定 170）。
+            if (_lastControlState != state
+                && (state == Services.Control.ControlContract.StateReady
+                    || state == Services.Control.ControlContract.StateSleeping))
+            {
+                Services.WorkingSetTrimmer.TrimSoon();
+            }
+
             // 再開が済んだ回にだけ、読み分けちゃん2 の側の事を 1 行（このアプリの字では約束しない）。
             if (_wakeRequestedHere
                 && state == Services.Control.ControlContract.StateReady

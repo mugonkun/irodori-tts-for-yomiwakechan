@@ -143,7 +143,10 @@ $ExpectedAppFiles = 109
 # v2.1.2 (2026-12-25): 6,140,663 -> 6,134,698 B, 109 files. The watermark is gone (decisions.md 169):
 # ledger\models.json lost its third repository (sony/silentcipher, 13 files) and patches\0002 removed 23 lines from
 # server\upstream\Irodori-TTS\irodori_tts\inference_runtime.py. No file was added or removed.
-$ExpectedAppBytes = @([int64]6134698)
+# Same day (decisions.md 170): 6,134,698 -> 6,139,576 B. patches\0003 (windowed decode) adds lines to
+# server\upstream\Irodori-TTS\irodori_tts\codec.py and server\ywk_server.py gained release_load_reserve()
+# and trim_working_set().
+$ExpectedAppBytes = @([int64]6139576)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --
