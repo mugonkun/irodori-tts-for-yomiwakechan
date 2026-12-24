@@ -49,6 +49,9 @@ os.environ["IRODORI_VOICES_DIR"] = str(VOICES)
 os.environ["IRODORI_VOICE_ALIASES_FILE"] = str(VOICES / "voices.json")
 os.environ["HF_HOME"] = str(TMP / "models")
 # Without this the TestClient lifespan would try to download a 3 GB checkpoint.
+# The fake runtime hands back zeros; the warmup's "is this sound at all" check is
+# exercised by tests/contract/test_warmup_audio_check.py, which turns it back on.
+os.environ["YWK_WARMUP_AUDIO_CHECK"] = "0"
 os.environ["IRODORI_PRELOAD"] = "false"
 os.environ["IRODORI_MODEL_DEVICE"] = "cpu"
 os.environ["IRODORI_CODEC_DEVICE"] = "cpu"

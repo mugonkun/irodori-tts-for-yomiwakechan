@@ -1,0 +1,655 @@
+{
+  "control.failed_after_switch": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "failed",
+      "reason": "モデルの読込に失敗＝out of memory",
+      "reason_code": "load_failed",
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "api",
+      "operation": null,
+      "last_operation": {
+        "id": "0123456789abcdef",
+        "kind": "switch",
+        "target": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "result": "failed",
+        "finished_at": "2026-12-24T09:00:00Z",
+        "error": "モデルの読込に失敗＝out of memory"
+      },
+      "gpu": {
+        "current": null,
+        "selected": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "previous": "gpu-11111111-2222-3333-4444-555555555555"
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      }
+    }
+  },
+  "control.failed_crash": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "failed",
+      "reason": "サーバが異常終了した（終了コード 1）。",
+      "reason_code": "server_crashed",
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "crash",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      }
+    }
+  },
+  "control.loading": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "loading",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "launcher_ui",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": "gpu-11111111-2222-3333-4444-555555555555",
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      }
+    }
+  },
+  "control.ready": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "ready",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": "gpu-11111111-2222-3333-4444-555555555555",
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": 4455000000,
+        "sampled_at": "2026-12-24T09:00:00Z"
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      }
+    }
+  },
+  "control.ready_after_switch": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "ready",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "api",
+      "operation": null,
+      "last_operation": {
+        "id": "0123456789abcdef",
+        "kind": "switch",
+        "target": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "result": "done",
+        "finished_at": "2026-12-24T09:00:00Z",
+        "error": null
+      },
+      "gpu": {
+        "current": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "selected": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "previous": "gpu-11111111-2222-3333-4444-555555555555"
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      }
+    }
+  },
+  "control.sleeping": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "sleeping",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "api",
+      "operation": null,
+      "last_operation": {
+        "id": "0123456789abcdef",
+        "kind": "sleep",
+        "target": null,
+        "result": "done",
+        "finished_at": "2026-12-24T09:00:00Z",
+        "error": null
+      },
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      }
+    }
+  },
+  "control.stopped": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      }
+    }
+  },
+  "control.stopped_by_user": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "launcher_ui",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      }
+    }
+  },
+  "control.switching": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "switching",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "api",
+      "operation": {
+        "id": "0123456789abcdef",
+        "kind": "switch",
+        "target": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "phase": "starting",
+        "started_at": "2026-12-24T09:00:00Z"
+      },
+      "last_operation": null,
+      "gpu": {
+        "current": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "selected": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "previous": "gpu-11111111-2222-3333-4444-555555555555"
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      }
+    }
+  },
+  "control.waking": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "loading",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "api",
+      "operation": {
+        "id": "0123456789abcdef",
+        "kind": "wake",
+        "target": null,
+        "phase": "starting",
+        "started_at": "2026-12-24T09:00:00Z"
+      },
+      "last_operation": {
+        "id": "0123456789abcdef",
+        "kind": "sleep",
+        "target": null,
+        "result": "done",
+        "finished_at": "2026-12-24T09:00:00Z",
+        "error": null
+      },
+      "gpu": {
+        "current": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "selected": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      }
+    }
+  },
+  "control.warming": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "warming",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "launcher_ui",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": "gpu-11111111-2222-3333-4444-555555555555",
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      }
+    }
+  },
+  "error.ywk_bad_host": {
+    "request": "GET /ywk/control",
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "127.0.0.1 で繋いでください。",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "ywk_bad_host"
+      }
+    }
+  },
+  "error.ywk_browser_origin": {
+    "request": "GET /ywk/control",
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "ブラウザからの要求は受け付けません。",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "ywk_browser_origin"
+      }
+    }
+  },
+  "error.ywk_control_busy": {
+    "request": "POST /ywk/sleep {}",
+    "status": 409,
+    "body": {
+      "error": {
+        "message": "別の頼み事が進んでいます。終わるまでお待ちください。",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "ywk_control_busy"
+      },
+      "operation": {
+        "id": "0123456789abcdef",
+        "kind": "switch",
+        "target": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "phase": "starting",
+        "started_at": "2026-12-24T09:00:00Z"
+      }
+    }
+  },
+  "error.ywk_control_json_only": {
+    "request": "POST /ywk/sleep {}",
+    "status": 415,
+    "body": {
+      "error": {
+        "message": "Content-Type は application/json にしてください。",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "ywk_control_json_only"
+      }
+    }
+  },
+  "error.ywk_gpu_unknown": {
+    "request": "POST /ywk/gpu/select {\u0022id\u0022:\u0022gpu-nobody\u0022}",
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "その GPU は見つかりません。",
+        "type": "invalid_request_error",
+        "param": "id",
+        "code": "ywk_gpu_unknown"
+      }
+    }
+  },
+  "error.ywk_gpu_unusable": {
+    "request": "POST /ywk/gpu/select {\u0022id\u0022:\u0022adapter-100267b10000000300-0\u0022}",
+    "status": 409,
+    "body": {
+      "error": {
+        "message": "この Radeon は、まだ用意が在りません。",
+        "type": "invalid_request_error",
+        "param": "id",
+        "code": "ywk_gpu_unusable"
+      }
+    }
+  },
+  "error.ywk_invalid_body": {
+    "request": "POST /ywk/gpu/select {}",
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "id が要ります。",
+        "type": "invalid_request_error",
+        "param": "id",
+        "code": "ywk_invalid_body"
+      }
+    }
+  },
+  "error.ywk_method_not_allowed": {
+    "request": "GET /ywk/sleep",
+    "status": 405,
+    "body": {
+      "error": {
+        "message": "その口では使えない呼び方です。",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "ywk_method_not_allowed"
+      }
+    }
+  },
+  "error.ywk_not_found": {
+    "request": "GET /ywk/nothing",
+    "status": 404,
+    "body": {
+      "error": {
+        "message": "その口はありません。",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "ywk_not_found"
+      }
+    }
+  },
+  "error.ywk_out_of_range": {
+    "request": "POST /ywk/sleep {\u0022drain_seconds\u0022:61}",
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "drain_seconds は 0 から 60 です。",
+        "type": "invalid_request_error",
+        "param": "drain_seconds",
+        "code": "ywk_out_of_range"
+      }
+    }
+  },
+  "error.ywk_stopped_by_user": {
+    "request": "POST /ywk/wake {}",
+    "status": 409,
+    "body": {
+      "error": {
+        "message": "アプリの画面で止めてあります。アプリの画面から起動してください。",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "ywk_stopped_by_user"
+      }
+    }
+  },
+  "error.ywk_type_error": {
+    "request": "POST /ywk/sleep {\u0022drain_seconds\u0022:\u00223\u0022}",
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "drain_seconds は整数です。",
+        "type": "invalid_request_error",
+        "param": "drain_seconds",
+        "code": "ywk_type_error"
+      }
+    }
+  },
+  "error.ywk_unknown_field": {
+    "request": "POST /ywk/sleep {\u0022force\u0022:true}",
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "知らない欄です。",
+        "type": "invalid_request_error",
+        "param": "force",
+        "code": "ywk_unknown_field"
+      }
+    }
+  },
+  "gpus": {
+    "request": "GET /ywk/gpus",
+    "status": 200,
+    "body": {
+      "scanned_at": "2026-12-24T09:00:00Z",
+      "gpus": [
+        {
+          "id": "gpu-11111111-2222-3333-4444-555555555555",
+          "name": "NVIDIA GeForce RTX 3090",
+          "vendor": "nvidia",
+          "runtime": "cuda",
+          "vram_total": 25769803776,
+          "shared_memory": false,
+          "usable": true,
+          "verified": true,
+          "reason": null,
+          "reason_code": null,
+          "current": true,
+          "selected": true,
+          "driver_version": "616.92",
+          "arch": null
+        },
+        {
+          "id": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+          "name": "AMD Radeon(TM) 8060S Graphics",
+          "vendor": "amd",
+          "runtime": "rocm",
+          "vram_total": 68719476736,
+          "shared_memory": true,
+          "usable": true,
+          "verified": true,
+          "reason": null,
+          "reason_code": null,
+          "current": false,
+          "selected": false,
+          "driver_version": null,
+          "arch": "gfx1151"
+        },
+        {
+          "id": "adapter-100267b10000000300-0",
+          "name": "AMD Radeon R9 200 Series",
+          "vendor": "amd",
+          "runtime": null,
+          "vram_total": 4294967296,
+          "shared_memory": false,
+          "usable": false,
+          "verified": false,
+          "reason": "この Radeon は、まだ用意が在りません。",
+          "reason_code": "unsupported_generation",
+          "current": false,
+          "selected": false,
+          "driver_version": null,
+          "arch": null
+        }
+      ]
+    }
+  },
+  "select.accepted": {
+    "request": "POST /ywk/gpu/select {\u0022id\u0022:\u0022gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\u0022,\u0022drain_seconds\u0022:0}",
+    "status": 202,
+    "body": {
+      "state": "switching",
+      "operation": {
+        "id": "0123456789abcdef",
+        "kind": "switch",
+        "target": "gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "phase": "draining",
+        "started_at": "2026-12-24T09:00:00Z"
+      }
+    }
+  },
+  "select.same": {
+    "request": "POST /ywk/gpu/select {\u0022id\u0022:\u0022gpu-11111111-2222-3333-4444-555555555555\u0022}",
+    "status": 200,
+    "body": {
+      "state": "ready",
+      "changed": false
+    }
+  },
+  "select.while_sleeping": {
+    "request": "POST /ywk/gpu/select {\u0022id\u0022:\u0022gpu-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\u0022}",
+    "status": 200,
+    "body": {
+      "state": "sleeping",
+      "changed": true
+    }
+  },
+  "sleep.accepted": {
+    "request": "POST /ywk/sleep {\u0022drain_seconds\u0022:0}",
+    "status": 202,
+    "body": {
+      "state": "suspending",
+      "operation": {
+        "id": "0123456789abcdef",
+        "kind": "sleep",
+        "target": null,
+        "phase": "draining",
+        "started_at": "2026-12-24T09:00:00Z"
+      }
+    }
+  },
+  "sleep.already": {
+    "request": "POST /ywk/sleep {}",
+    "status": 200,
+    "body": {
+      "state": "sleeping",
+      "changed": false
+    }
+  },
+  "wake.accepted": {
+    "request": "POST /ywk/wake {}",
+    "status": 202,
+    "body": {
+      "state": "loading",
+      "operation": {
+        "id": "0123456789abcdef",
+        "kind": "wake",
+        "target": null,
+        "phase": "starting",
+        "started_at": "2026-12-24T09:00:00Z"
+      }
+    }
+  },
+  "wake.not_sleeping": {
+    "request": "POST /ywk/wake {}",
+    "status": 200,
+    "body": {
+      "state": "ready",
+      "changed": false
+    }
+  }
+}

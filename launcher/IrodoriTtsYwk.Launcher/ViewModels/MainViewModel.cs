@@ -253,6 +253,9 @@ public sealed class MainViewModel : ObservableObject
 
     public AboutViewModel About { get; }
 
+    /// <summary>設定の「使う GPU」（両対応版）。一覧と切り替えの手は主窓が差す。</summary>
+    public GpuPickerViewModel GpuPicker { get; } = new();
+
     /// <summary>初回取得を通していないか（窓が開いた直後にウィザードを出す判断）。</summary>
     public bool NeedsFirstRun => !_settings.FirstRunCompleted;
 
@@ -456,7 +459,35 @@ public sealed class MainViewModel : ObservableObject
                 .ConfigureAwait(false);
         };
 
+        // はじめに選んでおく板（両対応版）＝制御の口の一覧に、司令官の決まりを当てる。
+        vm.GpuEntriesAsync = static async token =>
+            AppServices.Control is { } control
+                ? await control.EntriesAsync(refresh: true, token).ConfigureAwait(true)
+                : [];
+
         return vm;
+    }
+
+    /// <summary>
+    /// 試作の板で起こせなかった事を覚え、使えるようになったら忘れる（<see cref="LauncherSettings.HeldAfterFailure"/>）。
+    /// </summary>
+    private void RememberExperimentalOutcome(ServerState state)
+    {
+        if (state is ServerState.Failed && RadeonGenerations.IsExperimental(_settings.Variant))
+        {
+            if (!_settings.HeldAfterFailure())
+            {
+                _settings.FailedGpuVariant = _settings.Variant;
+                _settings.FailedGpuName = _settings.GpuName;
+                _store.Save(_settings);
+            }
+        }
+        else if (state is ServerState.Ready && _settings.FailedGpuVariant is not null)
+        {
+            _settings.FailedGpuVariant = null;
+            _settings.FailedGpuName = null;
+            _store.Save(_settings);
+        }
     }
 
     /// <summary>
@@ -466,6 +497,7 @@ public sealed class MainViewModel : ObservableObject
     /// </summary>
     public void ApplyServerState(ServerState state, string? reason)
     {
+        RememberExperimentalOutcome(state);
         Status.ApplyState(state, reason);
 
         // 起こした個体が台帳に居る間は「停止」を押せる（Failed でも＝是正・2026-09-05）。
@@ -540,6 +572,10 @@ public sealed class MainViewModel : ObservableObject
         // 直っていれば次の射で音が出るし、直っていなければその射がまた立てる。
         Status.ApplySmartAppControlBlock(false);
 
+        // 契約 ⑽＝「誰が起こしたか」と「動いているべき」を制御の口へ伝える（口の頼み事の中から
+        // 呼ばれた回は、あちらが出所を書き換えない）。使う GPU は解決した後でもう 1 度渡す。
+        AppServices.Control?.Tracker.NoteLocalStart(null);
+
         var pythonExe = _paths.ResolvePythonExe(_settings.Variant);
         if (pythonExe is null)
         {
@@ -582,9 +618,18 @@ public sealed class MainViewModel : ObservableObject
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                cts.CancelAfter(TimeSpan.FromSeconds(6));
+                // 期限は 15 秒（python には 12 秒）＝入れ替えた直後やパソコンを起こした直後は、torch の読み込みが
+                // 冷えていて 5 秒では返らない事が在る（実機・2026-12-24＝v2.0.12 の上へ入れた直後の 1 回目で、
+                // 一覧が空のまま番号 0 で起き、「いま使っている GPU」が判らないままになった）。
+                cts.CancelAfter(TimeSpan.FromSeconds(15));
                 var gpus = await enumerator
-                    .EnumerateAsync(new GpuEnumerationRequest(pythonExe, TimeSpan.FromSeconds(5)), cts.Token)
+                    .EnumerateAsync(
+                        new GpuEnumerationRequest(pythonExe, TimeSpan.FromSeconds(12))
+                        {
+                            // Radeon の実行系の問いに nvidia-smi（RTX の一覧）で答えさせない。
+                            SkipNvidiaSmi = RuntimeVariants.IsRocm(_settings.Variant),
+                        },
+                        cts.Token)
                     .ConfigureAwait(true);
 
                 driverVersion = GpuEnumerator.DriverVersionOf(gpus.Gpus);
@@ -598,8 +643,37 @@ public sealed class MainViewModel : ObservableObject
 
                 // 焼くのは「いま解決した個体」＝保存した UUID が居ればそれ、
                 // まだ 1 度も選んでいなければ列挙の先頭（＝番号 0 で起こす個体）。
+                // **綴りをまだ覚えていないが、名前は決めてある回**（両対応版＝はじめの準備や設定の
+                // 「使う GPU」が、部品を取得する前に板を名前で決めた回）は、その名前の板を先に探す。
+                // 無ければ今までどおり列挙の先頭。
+                var named = string.IsNullOrWhiteSpace(_settings.GpuUuid)
+                    ? GpuResolver.FindSameNamed(gpus.Gpus, _settings.GpuName)
+                    : null;
+                if (named is not null)
+                {
+                    gpuIndex = named.Index;
+                }
+
                 resolvedGpu = GpuResolver.Find(gpus.Gpus, _settings.GpuUuid)
+                    ?? named
                     ?? (string.IsNullOrWhiteSpace(_settings.GpuUuid) ? gpus.Gpus.FirstOrDefault() : null);
+
+                // **覚えてある綴りが見つからない回は、同じ名前の板がちょうど 1 枚ならそれを採る**
+                // （実機で見つけた・2026-12-24）＝Radeon の「UUID」は PCI のバス番号から作られるので、
+                // 板を足す・外すだけで変わる。採った回は設定の綴りを書き直し、記録に 1 行残す。
+                if (gpuIndex is null && !string.IsNullOrWhiteSpace(_settings.GpuUuid)
+                    && GpuResolver.FindSameNamed(gpus.Gpus, _settings.GpuName) is { } sameNamed)
+                {
+                    resolvedGpu = sameNamed;
+                    gpuIndex = sameNamed.Index;
+                    _settings.GpuUuid = sameNamed.Uuid;
+                    _settings.GpuName = sameNamed.Name;
+                    _store.Save(_settings);
+                    Status.ApplySettings(_settings);
+                    Settings.SyncFromLive();
+                    Status.AppendLog(
+                        "グラフィックスの並びが変わったので、同じ名前の GPU（" + sameNamed.Name + "）を使います。");
+                }
 
                 if (gpuIndex is null && !string.IsNullOrWhiteSpace(_settings.GpuUuid))
                 {
@@ -609,6 +683,21 @@ public sealed class MainViewModel : ObservableObject
                     // 返っているのに保存した UUID が居ない＝別の個体を掴む危険がそこに在る。
                     // 裁定 52 と同じ流儀で「止まって告知」する。
                     if (gpus.Gpus.Count > 0)
+                    {
+                        FailBeforeStart(notFound);
+                        return false;
+                    }
+
+                    // **1 枚も数えられなかった回**（実機・2026-12-24＝外付けの RTX を外した）＝CUDA 用の一式は
+                    // GPU を 1 枚も見ないので、上の門を素通りして起こし、wrapper が「GPU を見られません」で落ちていた
+                    // （帯は別の動かし方を勧め、勧めに乗っても板の覚えが残って起きられなかった）。
+                    // Windows が知っている板の中に、覚えてある名前が無ければ「居なくなった」と決めて、ここで止める。
+                    var adapterNames = await Task.Run(
+                            static () => new Services.Gpu.DxgiGpuAdapters().Adapters()
+                                .Select(static a => a.Name).ToArray(),
+                            cancellationToken)
+                        .ConfigureAwait(true);
+                    if (GpuResolver.SavedBoardIsGone(adapterNames, _settings.GpuName))
                     {
                         FailBeforeStart(notFound);
                         return false;
@@ -663,7 +752,11 @@ public sealed class MainViewModel : ObservableObject
             gpuIndex,
             offlineHuggingFace: true,
             driverVersion: driverVersion,
-            installedVariants: VariantGate.DetectInstalled(_paths.LedgerDir));
+            installedVariants: VariantGate.DetectInstalled(_paths.LedgerDir),
+            extraEnvironment: ControlEnvironment(resolvedGpu));
+
+        AppServices.Control?.Tracker.NoteGpu(
+            resolvedGpu is null ? null : Services.Control.GpuCatalog.IdForUuid(resolvedGpu.Uuid));
 
         Status.AppendLog("起動：" + request.BaseAddress + "（変種 " + _settings.Variant + "）");
 
@@ -698,6 +791,26 @@ public sealed class MainViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 契約 ⑽＝子に渡す 2 つ（制御の口の番号・この起動で使う GPU の id）。
+    /// 口が開いていない・GPU が判らない回は、その鍵を載せない（wrapper は null と答える）。
+    /// </summary>
+    private static Dictionary<string, string> ControlEnvironment(GpuInfo? gpu)
+    {
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (AppServices.Control?.Port is int port)
+        {
+            env[ServerEnvironment.ControlPort] = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (gpu is not null)
+        {
+            env[ServerEnvironment.GpuId] = Services.Control.GpuCatalog.IdForUuid(gpu.Uuid);
+        }
+
+        return env;
+    }
+
+    /// <summary>
     /// <b>ドライバの下限に届かない変種は起こさず、取得へ連れて行く</b>（裁定 126 ⑽）。
     /// <para>
     /// <b>なぜ要るか</b>（実射・2026-09-10＝RTX 3090・ドライバ 537.58）＝v1.0.2 の頃に
@@ -725,8 +838,7 @@ public sealed class MainViewModel : ObservableObject
         }
 
         // 勧める先は**ウィザードが出す一覧と同じ物**から選ぶ（＝開いた先の初期値と食い違わない）。
-        var ledgerNames = ReleaseFlavors.LedgerNames(_paths.LedgerDir);
-        var choices = ReleaseFlavors.AvailableChoices(ReleaseFlavors.Detect(ledgerNames), ledgerNames);
+        var choices = AppServices.RuntimeChoices(_paths.LedgerDir);
         var recommended = VariantRecommendation.Recommend(
             choices, new DriverProbe(driverVersion, 1, Probed: true));
 
@@ -766,8 +878,7 @@ public sealed class MainViewModel : ObservableObject
     /// </summary>
     private string? RecommendedAlternative(string? driverVersion)
     {
-        var ledgerNames = ReleaseFlavors.LedgerNames(_paths.LedgerDir);
-        var choices = ReleaseFlavors.AvailableChoices(ReleaseFlavors.Detect(ledgerNames), ledgerNames);
+        var choices = AppServices.RuntimeChoices(_paths.LedgerDir);
         var recommended = VariantRecommendation.Recommend(
             choices, new DriverProbe(driverVersion, 1, Probed: true));
 
@@ -850,6 +961,10 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>停止＝ツリー kill（上限つき）。</summary>
     public async Task StopServerAsync()
     {
+        // 契約 ⑽＝画面から止めた回は「止まっている」（休止とは混ぜない）。口の頼み事の中から
+        // 呼ばれた回は、あちらが何もしない。
+        AppServices.Control?.Tracker.NoteLocalStop();
+
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -897,7 +1012,9 @@ public sealed class MainViewModel : ObservableObject
         // 本体が読み上げに使っている間は〔しゃべらせる〕を譲る（決裁 130 Q4）。
         // **同じ 2 秒の標本を配るだけ**＝新しい問い合わせは 1 本も足さない。
         // 標本が無い回（止まっている・口が無い）は偽＝押せない理由を残さない。
-        Try.HostBusy = status?.HostBusy == true;
+        // 休止へ向かう間・切り替えの間は譲りの札を立てない（その 1 件は待ってから止める物＝
+        // 黄色の「いま…使われています」が休止の失敗に見える・Astra の初見検分）。
+        Try.HostBusy = status?.HostBusy == true && !Status.IsControlBusy;
 
         // 帯の連携の 1 行も**同じ標本**から組む（§2-1c・是正・段 G・medium 2／9）。
         // **濾したあとの値を渡す**＝`Try.HostBusy` の setter が自分の射を引いてから返すので、

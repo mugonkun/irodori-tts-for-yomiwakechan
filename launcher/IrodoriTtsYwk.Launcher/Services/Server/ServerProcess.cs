@@ -1099,6 +1099,17 @@ public sealed class ServerProcess : IServerProcess
                     var sample = await SampleAsync(request.BaseAddress, token).ConfigureAwait(false);
                     _machine.ApplyReadiness(
                         sample.Reachable, sample.Loaded, sample.WarmupRunning, sample.RuntimeError);
+
+                    // **載らなくなった個体を、口を開けたまま残さない**（両対応版・2026-12-24）。
+                    // 見張りの中で Failed へ落ちるのは「読込の失敗が標本で届いた」回だけで、その個体は
+                    // 生きたまま 503 を返し続ける。読み分けちゃん2 は 503 を「混んでいるだけ」と読むので、
+                    // その間の担当のコメントは読まれず、代わりの声にも回らない。子を落として口を閉じれば
+                    // 「つながらない」になり、あちらの代わりの声の路に乗る。理由 1 行は状態機械に残る。
+                    if (_machine.State is ServerState.Failed)
+                    {
+                        KillOrphan(process);
+                        return;
+                    }
                 }
             },
             token);
@@ -1215,14 +1226,26 @@ public static class ServerLaunchPlan
         int? gpuIndex,
         bool offlineHuggingFace = true,
         string? driverVersion = null,
-        IReadOnlyList<string>? installedVariants = null)
+        IReadOnlyList<string>? installedVariants = null,
+        IReadOnlyDictionary<string, string>? extraEnvironment = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentException.ThrowIfNullOrWhiteSpace(pythonExe);
 
-        IReadOnlyDictionary<string, string> env =
-            ServerEnvironment.Build(settings, paths, gpuIndex, offlineHuggingFace);
+        var built = new Dictionary<string, string>(
+            ServerEnvironment.Build(settings, paths, gpuIndex, offlineHuggingFace), StringComparer.Ordinal);
+
+        // 契約 ⑽＝制御の口の番号と GPU の id（wrapper は `/ywk/status` に写すだけ）。
+        if (extraEnvironment is not null)
+        {
+            foreach (var pair in extraEnvironment)
+            {
+                built[pair.Key] = pair.Value;
+            }
+        }
+
+        IReadOnlyDictionary<string, string> env = built;
 
         return new ServerStartRequest(
             pythonExe,

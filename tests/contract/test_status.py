@@ -122,7 +122,8 @@ def test_status_declares_no_request_in_flight_when_idle(client):
     古い wrapper に当たった新しいランチャは欄が無いのを 0 と読む（両方向で互換）。
     """
     payload = client.get("/ywk/status").json()
-    assert payload["requests"] == {"in_flight": 0}
+    # ``quiesced`` は契約 ⑽ 10-4 で足した欄（既定は偽）＝釘は tests/contract/test_quiesce.py。
+    assert payload["requests"] == {"in_flight": 0, "quiesced": False}
     assert isinstance(payload["requests"]["in_flight"], int)
     assert not isinstance(payload["requests"]["in_flight"], bool)
 
@@ -160,3 +161,36 @@ def test_status_comes_back_to_zero_and_release_is_idempotent(client, ywk):
     holder.release()
     assert ywk.pending_real_requests() == 0
     assert client.get("/ywk/status").json()["requests"]["in_flight"] == 0
+
+
+# ---- 契約 ⑽: the launcher's control endpoint, as this process repeats it ----
+
+
+def test_status_says_no_control_port_when_the_launcher_passed_none(client, monkeypatch):
+    """題目＝`18089を掴めなければcontrolportはnull`（欄は在る・値が null）."""
+    monkeypatch.delenv("YWK_CONTROL_PORT", raising=False)
+    payload = client.get("/ywk/status").json()
+    assert payload["control"] == {"port": None}
+
+
+def test_status_repeats_the_control_port_and_the_gpu_id(client, monkeypatch):
+    """題目＝`ywkstatusにcontrolとdeviceidが載る`."""
+    monkeypatch.setenv("YWK_CONTROL_PORT", "18089")
+    monkeypatch.setenv("YWK_GPU_ID", "gpu-0123abcd")
+    payload = client.get("/ywk/status").json()
+    assert payload["control"] == {"port": 18089}
+    assert payload["device"]["id"] == "gpu-0123abcd"
+
+
+def test_status_drops_a_control_port_that_is_not_a_port(client, monkeypatch):
+    for bad in ("", "abc", "0", "70000", "-1", "18089x"):
+        monkeypatch.setenv("YWK_CONTROL_PORT", bad)
+        assert client.get("/ywk/status").json()["control"] == {"port": None}, bad
+
+
+def test_status_drops_a_gpu_id_that_is_not_one_line(client, monkeypatch):
+    monkeypatch.delenv("YWK_GPU_ID", raising=False)
+    assert client.get("/ywk/status").json()["device"]["id"] is None
+    for bad in ("", "   ", "a\nb", "x" * 129):
+        monkeypatch.setenv("YWK_GPU_ID", bad)
+        assert client.get("/ywk/status").json()["device"]["id"] is None, repr(bad)

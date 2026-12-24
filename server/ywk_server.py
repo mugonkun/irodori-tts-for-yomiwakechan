@@ -80,7 +80,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-YWK_VERSION = "2.0.12"
+YWK_VERSION = "2.1.0"
 UPSTREAM_IRODORI_TTS = "8224daf"
 UPSTREAM_SERVER = "841fb7c"
 
@@ -187,6 +187,34 @@ def parent_pid_from_env() -> int | None:
         return None
     pid = int(raw)
     return pid if pid > 0 else None
+
+
+def control_port_from_env() -> int | None:
+    """契約 ⑽: the port the launcher's control endpoint really opened.
+
+    The launcher owns that endpoint (18089); this process only repeats what it
+    was told in ``YWK_CONTROL_PORT``.  Unset, empty or not a port -> ``None``,
+    which the app reads as "this build has the control endpoint but it is not
+    open this run".  An instance without the field at all is an older build.
+    """
+    raw = (os.environ.get("YWK_CONTROL_PORT") or "").strip()
+    if not raw.isdigit():
+        return None
+    port = int(raw)
+    return port if 0 < port < 65536 else None
+
+
+def gpu_id_from_env() -> str | None:
+    """契約 ⑽ 10-3: the launcher's id for the GPU it started this process on.
+
+    Opaque here: the launcher builds it, the app hands it back to the launcher.
+    Bounded and single-line so an odd environment cannot put a path or a page
+    of text into ``/ywk/status``.
+    """
+    raw = (os.environ.get("YWK_GPU_ID") or "").strip()
+    if not raw or len(raw) > 128 or any(ord(ch) < 0x20 for ch in raw):
+        return None
+    return raw
 
 
 def _exit_because_parent_is_gone(pid: int) -> None:
@@ -404,6 +432,16 @@ def apply_variant_defaults() -> dict[str, str]:
     ):
         device = str(os.environ.get(device_env, "auto")).strip().lower()
         precision = str(os.environ.get(precision_env, "")).strip().lower()
+        if (
+            role == "model"
+            and precision in _FP32_SPELLINGS
+            and str(os.environ.get("YWK_ROCM_FP32_MODEL", "")).strip() == "1"
+            and str(os.environ.get("IRODORI_CODEC_DEVICE", "auto")).strip().lower() == "cpu"
+        ):
+            # The older Radeon generations (RX 6000 / RX 5700, experimental): the model runs in
+            # fp32 because bf16 is reported to crash there, and the decode -- the part whose fp32
+            # path measured 11x slower on gfx1151 -- sits on the CPU, so that path is never taken.
+            continue
         if precision in _FP32_SPELLINGS and device != "cpu":
             _die(
                 f"{precision_env}={precision} is not supported on variant "
@@ -1528,6 +1566,15 @@ async def ywk_create_speech(request: Request):  # noqa: ANN201
     body iterator's ``finally`` instead (client disconnect closes the generator,
     so that path releases too).  Non-SSE still releases at the handler's exit.
     """
+    if is_quiesced():
+        # Not counted as in flight and not a synthesis failure: nothing ran.
+        return ywk_error(
+            QUIESCED_MESSAGE,
+            status_code=503,
+            code="ywk_runtime_unavailable",
+            error_type="server_error",
+        )
+
     tracker = _real_request_in_flight()
     tracker.__enter__()
     try:
@@ -2546,7 +2593,13 @@ def ywk_status() -> dict[str, Any]:
             actual=actual,
             precision=precision,
             **_cuda_device_info(device_obj),
+            # 契約 ⑽ 10-3: the same id ``GET /ywk/gpus`` lists (an echo of what
+            # the launcher passed; ``None`` when it passed nothing).
+            id=gpu_id_from_env(),
         ),
+        # 契約 ⑽: where the launcher's control endpoint is.  Adding the field
+        # keeps ``schema`` (契約 ⑻); its absence is how an older build is told.
+        "control": {"port": control_port_from_env()},
         "torch": {
             "version": torch.__version__,
             "cuda": getattr(torch.version, "cuda", None),
@@ -2575,7 +2628,7 @@ def ywk_status() -> dict[str, Any]:
         # ``warmup``／``precompute`` と揃えるため＝top-level の ``in_flight`` では
         # 読み手が「何の in flight か」を取り違える。**欄の追加は schema を上げない**
         # （契約 ⑻）。整数 1 つなので絶対パスも秘密も載らない。
-        "requests": {"in_flight": pending_real_requests()},
+        "requests": {"in_flight": pending_real_requests(), "quiesced": is_quiesced()},
         # 2026-12-23: 「生きているが合成が壊れている」の申告（5c）。**欄の追加は
         # schema を上げない**（契約 ⑻）・``runtime.error`` の意味は動かさない。
         "synthesis": synthesis_snapshot(),
@@ -2666,6 +2719,58 @@ class _SlotBusy(Exception):
 
 def pending_real_requests() -> int:
     return _pending_real_requests
+
+
+# --------------------------------------------------------------------------
+# 7a. "no more requests" (契約 ⑽ 10-4 の draining)
+#
+# Before the launcher takes this process down (休止・GPU の切り替え) it waits for
+# the synthesis that is already running.  Without a word from the launcher the
+# app keeps sending new ones into that wait: the count never reaches zero, the
+# wait runs to its limit, and whatever is running at the end is cut off.  So the
+# launcher says "no more" first, and from then on a new request is refused at
+# once with the same 503 the app already reads as "busy, not broken".  The flag
+# is one-way in practice -- the process is about to be killed -- but ``DELETE``
+# puts it back, for a launcher that changed its mind.
+# --------------------------------------------------------------------------
+
+_quiesced = False
+
+QUIESCED_MESSAGE = "休止か GPU の切り替えの準備をしています。新しい読み上げは受け付けていません。"
+
+
+def is_quiesced() -> bool:
+    return _quiesced
+
+
+def set_quiesced(value: bool) -> None:
+    global _quiesced
+    _quiesced = bool(value)
+
+
+def _quiesce_answer(request: Request, value: bool):  # noqa: ANN202
+    # Same guard as the intake route (⑷ 4-5): a browser page must not be able
+    # to silence the reader by posting here.
+    for header in ("origin", "referer"):
+        if (request.headers.get(header) or "").strip():
+            return ywk_error(
+                "this port does not accept browser-originated writes",
+                status_code=403,
+                code="ywk_browser_origin",
+            )
+    set_quiesced(value)
+    return {"quiesced": is_quiesced(), "in_flight": pending_real_requests()}
+
+
+@app.post("/ywk/quiesce")
+def ywk_quiesce(request: Request):  # noqa: ANN201
+    """ランチャの口。本体は叩かない（契約 ⑽ 10-4）."""
+    return _quiesce_answer(request, True)
+
+
+@app.delete("/ywk/quiesce")
+def ywk_unquiesce(request: Request):  # noqa: ANN201
+    return _quiesce_answer(request, False)
 
 
 class _real_request_in_flight:  # noqa: N801 -- a context manager used as a verb
@@ -2858,7 +2963,11 @@ def _warmup_run_shots(run_id: str, shots: list[dict[str, Any]], text: str) -> No
         try:
             _fire_warmup_shot(shot, text)
         except Exception as exc:  # noqa: BLE001 -- a warmup must not kill the server
-            message = scrub_text(f"{type(exc).__name__}: {exc}")
+            # The audio check's line starts with its marker, bare: the launcher
+            # reads the first word, and a type name in front would hide it.
+            message = scrub_text(
+                str(exc) if isinstance(exc, WarmupAudioBroken) else f"{type(exc).__name__}: {exc}"
+            )
             logger.warning(
                 "warmup shot %d/%d failed: kind=%s key=%s error=%s",
                 index,
@@ -2900,6 +3009,55 @@ def _warmup_run_shots(run_id: str, shots: list[dict[str, Any]], text: str) -> No
     _finish_warmup(run_id, "done", None)
 
 
+#: Prefix of the reason line when a warmup shot ran but the audio it produced
+#: cannot be speech.  The launcher keys its red band on this marker.
+AUDIO_CHECK_MARKER = "ywk_audio_check"
+
+#: Anything quieter than this at its loudest sample is silence.  Real speech
+#: peaks four or five orders of magnitude above it; exact zeros are what a GPU
+#: that silently computes nothing hands back.
+_AUDIO_CHECK_MIN_PEAK = 1e-6
+
+
+class WarmupAudioBroken(RuntimeError):
+    """A shot returned without an exception, and the audio is not speech."""
+
+
+def warmup_audio_check_enabled() -> bool:
+    """On unless ``YWK_WARMUP_AUDIO_CHECK`` says ``0`` / ``false`` / ``off``."""
+    raw = (os.environ.get("YWK_WARMUP_AUDIO_CHECK") or "").strip().lower()
+    return raw not in {"0", "false", "off", "no"}
+
+
+def audio_fault(audio: Any) -> str | None:
+    """Why ``audio`` cannot be speech, or ``None`` when it looks like sound.
+
+    Why this exists (司令官の裁定 2026-12-24: RX 7000／9000 を試作として載せる).
+    A GPU generation nobody has run this on can fail without raising: reports
+    from other people's machines describe ROCm builds that return a matrix of
+    zeros, or NaN, with ``torch.cuda.is_available()`` true and no exception.
+    The app only checks that a wav came back and has a length, so such a GPU
+    would read every comment as silence and look healthy.  The warmup is the
+    one synthesis that runs before any listener hears anything -- so it is
+    where the result is looked at.  Two questions only: is every sample a
+    finite number, and is there any signal at all.  Nothing about quality.
+    """
+    try:
+        import torch  # noqa: PLC0415
+
+        tensor = audio if isinstance(audio, torch.Tensor) else torch.as_tensor(audio)
+        if tensor.numel() == 0:
+            return "出た音が空でした"
+        tensor = tensor.detach().to(dtype=torch.float32, device="cpu")
+        if not bool(torch.isfinite(tensor).all()):
+            return "出た音に、数ではない値が混じっていました"
+        if float(tensor.abs().max()) < _AUDIO_CHECK_MIN_PEAK:
+            return "出た音が無音でした"
+    except Exception:  # noqa: BLE001 -- a check that cannot run must not fail the warmup
+        return None
+    return None
+
+
 def _fire_warmup_shot(shot: dict[str, Any], text: str) -> None:
     """One shot down the upstream's own path.  The audio is discarded."""
     body: dict[str, Any] = {"model": str(upstream.settings.model_name), "input": text}
@@ -2937,9 +3095,15 @@ def _fire_warmup_shot(shot: dict[str, Any], text: str) -> None:
             _wait_until_quiet(WARMUP_QUIET_WAIT_S, cancel=_warmup_cancel)
             continue
         try:
-            upstream._synthesize_once(runtime, sampling_request)
+            result = upstream._synthesize_once(runtime, sampling_request)
         finally:
             _release_upstream_slot(semaphore)
+        if warmup_audio_check_enabled():
+            fault = audio_fault(getattr(result, "audio", None)) if result is not None else None
+            if fault is not None:
+                raise WarmupAudioBroken(
+                    f"{AUDIO_CHECK_MARKER}: {fault}（この GPU では、正しく計算できていない恐れがあります）"
+                )
         return
     raise RuntimeError(f"synthesis slot was busy for {_WARMUP_SLOT_ATTEMPTS} attempts: {last_error}")
 

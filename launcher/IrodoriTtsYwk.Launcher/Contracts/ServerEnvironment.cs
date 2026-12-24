@@ -38,6 +38,36 @@ public static class ServerEnvironment
     public const string Host = "IRODORI_HOST";
     public const string Port = "IRODORI_PORT";
     public const string Variant = "YWK_VARIANT";
+
+    /// <summary>Radeon 用の実行系に、見せる板を絞る（HIP の番号）。</summary>
+    public const string HipVisibleDevices = "HIP_VISIBLE_DEVICES";
+
+    /// <summary>
+    /// 音声の復号（コーデック）を CPU に置く動かし方か（<b>純関数</b>）＝試作の世代の Radeon。
+    /// </summary>
+    public static bool CodecOnCpu(string? variant) => RadeonGenerations.IsExperimental(variant);
+
+    /// <summary>
+    /// wrapper への合図＝Radeon 用でも、モデルだけ fp32 を許す（復号が CPU の回に限る）。
+    /// </summary>
+    public const string RocmFp32Model = "YWK_ROCM_FP32_MODEL";
+
+    /// <summary>
+    /// モデルを fp32 で動かす世代か（<b>純関数</b>）＝旧世代の試作（RX 6000／RX 5700）。
+    /// <para>
+    /// Radeon 用は bf16 に固定してきた（8060S で fp32 が 11 倍遅かった＝遅さの元は GPU での復号）。
+    /// 旧世代は、bf16 が「使える」と答えるのに落ちた、という他の方の報告が複数在る。
+    /// 試作の世代は復号を CPU に置くので、fp32 の遅さの元（GPU での復号）は通らない。
+    /// どちらも旧世代の実機では確かめていない。
+    /// </para>
+    /// </summary>
+    public static bool ModelInFp32(string? variant) => RadeonGenerations.IsLegacy(variant);
+
+    /// <summary>契約 ⑽＝ランチャが実際に開いた制御の口の番号（開けなかった回は載せない）。</summary>
+    public const string ControlPort = "YWK_CONTROL_PORT";
+
+    /// <summary>契約 ⑽ 10-3＝この起動で使う GPU の id（一覧と同じ綴り・判らない回は載せない）。</summary>
+    public const string GpuId = "YWK_GPU_ID";
     public const string DataDir = "YWK_DATA_DIR";
     public const string WarmupOnStart = "YWK_WARMUP_ON_START";
     public const string WarmupStages = "YWK_WARMUP_STAGES";
@@ -155,7 +185,30 @@ public static class ServerEnvironment
         ArgumentNullException.ThrowIfNull(paths);
 
         var variant = settings.Variant;
-        var device = DeviceString(variant, gpuIndex);
+
+        // **Radeon 用は、選んだ板だけを子に見せる**（両対応版・2026-12-24）＝内蔵の Radeon と外付けの Radeon が
+        // 両方在る機体で、使わない方の板が見えているだけで初期化が失敗した、という他人の機体の報告が複数在る。
+        // `HIP_VISIBLE_DEVICES` に板の番号を渡すと、子からはその 1 枚だけが 0 番として見える
+        // （この機体の Radeon 8060S で、=0 は今までどおり・=1 は 0 枚になる事を確かめた）。
+        // だから device は必ず cuda:0。板が 1 枚の機体では、今までと同じ物が同じ番号で載る。
+        var hideOthers = RuntimeVariants.IsRocm(variant) && gpuIndex is int;
+        var device = hideOthers ? DeviceString(variant, 0) : DeviceString(variant, gpuIndex);
+
+        // **試作の世代（RX 7000／9000）は、音声の復号を CPU に置く**（司令塔の判断 2026-12-24）＝
+        // GPU に置いて、画面が数秒おきに真っ暗になった・ドライバが時間切れになった、という報告が在る。
+        // 配信中に起きると事故になるので、確かめるまでは安全側に置く。確かめた世代（8060S）と RTX は今のまま。
+        // 開発の確かめ用＝env `YWK_LAUNCHER_CODEC_CPU=1` で、確かめた世代でも同じ置き方を試せる
+        // （試作の世代の板が手元に無いので、「復号だけ CPU」の組み合わせそのものは 8060S で確かめる）。
+        // 開発の確かめ用＝env `YWK_LAUNCHER_LEGACY_RADEON=1` で、確かめた世代でも旧世代と同じ動かし方
+        // （モデル fp32・復号 CPU）を試せる。
+        var legacyTrial = RuntimeVariants.IsRocm(variant)
+                          && System.Environment.GetEnvironmentVariable("YWK_LAUNCHER_LEGACY_RADEON") == "1";
+        var fp32Model = ModelInFp32(variant) || legacyTrial;
+        var codecDevice = CodecOnCpu(variant) || legacyTrial
+                          || (RuntimeVariants.UsesGpu(variant)
+                              && System.Environment.GetEnvironmentVariable("YWK_LAUNCHER_CODEC_CPU") == "1")
+            ? "cpu"
+            : device;
 
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -164,7 +217,7 @@ public static class ServerEnvironment
 
             // 1 プロセス 1 デバイス。model と codec の 2 本に同時に載せる（受け入れ条件 D-2）。
             [ModelDevice] = device,
-            [CodecDevice] = device,
+            [CodecDevice] = codecDevice,
 
             [Variant] = RuntimeVariants.ServerLabel(variant),
             [DataDir] = paths.DataDir,
@@ -182,6 +235,11 @@ public static class ServerEnvironment
             ["PYTHONUNBUFFERED"] = "1",
             ["PYTHONIOENCODING"] = "utf-8",
         };
+
+        if (hideOthers)
+        {
+            env[HipVisibleDevices] = gpuIndex!.Value.ToString(CultureInfo.InvariantCulture);
+        }
 
         // GPU を使う変種は index の並べ方を明示する（nvidia-smi の PCI バス順に揃える）。
         // CPU 変種には要らない（device を数えない）。
@@ -240,6 +298,13 @@ public static class ServerEnvironment
         {
             env[ModelPrecision] = precision;
             env[CodecPrecision] = precision;
+        }
+
+        // 旧世代の試作（RX 6000／RX 5700）＝モデルだけ fp32。復号は CPU（上）なので精度は載せない。
+        if (fp32Model)
+        {
+            env[ModelPrecision] = "fp32";
+            env[RocmFp32Model] = "1";
         }
 
         // 起動時暖機。ランチャは原則 POST /ywk/warmup を明示で叩くが（契約 ⑺ 7-2）、

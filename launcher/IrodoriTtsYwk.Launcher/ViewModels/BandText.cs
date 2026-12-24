@@ -62,6 +62,9 @@ public enum BandActionKind
     /// 連れて行くだけで、決めるのは利用者である。
     /// </summary>
     OpenSmartAppControl,
+
+    /// <summary>休止からの再開（両対応版・2026-12-24）＝1 押しで読み上げの用意を始める。</summary>
+    Wake,
 }
 
 /// <summary>
@@ -123,6 +126,7 @@ public sealed record BandContext(
     bool RuntimeLoaded = false,
     bool UserStopped = false,
     bool AutoStartDisabled = false,
+    bool HeldAfterFailure = false,
     string? DriverVersion = null,
     string? Variant = null,
     string? AlternativeVariant = null,
@@ -133,7 +137,10 @@ public sealed record BandContext(
     bool FirstRunPending = false,
     int? ElapsedSeconds = null,
     bool SmartAppControlBlocked = false,
-    SmartAppControlState SmartAppControl = SmartAppControlState.Off);
+    SmartAppControlState SmartAppControl = SmartAppControlState.Off,
+    string? ControlState = null,
+    bool Resuming = false,
+    bool AudioBroken = false);
 
 /// <summary>帯の 1 行（丸・ひとこと・理由 1 行・1 手）。</summary>
 /// <param name="Severity">丸の色。</param>
@@ -211,10 +218,59 @@ public static class BandText
             : Preparing;
 
     /// <summary>発話待機中（緑・旧「使えます」＝司令官の指示 2026-09-13）。</summary>
-    public const string Ready = "発話待機中";
+    // ---- 休止と再開・GPU の切り替え（両対応版・司令官の裁定 2026-12-24） ----
+    // 言葉は「休止」「再開」（詳しく書く所は「休止（VRAM を解放）」「再開（VRAM を確保）」）。
+
+    // 並び（司令官の裁定 2026-12-24 夜）＝使えます／休止の処理中…（経過 N 秒）／休止中／再開の準備中…（経過 N 秒）。
+    // 「休止しています…」と「休止中」は近すぎて見分けにくい（Astra の初見検分）ので、向かっている間は
+    // 「処理中」と言う。
+
+    /// <summary>休止へ向かっている間（数秒）。秒は <see cref="WithSeconds"/> が添える。</summary>
+    public const string Suspending = "休止の処理中…";
+
+    /// <summary>休止中。</summary>
+    public const string Sleeping = "休止中";
+
+    /// <summary>
+    /// 休止中の理由 1 行（休止中ずっと出る）＝何が起きていて、読み上げがどうなり、戻すのにどれだけ掛かるか。
+    /// <b>読み分けちゃん2 を使っていない人にも当てはまる字</b>にする（「使っているときは」を前に置く）。
+    /// 「解放しました」とは言い切らない＝休止中と答えた瞬間に返り切っているかは測っていない。
+    /// </summary>
+    public const string SleepingWhy =
+        "GPU のメモリを空けています。読み分けちゃん2 で使っているときは、十数秒ほどで代わりの声に切り替わります。"
+        + "再開には 30 秒〜1 分かかります。";
+
+    /// <summary>再開の間の名乗り。</summary>
+    public const string Resuming = "再開の準備中…";
+
+    /// <summary>再開の間の理由 1 行（「初めてのとき…数分」は、初めての起動の文＝ここでは出さない）。</summary>
+    public const string ResumingWhy = "声を読み込んでいます。再開には 30 秒〜1 分ほどかかります。";
+
+    /// <summary>GPU を切り替えている間。</summary>
+    public const string Switching = "GPU を切り替えています…";
+
+    /// <summary>準備の読み上げで出た音が、音ではなかった回の名乗り。</summary>
+    public const string AudioBrokenHeadline = "この GPU では、声を正しく作れていません。";
+
+    /// <summary>その理由と、次にする事。</summary>
+    public const string AudioBrokenWhy =
+        "準備のための読み上げで出た音が、無音か、こわれていました。設定の「使う GPU」で別の GPU に切り替えるか、"
+        + "〔結果の知らせ方〕で知らせてください。";
+
+    /// <summary>その 1 手。</summary>
+    public const string AudioBrokenAction = "設定を開く";
+
+    /// <summary>名乗りに経過の秒を添える（<c>休止の処理中…（経過 3 秒）</c>）。秒が無ければそのまま。</summary>
+    public static string WithSeconds(string headline, int? seconds) =>
+        seconds is int value && value >= 0
+            ? headline + "（経過 " + value.ToString(CultureInfo.InvariantCulture) + PreparingSecondsTail
+            : headline;
+
+    /// <summary>使えます（緑）。司令官の裁定 2026-12-24 夜＝「発話待機中」から戻した。</summary>
+    public const string Ready = "使えます";
 
     /// <summary>発話待機中（声を先に用意している間）。</summary>
-    public const string ReadyWarming = "発話待機中（声を準備しています）";
+    public const string ReadyWarming = "使えます（声を準備しています）";
 
     /// <summary>利用者が止めた（灰）。</summary>
     public const string StoppedByUser = "止まっています";
@@ -241,6 +297,14 @@ public static class BandText
     /// 〔はじめの準備をやり直す〕の 3 釦しか無いので、そこを指すとこの 1 行が在る理由
     /// （行き止まりにしない）が丸ごと消える。
     /// </remarks>
+    /// <summary>試作の板で前回起こせなかった回の 1 行（自動では起こさない理由と、次の手）。</summary>
+    public const string HeldAfterFailureHint =
+        "前回、この GPU（試作）では読み上げの用意ができませんでした。自動では始めません。"
+        + "もう一度試すか、「設定」の「使う GPU」で別の GPU を選んでください。";
+
+    /// <summary>選んである板が居ない回の釦（設定の「使う GPU」を開く）。</summary>
+    public const string GpuReselectButton = "使う GPU を選び直す";
+
     public const string AutoStartOffHint =
         "アプリを開いても自動で準備しない設定になっています。（設定 の「"
         + UiStrings.SettingsAutoStart + "」で変えられます）";
@@ -329,9 +393,58 @@ public static class BandText
                 BandActionKind.Restart);
         }
 
+        // **休止と切り替えは、子の状態より先に名乗る**（両対応版）＝その間、子は止まって起き直すので、
+        // 子の状態だけを見ると「止まっています」「準備しています…」と、頼んだ事と違う字が出る。
+        // 向かっている間は 1 手を出さない（処理中は押せない）。休止中は〔再開〕の 1 押しだけを出す。
+        switch (facts.ControlState)
+        {
+            case Services.Control.ControlContract.StateSuspending:
+                return new BandLine(
+                    BandSeverity.Neutral, WithSeconds(Suspending, facts.ElapsedSeconds), null, null,
+                    BandActionKind.None);
+
+            case Services.Control.ControlContract.StateSwitching:
+                return new BandLine(
+                    BandSeverity.Neutral, WithSeconds(Switching, facts.ElapsedSeconds), null, null,
+                    BandActionKind.None);
+
+            // 再開を押した直後＝子をまだ起こしていない数秒（GPU を数えている間）。ここが無いと、
+            // 押した直後の帯が「止まっています」＋〔もう一度動かす〕に戻って見える。
+            case Services.Control.ControlContract.StateLoading when state is ServerState.Stopped:
+                return facts.Resuming
+                    ? new BandLine(
+                        BandSeverity.Neutral, WithSeconds(Resuming, facts.ElapsedSeconds), ResumingWhy, null,
+                        BandActionKind.None)
+                    : new BandLine(
+                        BandSeverity.Neutral, PreparingWith(facts.ElapsedSeconds), null, null,
+                        BandActionKind.None);
+
+            case Services.Control.ControlContract.StateSleeping when state is ServerState.Stopped:
+                return new BandLine(
+                    BandSeverity.Neutral, Sleeping, SleepingWhy, UiStrings.WakeButton, BandActionKind.Wake);
+        }
+
         if (state is ServerState.Failed)
         {
             return Explain(reason, facts);
+        }
+
+        // **準備の読み上げで出た音が、音ではなかった**（無音・数ではない値）＝例外は出ていないので、
+        // 子は「使える」と名乗っている。そのまま緑にすると、コメントが全部無音で読まれる。
+        // 試作の世代の Radeon で起き得る（他人の機体の報告＝計算が黙って 0 になる）。
+        if (facts.AudioBroken && state is ServerState.Ready or ServerState.Warming && facts.AudioBroken)
+        {
+            return new BandLine(
+                BandSeverity.Bad, AudioBrokenHeadline, AudioBrokenWhy, AudioBrokenAction,
+                BandActionKind.OpenSettings);
+        }
+
+        // 再開の間は、初めての起動とは別の字で名乗る（声を読み込んでいる最中まで）。
+        if (facts.Resuming && state is ServerState.Starting or ServerState.Listening && facts.Resuming)
+        {
+            return new BandLine(
+                BandSeverity.Neutral, WithSeconds(Resuming, facts.ElapsedSeconds), ResumingWhy, null,
+                BandActionKind.None);
         }
 
         return state switch
@@ -362,6 +475,13 @@ public static class BandText
                 NotPreparedYetWhy,
                 UiStrings.StatusAcquireButton,
                 BandActionKind.FirstRun),
+            // 試作の板で前回起こせなかった＝開いても自動では起こさず、押すのを待つ。
+            ServerState.Stopped when facts.HeldAfterFailure && !facts.UserStopped => new BandLine(
+                BandSeverity.Neutral,
+                StoppedByUser,
+                HeldAfterFailureHint,
+                "もう一度試す",
+                BandActionKind.Start),
             ServerState.Stopped when facts.UserStopped || facts.AutoStartDisabled => new BandLine(
                 BandSeverity.Neutral,
                 StoppedByUser,
@@ -386,9 +506,11 @@ public static class BandText
     /// <param name="hostSeen">この起動で 1 度でも本体から呼ばれたか。</param>
     /// <param name="hostBusy">いま本体の読み上げが走っているか。</param>
     public static string HostLine(
-        ServerState state, bool hostFieldPresent, bool hostSeen, bool hostBusy)
+        ServerState state, bool hostFieldPresent, bool hostSeen, bool hostBusy, bool controlBusy = false)
     {
-        if (state is not (ServerState.Ready or ServerState.Warming))
+        // 休止へ向かう間・切り替えの間は出さない＝「いま…使われています」が休止の失敗に見える
+        // （Astra の初見検分）。その間に走っている 1 件は、待ってから止める物である。
+        if (controlBusy || state is not (ServerState.Ready or ServerState.Warming))
         {
             return string.Empty;
         }
@@ -430,10 +552,11 @@ public static class BandText
         {
             var name = string.IsNullOrWhiteSpace(ctx.GpuName) ? null : ctx.GpuName!.Trim();
             return Fail(
-                "前に使っていたグラフィックスが見つかりません。",
-                "設定に覚えてある GPU" + (name is null ? string.Empty : "（" + name + "）")
-                    + "が、いまこのパソコンに見当たりません（差し替えたときに起きます）。",
-                "使うグラフィックスを選び直す",
+                "選んである GPU が見つかりません。",
+                (name is null ? "前に使っていた GPU" : "「" + name + "」")
+                    + "が、いまこのパソコンに見当たりません（外した・差し替えたときに起きます）。"
+                    + "「設定」の「使う GPU」で、使う GPU を選び直してください。",
+                GpuReselectButton,
                 BandActionKind.OpenSettings);
         }
 
@@ -713,6 +836,7 @@ public static class BandText
         RuntimeVariants.Cu126 => "CUDA 12.6",
         RuntimeVariants.RocmGfx1151 => "ROCm",
         RuntimeVariants.Cpu => "CPU",
+        var other when RuntimeVariants.IsRocm(other) => "ROCm",
         _ => "いまの動かし方",
     };
 }

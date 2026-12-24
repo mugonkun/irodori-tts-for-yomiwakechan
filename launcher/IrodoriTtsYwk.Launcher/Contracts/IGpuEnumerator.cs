@@ -65,7 +65,18 @@ public sealed record GpuInfo(
 
 /// <param name="PythonExe">torch 経路で使う変種の python（無ければ nvidia-smi だけ試す）。</param>
 /// <param name="Timeout">列挙の期限（受け入れ条件 D-2＝≤ 5 s）。</param>
-public sealed record GpuEnumerationRequest(string? PythonExe, TimeSpan Timeout);
+public sealed record GpuEnumerationRequest(string? PythonExe, TimeSpan Timeout)
+{
+    /// <summary>
+    /// <b><c>nvidia-smi</c> を飛ばして、その実行系の torch にだけ聞く</b>（両対応版・2026-12-24）。
+    /// <para>
+    /// RTX と Radeon が同じ機体に居ると、<c>nvidia-smi</c> は Radeon の実行系のための問いにも
+    /// <b>RTX の一覧</b>で答えてしまう＝その番号で ROCm の子を起こすと、別の板を掴むか範囲外で落ちる。
+    /// Radeon（ROCm）の実行系について聞く呼び手は、ここを真にする。
+    /// </para>
+    /// </summary>
+    public bool SkipNvidiaSmi { get; init; }
+}
 
 /// <param name="Gpus">見つかった GPU（index 昇順）。</param>
 /// <param name="Source">実際に使った路。</param>
@@ -118,6 +129,47 @@ public static class GpuResolver
         return gpus.FirstOrDefault(g => NormalizeUuid(g.Uuid) == want);
     }
 
+    /// <summary>
+    /// 保存した UUID が見つからない回の<b>控えの探し方</b>＝<b>同じ名前の板がちょうど 1 枚</b>なら、それを同じ板と読む。
+    /// <para>
+    /// <b>なぜ要るか</b>（実機で見つけた・2026-12-24・Radeon 8060S に RTX 3090 を足した回）＝Radeon（ROCm）の
+    /// 「UUID」は板に固有の番号ではなく、<b>PCI のバス番号から作られた綴り</b>である（バス 197 の時は
+    /// <c>30303030-3031-3937-…</c>・板を 1 枚足してバスが 198 に動くと <c>…-3938-…</c>）。板を足す・外すだけで
+    /// 綴りが変わり、「前に使っていたグラフィックスが見つかりません」で起動が止まった。
+    /// </para>
+    /// <para>
+    /// 同じ名前の板が 2 枚以上在る回・名前を覚えていない回は<b>当てない</b>（null）＝別の板を黙って掴まない
+    /// （是正・2026-09-05 の掟はそのまま）。
+    /// </para>
+    /// </summary>
+    public static GpuInfo? FindSameNamed(IReadOnlyList<GpuInfo> gpus, string? savedName)
+    {
+        ArgumentNullException.ThrowIfNull(gpus);
+        if (string.IsNullOrWhiteSpace(savedName))
+        {
+            return null;
+        }
+
+        var wanted = savedName.Trim();
+        GpuInfo? found = null;
+        foreach (var gpu in gpus)
+        {
+            if (!string.Equals(gpu.Name?.Trim(), wanted, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (found is not null)
+            {
+                return null; // 同じ名前が 2 枚＝どちらか決められない
+            }
+
+            found = gpu;
+        }
+
+        return found;
+    }
+
     /// <summary><c>cuda:N</c> の N。見つからなければ null＝「前回の GPU が見つからない」。</summary>
     public static int? ResolveIndex(IReadOnlyList<GpuInfo> gpus, string? uuid) =>
         Find(gpus, uuid)?.Index;
@@ -150,6 +202,27 @@ public static class GpuResolver
     }
 
     /// <summary>見つからないときに UI へ出す 1 行（設計書 §3）。</summary>
+    /// <summary>
+    /// <b>覚えてある板が、このパソコンから居なくなったか</b>（<b>純関数</b>）。
+    /// <para>
+    /// 動かすための一式に GPU を数えさせて 1 枚も返らなかった回に使う（外付けの RTX を外した機体で、
+    /// CUDA 用の一式は GPU を 1 枚も見ない＝実機・2026-12-24）。Windows が知っている板の名前の中に、
+    /// 覚えてある名前が無ければ「居なくなった」。名前が在れば、数え損ねただけかも知れないので偽。
+    /// Windows の一覧が空の回（読めなかった）も偽＝今までどおり先へ進む。
+    /// </para>
+    /// </summary>
+    public static bool SavedBoardIsGone(IReadOnlyList<string> adapterNames, string? savedName)
+    {
+        ArgumentNullException.ThrowIfNull(adapterNames);
+        if (string.IsNullOrWhiteSpace(savedName) || adapterNames.Count == 0)
+        {
+            return false;
+        }
+
+        var wanted = savedName.Trim();
+        return !adapterNames.Any(n => string.Equals(n?.Trim(), wanted, StringComparison.OrdinalIgnoreCase));
+    }
+
     public static string NotFoundMessage(string? savedName, string? savedUuid)
     {
         var name = string.IsNullOrWhiteSpace(savedName) ? "前回の GPU" : savedName.Trim();

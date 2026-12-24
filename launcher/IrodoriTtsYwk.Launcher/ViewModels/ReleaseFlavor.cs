@@ -53,6 +53,164 @@ public static class ReleaseFlavors
     }
 
     /// <summary>UI に出す変種の並び（純関数）。</summary>
+    // ---- 両対応版（裁定 168-2 の乙・2026-12-24）-----------------------------------------
+    // **素性（どのインストーラで入れたか）と、動かし方（どの実行系を使うか）を切り離す**。
+    // これまでは「導入先の台帳に Radeon 用が在れば Radeon 版」で両方を 1 度に決めていた。両対応版は
+    // 台帳を全部入れるので、その決め方だと全員が Radeon 版になり、RTX の人が Radeon 用を落とす。
+    //   素性＝インストーラが置く印（<see cref="MarkerFileName"/>）→ 導入先の名 →（片方の台帳しか無い
+    //        旧い形の樹だけ）台帳 → もう出来ているデータの樹。データの置き場・錠・更新の行き先はこれで決まる。
+    //   動かし方＝台帳に在る物のうち、**このパソコンに在る GPU の分**だけ（<see cref="RuntimeChoices"/>）。
+
+    /// <summary>インストーラが導入先の根に置く印の檔名（中身は <c>cuda</c> か <c>radeon</c> の 1 語）。</summary>
+    public const string MarkerFileName = "release-flavor.txt";
+
+    /// <summary>
+    /// インストーラが置いた印から素性を読む（無い・読めない・知らない語なら偽）。
+    /// </summary>
+    public static bool TryDetectFromMarker(string? appDir, out ReleaseFlavor flavor)
+    {
+        flavor = ReleaseFlavor.Cuda;
+        if (string.IsNullOrWhiteSpace(appDir))
+        {
+            return false;
+        }
+
+        try
+        {
+            var path = Path.Combine(appDir, MarkerFileName);
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            var word = File.ReadAllText(path).Trim();
+            if (string.Equals(word, AppPaths.FlavorId(ReleaseFlavor.Radeon), StringComparison.OrdinalIgnoreCase))
+            {
+                flavor = ReleaseFlavor.Radeon;
+                return true;
+            }
+
+            return string.Equals(word, AppPaths.FlavorId(ReleaseFlavor.Cuda), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>台帳に RTX 用（cu130／cu126）と Radeon 用（rocm-*）の<b>両方</b>が在るか＝両対応版の樹。</summary>
+    public static bool HasBothFamilies(IEnumerable<string> ledgerNames)
+    {
+        ArgumentNullException.ThrowIfNull(ledgerNames);
+        var cuda = false;
+        var rocm = false;
+        foreach (var name in ledgerNames)
+        {
+            var variant = VariantOf(name);
+            if (variant is null)
+            {
+                continue;
+            }
+
+            rocm |= RuntimeVariants.IsRocm(variant);
+            cuda |= RuntimeVariants.IsCuda(variant);
+        }
+
+        return cuda && rocm;
+    }
+
+    /// <summary>
+    /// 選べる動かし方（<b>純関数</b>）。
+    /// <para>
+    /// <b>片方の台帳しか無い樹（今までの版・開発の樹）は、今までどおり</b>＝素性の一覧と台帳の積
+    /// （<see cref="AvailableChoices"/>）。GPU は見ない。
+    /// </para>
+    /// <para>
+    /// <b>両対応版の樹</b>は、台帳に在る物のうち、<b>在る GPU の分だけ</b>を出す＝
+    /// NVIDIA が在れば cu130・cu126／AMD が在れば rocm-*／CPU は最後に必ず。
+    /// GPU を調べられなかった回（両方とも null）は全部を出す（隠して行き止まりにしない）。
+    /// 調べた上で NVIDIA も AMD も居ない回は CPU だけ。
+    /// </para>
+    /// </summary>
+    /// <param name="ledgerNames">導入先の台帳の檔名（拡張子なし）。</param>
+    /// <param name="hasNvidia">NVIDIA の板が在るか（null＝調べられなかった）。</param>
+    /// <param name="hasAmd">AMD の板が在るか（null＝調べられなかった）。</param>
+    public static IReadOnlyList<string> RuntimeChoices(
+        IEnumerable<string> ledgerNames, bool? hasNvidia, bool? hasAmd) =>
+        RuntimeChoices(ledgerNames, hasNvidia, hasAmd, null);
+
+    /// <param name="ledgerNames">導入先の台帳の檔名（拡張子なし）。</param>
+    /// <param name="hasNvidia">NVIDIA の板が在るか（null＝調べられなかった）。</param>
+    /// <param name="hasAmd">AMD の板が在るか（null＝調べられなかった）。</param>
+    /// <param name="rocmVariants">
+    /// 在る Radeon の世代に合う Radeon 用の一式（<see cref="RadeonGenerations"/> の表から）。
+    /// null＝世代を見ていない（今までどおり gfx1151 の一式を出す）。空＝在る Radeon に合う一式が無い。
+    /// </param>
+    public static IReadOnlyList<string> RuntimeChoices(
+        IEnumerable<string> ledgerNames, bool? hasNvidia, bool? hasAmd, IReadOnlyList<string>? rocmVariants)
+    {
+        ArgumentNullException.ThrowIfNull(ledgerNames);
+        var names = ledgerNames.Where(static n => !string.IsNullOrWhiteSpace(n)).Select(static n => n.Trim()).ToArray();
+        if (!HasBothFamilies(names))
+        {
+            return AvailableChoices(Detect(names), names);
+        }
+
+        var present = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        var unknown = hasNvidia is null && hasAmd is null;
+        var found = new List<string>(4);
+
+        void Add(string variant)
+        {
+            if (present.Contains(RuntimeVariants.LedgerName(variant)))
+            {
+                found.Add(variant);
+            }
+        }
+
+        if (unknown || hasNvidia == true)
+        {
+            Add(RuntimeVariants.Cu130);
+            Add(RuntimeVariants.Cu126);
+        }
+
+        if (unknown)
+        {
+            // 調べられなかった回は、台帳に在る Radeon 用を全部出す（隠して行き止まりにしない）。
+            foreach (var variant in RadeonGenerations.Variants)
+            {
+                Add(variant);
+            }
+        }
+        else if (hasAmd == true)
+        {
+            foreach (var variant in rocmVariants ?? [RuntimeVariants.RocmGfx1151])
+            {
+                Add(variant);
+            }
+        }
+
+        Add(RuntimeVariants.Cpu);
+        return found.Count > 0 ? found : [RuntimeVariants.Cpu];
+    }
+
+    private static string? VariantOf(string? ledgerName)
+    {
+        if (string.IsNullOrWhiteSpace(ledgerName))
+        {
+            return null;
+        }
+
+        var trimmed = ledgerName.Trim();
+        return trimmed.StartsWith("runtime-", StringComparison.OrdinalIgnoreCase)
+            ? trimmed["runtime-".Length..]
+            : null;
+    }
+
     public static IReadOnlyList<string> Choices(ReleaseFlavor flavor) => flavor switch
     {
         ReleaseFlavor.Radeon => RuntimeVariants.RadeonReleaseChoices,
@@ -118,14 +276,16 @@ public static class ReleaseFlavors
         return baseName + Separator + FlavorLabel(flavor);
     }
 
-    /// <summary>窓題・このアプリについての見出し（＝インストーラの AppName と同じ文字列）。</summary>
-    public static string AppTitle(ReleaseFlavor flavor) => Decorate(AppBaseName, flavor);
+    // **窓の題に版の名札を付けない**（司令官の裁定 2026-12-24 夜・decisions.md 168-2 ⑵）＝
+    // 題は「irodori-TTS for 読み分けちゃん」だけ。両対応版では 1 つのアプリが RTX も Radeon も動かすので、
+    // 題が「Radeon（ROCm）」と名乗ると嘘になる。いま使っている GPU の名前は、窓の中（帯・設定）に出す。
+    // 引数は残す（呼び手を動かさない）が、読まない。
+    public static string AppTitle(ReleaseFlavor flavor) => AppBaseName;
 
-    /// <summary>
-    /// はじめの準備の窓題（<c>はじめの準備 － RTX（CUDA）</c>）。
-    /// <b>幹に本体名を入れない</b>＝` － ` が 2 つ並ぶ（`v2-copy.md` §1-8 の :110）。
-    /// </summary>
-    public static string WizardTitle(ReleaseFlavor flavor) => Decorate("はじめの準備", flavor);
+    public static string WizardTitle(ReleaseFlavor flavor) => WizardBaseName;
+
+    /// <summary>はじめの準備の窓の題。</summary>
+    public const string WizardBaseName = "はじめの準備";
 
     // トレイの吹き出し（TrayBaseName／TrayText）は裁定 124 で消えた＝常駐しないので
     // NotifyIcon も 63 字の枠も無い。状態の日本語は StatusViewModel.StateLabel が 1 箇所で綴る。
@@ -162,6 +322,12 @@ public static class ReleaseFlavors
         if (names.Count == 0)
         {
             return false; // 無い／読めない＝**CUDA だと判ったことにはしない**
+        }
+
+        // **両方の台帳が在る樹（両対応版）では、台帳は素性を語らない**＝印か導入先の名に任せる。
+        if (HasBothFamilies(names))
+        {
+            return false;
         }
 
         flavor = Detect(names);

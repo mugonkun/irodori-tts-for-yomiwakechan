@@ -120,6 +120,8 @@ STATUS_DEVICE_KEYS = (
     "pci_bus_id",
     "hip",
     "gcn_arch",
+    # 契約 ⑽ 10-3: the launcher's id for this GPU (an echo of YWK_GPU_ID).
+    "id",
 )
 
 #: The upstream's own "no reference" spellings (``voices.py:23`` ``NO_REF_IDS``).

@@ -85,6 +85,171 @@ public static class UiStrings
     /// <summary>準備へ進む 1 手（旧「取得へ進む」）。</summary>
     public const string StatusAcquireButton = "はじめの準備をする";
 
+    // ---- 使う GPU（両対応版・司令官の号令 2026-12-24＝「ユーザーがUI上で選択可能」） ----
+    // 板は名前で言う（CUDA／ROCm は出さない）。選んだだけでは切り替えず、別に〔切り替える〕を押す。
+
+    /// <summary>設定の見出し。</summary>
+    public const string GpuPickerLabel = "使う GPU（すぐに切り替え）";
+
+    /// <summary>切り替えの途中の 1 行（{0}＝元の板・{1}＝行き先の板）。途中の板を「いま使っている」と言わない。</summary>
+    public const string GpuPickerSwitchingFromToFormat = "切り替え中　{0} → {1}";
+
+    /// <summary>切り替えられなかった回の 1 行（{0}＝元の板・{1}＝行き先の板）。</summary>
+    public const string GpuPickerFailedFromToFormat =
+        "{0} → {1} に切り替えられませんでした。いまは、どの GPU でも動いていません。";
+
+    /// <summary>元の板の名前が判らない回に入れる語。</summary>
+    public const string GpuPickerNoBoard = "（なし）";
+
+    /// <summary>押す前の知らせ＝大きい取得が始まる。</summary>
+    public const string GpuPickerAcquireNote = "必要なファイルをダウンロードします（約 1〜3 GB・数分かかります）。";
+
+    /// <summary>試作の板を選んでいる間の 2 行。</summary>
+    public const string GpuPickerExperimentalNote =
+        "開発者の手元に実機がなく、動作を確認できていません。\n"
+        + "動いた場合も、動かなかった場合も、結果をお知らせいただけると助かります。";
+
+    /// <summary>試作の板の添え書き（選ぶ欄の 1 行）。</summary>
+    public const string GpuPickerExperimentalSuffix = "（試作・動作未確認）";
+
+    /// <summary>選んである板が居ない回に、選ぶ欄の下へ出す 1 行。</summary>
+    public const string GpuPickerMissingNote =
+        "選んであった GPU が見つかりません。使う GPU を選んで〔切り替える〕を押してください。";
+
+    /// <summary>旧世代の試作の板の添え書き（RX 6000／RX 5700）。</summary>
+    public const string GpuPickerLegacySuffix = "（試作・動作未確認・旧世代）";
+
+    /// <summary>旧世代の試作の板を選んでいる間に足す 1 行。</summary>
+    public const string GpuPickerLegacyNote =
+        "旧い世代の Radeon です。動いても、読み上げには遅すぎるかもしれません。声が出るまでの秒数も知らせていただけると助かります。";
+
+    /// <summary>結果を知らせるための中身をコピーする釦。</summary>
+    public const string GpuReportButton = "結果の知らせ方";
+
+    /// <summary>コピーした後の 1 行。</summary>
+    public const string GpuReportCopied =
+        "短いまとめ（GPU の名前・ドライバ・結果・かかった秒数）をコピーしました。"
+        + "X の @yomiwakechan 宛てに、貼り付けて送ってください（このアプリが自動で送ることはありません）。"
+        + "くわしい記録が要るときは、〔このアプリについて〕の〔報告用のログを保存〕でできるファイルを DM で送ってください。";
+
+    /// <summary>いま使っている板の 1 行（{0}＝板の名前）。</summary>
+    public const string GpuPickerCurrentFormat = "いま使っている GPU：{0}";
+
+    /// <summary>板がまだ判らない回。</summary>
+    public const string GpuPickerUnknown = "いま使っている GPU：（まだ調べていません）";
+
+    public const string GpuPickerSwitchButton = "切り替える";
+
+    /// <summary>部品の取得が要る板を選んでいる回の釦。</summary>
+    public const string GpuPickerAcquireButton = "準備して切り替える";
+
+    public const string GpuPickerRefreshButton = "調べなおす";
+
+    /// <summary>押す前の目安（残りの秒数や割合は約束しない）。</summary>
+    public const string GpuPickerNote =
+        "切り替えには 30 秒〜1 分かかります。その間、この声での読み上げは止まります。\n"
+        + "ゲームとは別の GPU を選ぶと、ゲームに使えるメモリを残せます。";
+
+    /// <summary>確かめていない世代の板の添え書き。</summary>
+    public const string GpuPickerUnverifiedSuffix = "　— 動作は未確認";
+
+    /// <summary>部品を取得すれば使える板の添え書き。</summary>
+    public const string GpuPickerNeedsAcquisitionSuffix = "　— はじめに、動かすための一式の取得が要ります";
+
+    public const string GpuPickerUnusable = "この GPU は使えません。";
+
+    public const string GpuPickerListFailed = "GPU を調べられませんでした。";
+
+    /// <summary>切り替えを始めた回（{0}＝板の名前）。</summary>
+    public const string GpuPickerSwitchingFormat = "「{0}」へ切り替えています。";
+
+    /// <summary>切り替えが済んだ回。</summary>
+    public const string GpuPickerSwitched = "切り替えました。";
+
+    /// <summary>切り替えられなかった回（理由は上の帯に出る。前の GPU を選んで〔切り替える〕で戻せる）。</summary>
+    public const string GpuPickerSwitchFailed =
+        "切り替えられませんでした。理由は上の帯に出ています。前の GPU を選んで「切り替える」を押すと戻せます。";
+
+    /// <summary>ほかの操作が進んでいて始められなかった回。</summary>
+    public const string GpuPickerBusy = "別の操作が進んでいます。終わってから、もう一度押してください。";
+
+    /// <summary>もうその板だった回。</summary>
+    public const string GpuPickerAlready = "もう、その GPU を使っています。";
+
+    /// <summary>休止中・停止中に選んだ回＝次に動かす時から使う。</summary>
+    public const string GpuPickerSavedFormat = "次に動かす時から「{0}」を使います。";
+
+    /// <summary>部品の取得へ進む回（{0}＝板の名前）。</summary>
+    public const string GpuPickerAcquiringFormat = "「{0}」を動かすための一式を取得します。";
+
+    /// <summary>はじめの準備で、試作の世代の Radeon を動かす回に続ける 2 文。</summary>
+    public const string WizardExperimentalNote =
+        "この世代の Radeon は試作です。開発者の手元に実機がなく、動作を確認できていません。"
+        + "動いた場合も、動かなかった場合も、結果をお知らせいただけると助かります（設定の「使う GPU」に〔結果の知らせ方〕が在ります）。";
+
+    /// <summary>はじめの準備で、初めに選んである板の理由（{0}＝板の名前）。</summary>
+    public const string WizardDefaultGpuFormat =
+        "最初に使う GPU に「{0}」を選びました（必要なメモリを備えた GPU の中から、容量の小さいもの）。"
+        + "設定の「使う GPU」で、あとから変えられます。";
+
+    /// <summary>はじめの準備の 2 枚目＝最初に使う GPU の見出し（{0}＝板の名前）。</summary>
+    public const string WizardFirstGpuFormat = "最初に使う GPU　{0}";
+
+    /// <summary>
+    /// 同・自動で決めた理由（GPU が 2 枚以上在る機体でだけ出す）。「ゲームと取り合いにくい」とは言わない＝
+    /// ゲームが使う GPU を実際には判定していない。
+    /// </summary>
+    public const string WizardFirstGpuWhy =
+        "ほかの作業に大容量の GPU を残せるよう、必要なメモリを備えた GPU の中から、容量の小さいものを選びました。";
+
+    /// <summary>同・あとで替えられる事。</summary>
+    public const string WizardFirstGpuLater = "準備が終わった後も、［設定］の［使う GPU］で変更できます。";
+
+    // ---- 休止と再開（両対応版・司令官の裁定 2026-12-24＝言葉は「休止」「再開」） ----
+
+    /// <summary>帯の右の 1 手＝休止（押すと、その場で 1 段ひらいて確かめる）。</summary>
+    public const string SleepButton = "休止（VRAM を解放）";
+
+    /// <summary>休止中の帯の 1 手＝再開（1 押し）。</summary>
+    public const string WakeButton = "再開（VRAM を確保）";
+
+    /// <summary>確かめの段の〔休止する〕。</summary>
+    public const string SleepConfirmButton = "休止する";
+
+    /// <summary>確かめの段の〔やめる〕。</summary>
+    public const string SleepCancelButton = "やめる";
+
+    /// <summary>確かめの 1 行目（空く量が判らない回）＝何が空いて、戻すのにどれだけ掛かるか。</summary>
+    public const string SleepConfirmLine = "GPU のメモリを空けます。再開には 30 秒〜1 分かかります。";
+
+    /// <summary>確かめの 1 行目（空く量が判る回＝{0} は「4.5 GB」の形）。</summary>
+    public const string SleepConfirmLineWithAmountFormat =
+        "GPU のメモリを約 {0} 空けます。再開には 30 秒〜1 分かかります。";
+
+    /// <summary>
+    /// 確かめの 2 行目＝読み上げがどうなるか（<b>全部読まれなくなる</b>とも<b>すぐ代読される</b>とも思わせない）。
+    /// 読み分けちゃん2 を使っていない人にも当てはまるよう「使っているときは」を前に置く。
+    /// </summary>
+    public const string SleepConfirmEstimate =
+        "読み分けちゃん2 で使っているときは、この声のコメントは十数秒ほど読まれず、その後は別の声で読みます。";
+
+    /// <summary>
+    /// 再開が済んだ案内（緑の名乗りの下に、閉じられる形で残す）。読み分けちゃん2 の側の操作の名は、
+    /// あちらの画面の字のまま。このアプリの「使えます」は、読み分けちゃん2 が読み始める時までは約束しない。
+    /// </summary>
+    public const string WakeHostHintFirst =
+        "再開しました。読み分けちゃん2 で使っているときは、元の声に戻るまで 1 分ほどかかることがあります。";
+
+    /// <summary>その 2 行目＝戻らないときの 1 手。</summary>
+    public const string WakeHostHintSecond =
+        "戻らないときは、読み分けちゃん2 の「ステータス」で［ソフト再検出 ↻］を押してください。";
+
+    /// <summary>記録の欄に残す 1 行（上の 2 行を続けた物）。</summary>
+    public const string WakeHostHint = WakeHostHintFirst + WakeHostHintSecond;
+
+    /// <summary>その案内を閉じる釦の読み上げ名。</summary>
+    public const string WakeHintCloseName = "この案内を閉じる";
+
     /// <summary>動かすための一式を入れ直す 1 手（旧「実行系を組み直す」）。</summary>
     public const string StatusRebuildButton = "動かすための一式を入れ直す";
 
@@ -443,7 +608,14 @@ public static class UiStrings
     public const string SettingsLogLabel = "記録";
 
     /// <summary>詳細 10 行目＝適用の前の 1 行。</summary>
-    public const string SettingsApplyNote = "変えた設定は、次にアプリを開いたときから効きます。";
+    /// <remarks>「使う GPU」だけは〔切り替える〕でその場で効く＝ここで役目を分けて言う（Astra の 3 回目の検分 1）。</remarks>
+    public const string SettingsApplyNote = "「使う GPU」以外の設定は、次にアプリを開いたときから効きます。";
+
+    /// <summary>詳細の「使うグラフィックス」「動かし方」の役目（上の「使う GPU」と分ける 1 行）。</summary>
+    public const string SettingsGpuAdvancedNote =
+        "ふつうは、いちばん上の「使う GPU」だけで足ります。ここは、CPU で動かす・動かし方を手で選ぶときの欄です。"
+        + "ここで選んで適用すると、次にアプリを開いたときから、ここで選んだ方で動きます"
+        + "（そのあと「使う GPU」で切り替えると、切り替えた方が勝ちます＝あとから選んだ方が効きます）。";
 
     /// <summary>適用。</summary>
     public const string SettingsApplyButton = "適用";
@@ -457,7 +629,8 @@ public static class UiStrings
     public const string WizardBackButton = "戻る";
 
     /// <summary>やめて閉じる。</summary>
-    public const string WizardCancelButton = "やめる";
+    /// <remarks>続きから再開できるので「やめる」ではなく「中断する」（Astra の 4 回目の検分）。</remarks>
+    public const string WizardCancelButton = "中断する";
 
     /// <summary>同意のチェック（決裁 130 Q3＝<b>チェックは残す</b>・初回に 1 度だけ）。</summary>
     public const string WizardAcceptCheck =

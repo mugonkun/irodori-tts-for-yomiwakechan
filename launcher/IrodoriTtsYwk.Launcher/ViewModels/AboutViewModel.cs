@@ -63,8 +63,10 @@ public sealed class AboutViewModel : ObservableObject
     /// <see cref="ReleaseFlavors.FlavorLabel"/> ただ 1 箇所である（`v2-plan.md` F-1 の規則）。
     /// </para>
     /// </summary>
-    public static string VersionText(ReleaseFlavor flavor) =>
-        ReleaseFlavors.Decorate(AppVersion.Display, flavor);
+    /// <remarks>
+    /// 両対応版（裁定 168-2 ⑵）＝<b>版の名札は付けない</b>（番号だけ）。引数は呼び手を動かさないために残す。
+    /// </remarks>
+    public static string VersionText(ReleaseFlavor flavor) => AppVersion.Display;
 
     /// <summary>上流 pin（publish でだけ焼かれる）。</summary>
     public static string UpstreamText => AppVersion.IsReleaseBuild

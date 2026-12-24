@@ -205,8 +205,9 @@ public sealed class GpuMeterAndLogTabTests
         Assert.StartsWith("キャプション（演技指示", UiStrings.TryCaptionLabel, StringComparison.Ordinal);
         Assert.StartsWith("キャプション（演技指示", UiStrings.VoicesCaptionLabel, StringComparison.Ordinal);
         Assert.Equal("話者と参照ファイル", UiStrings.TabVoices);
-        Assert.Equal("発話待機中", BandText.Ready);
-        Assert.StartsWith("発話待機中", BandText.ReadyWarming, StringComparison.Ordinal);
+        // 司令官の裁定 2026-12-24 夜＝「発話待機中」を「使えます」に戻した（decisions.md 168-2）。
+        Assert.Equal("使えます", BandText.Ready);
+        Assert.StartsWith("使えます", BandText.ReadyWarming, StringComparison.Ordinal);
         Assert.Equal("ログ", UiStrings.TabLog);
 
         // 旧い綴りは利用者に出る文から消えている（UiStrings の public な文字列を舐める）。

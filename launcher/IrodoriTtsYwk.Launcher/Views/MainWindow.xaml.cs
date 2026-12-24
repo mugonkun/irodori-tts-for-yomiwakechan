@@ -171,7 +171,331 @@ public partial class MainWindow : Window
         _model.ApplyStatusSample(
             AppServices.Server.LatestStatus, AppServices.Server.LatestOsGpuMemory);
 
+        StartControl();
+
         Loaded += OnLoaded;
+    }
+
+    /// <summary>
+    /// 契約 ⑽＝<b>制御の口</b>（<c>127.0.0.1:18089</c>）を開ける。読み分けちゃん2 はここで
+    /// 「今の GPU」「GPU の一覧」「切り替え」「休止と復帰」を頼む。
+    /// <para>
+    /// <b>最初の起動より前に開ける</b>＝開いた番号を子（wrapper）へ渡すので（<c>/ywk/status.control</c>）。
+    /// <b>掴めなければ別の番号へは逃げない</b>＝理由 1 行を出して、口なしで今までどおり動く。
+    /// </para>
+    /// </summary>
+    private void StartControl()
+    {
+        var tracker = new Services.Control.ControlStateTracker();
+        var coordinator = new Services.Control.ControlCoordinator(
+            new Services.Control.WindowControlHost(Dispatcher, _model, AppServices.Paths),
+            AppServices.Server,
+            tracker,
+            AppVersion.Display,
+            serverPort: static () => AppServices.Settings.Port,
+            selectedUuid: static () => AppServices.Settings.GpuUuid);
+
+        var server = new Services.Control.ControlHttpServer(coordinator);
+        AppServices.Control = coordinator;
+        _control = server;
+
+        // 帯は休止・切り替えを子の状態より先に名乗る＝口の状態が動くたびに画面の糸で読み直す。
+        tracker.Changed += OnControlChanged;
+        _model.Status.SleepAction = RequestSleepAsync;
+        _model.Status.ApplyControl(tracker.State);
+
+        // 設定の「使う GPU」＝一覧も切り替えも、制御の口と同じ 1 本を通る。
+        _model.GpuPicker.Attach(coordinator.EntriesAsync, SwitchGpuAsync);
+        _model.GpuPicker.ReportAction = CopyGpuReport;
+        _ = RefreshGpuPickerAsync(refresh: false);
+
+        if (!server.TryStart(Services.Control.ControlContract.DefaultPort, out _))
+        {
+            _model.AppendLog(
+                Services.Control.ControlHttpServer.BindFailureMessage(Services.Control.ControlContract.DefaultPort));
+        }
+    }
+
+    private Services.Control.ControlHttpServer? _control;
+
+    /// <summary>ランチャの画面から押した休止と切り替えの、走っている合成を待つ上限（秒）。</summary>
+    private const int ScreenDrainSeconds = 5;
+
+    /// <summary>〔準備して切り替える〕で取得へ進んだ（使えるようになった回に、一覧と 1 行を直す）。</summary>
+    private bool _acquiringForGpu;
+
+    /// <summary>直前に画面へ配った口の状態（再開が済んだ回を 1 度だけ拾うため）。</summary>
+    private string? _lastControlState;
+
+    /// <summary>この窓の画面から再開を押した（済んだ回に案内を 1 行出す）。</summary>
+    private bool _wakeRequestedHere;
+
+    private void OnControlChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (AppServices.Control is not { } control)
+            {
+                return;
+            }
+
+            var state = control.Tracker.State;
+            _model.Status.ApplyControl(state);
+            _model.GpuPicker.ApplyControl(
+                state, control.Tracker.CurrentGpu, control.Tracker.SelectedGpu, control.Tracker.Operation?.Target);
+
+            // 切り替えが済んだ・落ちた回は、一覧の印（いまの板）を読み直す（数え直しはしない）。
+            if (_lastControlState == Services.Control.ControlContract.StateSwitching && state != _lastControlState)
+            {
+                _ = RefreshGpuPickerAsync(refresh: false);
+            }
+
+            // 〔準備して切り替える〕の取得が済んで使えるようになった回＝一覧を数え直し（板の id が、一式が入ると
+            // 変わる）、押した時の「取得します」の 1 行を「切り替えました」に替える（入れた形の通しで見つけた）。
+            if (_acquiringForGpu && state == Services.Control.ControlContract.StateReady)
+            {
+                _acquiringForGpu = false;
+                _model.GpuPicker.NoteSwitched();
+                _ = RefreshGpuPickerAsync(refresh: true);
+            }
+            else if (state == Services.Control.ControlContract.StateFailed && _lastControlState != state)
+            {
+                // 落ちた・起こせなかった回＝一覧を数え直す（選んである板が居なくなった回に、残った板を見せる）。
+                _ = RefreshGpuPickerAsync(refresh: true);
+            }
+            else if (state == Services.Control.ControlContract.StateReady
+                     && _lastControlState != state
+                     && !_model.GpuPicker.Rows.Any(static r => r.Entry.Current))
+            {
+                // 使えるようになったのに、一覧に「いま使っている板」が居ない＝はじめの準備が済んだ直後など、
+                // 一式が入る前に数えた一覧のまま（入れた形の通しで見つけた）。1 度だけ数え直す。
+                _ = RefreshGpuPickerAsync(refresh: true);
+            }
+
+            // 再開が済んだ回にだけ、読み分けちゃん2 の側の事を 1 行（このアプリの字では約束しない）。
+            if (_wakeRequestedHere
+                && state == Services.Control.ControlContract.StateReady
+                && _lastControlState != state)
+            {
+                _wakeRequestedHere = false;
+                _model.AppendLog(UiStrings.WakeHostHint);
+                _model.Status.ShowWakeHint();
+            }
+
+            _lastControlState = state;
+        });
+
+    /// <summary>〔休止する〕＝制御の口と同じ 1 本を、出所を「ランチャの画面」にして頼む。</summary>
+    private System.Threading.Tasks.Task RequestSleepAsync()
+    {
+        if (AppServices.Control is { } control)
+        {
+            var reply = control.Sleep(ScreenDrainSeconds, Services.Control.ControlContract.ByLauncherUi);
+            if (reply.Status >= 400)
+            {
+                _model.AppendLog("休止を始められませんでした（別の操作が進んでいます）。");
+            }
+            else
+            {
+                _model.AppendLog("休止します。GPU のメモリを空けます。");
+            }
+        }
+
+        return System.Threading.Tasks.Task.CompletedTask;
+    }
+
+    private void RequestWake()
+    {
+        if (AppServices.Control is not { } control)
+        {
+            return;
+        }
+
+        var reply = control.Wake(Services.Control.ControlContract.ByLauncherUi);
+        if (reply.Status >= 400)
+        {
+            _model.AppendLog("再開を始められませんでした（別の操作が進んでいます）。");
+            return;
+        }
+
+        _wakeRequestedHere = true;
+        _model.AppendLog("再開します。声を読み込みなおします。");
+    }
+
+    private async System.Threading.Tasks.Task RefreshGpuPickerAsync(bool refresh)
+    {
+        try
+        {
+            await _model.GpuPicker.RefreshAsync(refresh).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _model.AppendLog("GPU の一覧を読めませんでした：" + Mvvm.AsyncRelayCommand.Describe(ex));
+        }
+    }
+
+    /// <summary>
+    /// 〔結果の知らせ方〕＝知らせるのに要る中身を 1 か所で取れるようにする（司令塔の頼み 3）。
+    /// 板の名前・世代・ドライバの版・動かし方・状態と理由・記録の終わりの数行を、クリップボードへ写す。
+    /// <b>利用者名の入った絶対パスは畳む</b>。
+    /// </summary>
+    private string? CopyGpuReport()
+    {
+        var picker = _model.GpuPicker;
+        var entry = picker.Selected?.Entry
+                    ?? picker.Rows.Select(static r => r.Entry).FirstOrDefault(static e => e.Current);
+        var snapshot = AppServices.Control?.Snapshot();
+        var text = Services.Control.GpuReport.Short(
+            AppVersion.Display, entry, AppServices.Settings.Variant, snapshot, _model.Status.FullLogLines);
+
+        try
+        {
+            Clipboard.SetText(text);
+            return UiStrings.GpuReportCopied;
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            return "コピーできませんでした。もう一度押してください。";
+        }
+    }
+
+    /// <summary>
+    /// 設定の〔切り替える〕。返りは画面に出す 1 行。
+    /// <para>
+    /// 動かすための一式がもう在る板＝制御の口と同じ切り替え（止めてから起こす）。
+    /// まだ無い板＝設定をその板に書き換え、いまの読み上げを止めて、はじめの準備（取得）を開く。
+    /// 取得が済めば、はじめの準備が最後に起こして確かめる。
+    /// </para>
+    /// </summary>
+    private async System.Threading.Tasks.Task<string?> SwitchGpuAsync(GpuPickRow row)
+    {
+        if (AppServices.Control is not { } control)
+        {
+            return null;
+        }
+
+        var name = row.Entry.Name;
+        if (row.NeedsAcquisition)
+        {
+            return await AcquireForGpuAsync(row).ConfigureAwait(true);
+        }
+
+        var reply = await control
+            .SelectAsync(
+                row.Id, ScreenDrainSeconds, Services.Control.ControlContract.ByLauncherUi,
+                System.Threading.CancellationToken.None)
+            .ConfigureAwait(true);
+
+        switch (reply.Body)
+        {
+            case Services.Control.ControlAccepted { Operation: not null }:
+                // 欄の下には何も足さない（帯と、欄の上の「切り替え中　A → B」が同じ事を言っている＝
+                // Astra の 4 回目の検分）。済んだら「切り替えました。」が出る。
+                _model.AppendLog("GPU を切り替えます（" + name + "）。");
+                return null;
+
+            case Services.Control.ControlAccepted { Changed: true }:
+                return string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerSavedFormat, name);
+
+            case Services.Control.ControlAccepted:
+                return UiStrings.GpuPickerAlready;
+
+            case Services.Control.ControlErrorResponse { Error.Code: Services.Control.ControlContract.ErrorBusy }:
+                return UiStrings.GpuPickerBusy;
+
+            case Services.Control.ControlErrorResponse error:
+                return error.Error.Message;
+
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>動かすための一式がまだ無い板へ切り替える＝設定を書き換えて、取得を開く。</summary>
+    private async System.Threading.Tasks.Task<string?> AcquireForGpuAsync(GpuPickRow row)
+    {
+        var entry = row.Entry;
+        var paths = AppServices.Paths;
+        var settings = AppServices.Settings;
+
+        string variant;
+        string? driverVersion = null;
+        string? uuid = null;
+
+        if (entry.Vendor == "nvidia")
+        {
+            // 綴りとドライバの版は、動かすための一式が無くても NVIDIA の道具で読める。
+            if (AppServices.GpuEnumerator is { } enumerator)
+            {
+                try
+                {
+                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(6));
+                    var found = await enumerator
+                        .EnumerateAsync(new GpuEnumerationRequest(null, TimeSpan.FromSeconds(5)), cts.Token)
+                        .ConfigureAwait(true);
+                    driverVersion = Services.Gpu.GpuEnumerator.DriverVersionOf(found.Gpus);
+                    uuid = GpuResolver.FindSameNamed(found.Gpus, entry.Name)?.Uuid;
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+
+            var cuda = AppServices.RuntimeChoices(paths.LedgerDir)
+                .Where(static v => RuntimeVariants.IsCuda(v))
+                .ToArray();
+            if (cuda.Length == 0)
+            {
+                return UiStrings.GpuPickerUnusable;
+            }
+
+            variant = Services.Gpu.VariantRecommendation.Recommend(
+                cuda, new Services.Gpu.DriverProbe(driverVersion, 1, Probed: true));
+        }
+        else
+        {
+            // その板の世代の一式（一覧が PCI のデバイス番号の表から決めてある）。
+            variant = entry.Variant ?? RadeonGenerations.ForArch(entry.Arch)?.Variant ?? RuntimeVariants.RocmGfx1151;
+        }
+
+        // いまの読み上げを止める（画面から止めた扱い＝取得が済めば、はじめの準備が起こす）。
+        await _model.StopServerAsync().ConfigureAwait(true);
+
+        Services.Settings.SettingsDefaults.ApplyVariant(settings, variant);
+        settings.VariantChosenByUser = true;
+        settings.GpuUuid = uuid;
+        settings.GpuName = entry.Name;
+        AppServices.SaveSettings();
+        _model.ReapplySettings();
+
+        _acquiringForGpu = true;
+        var line = string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerAcquiringFormat, entry.Name);
+        _model.AppendLog(line);
+
+        // その場では開かない（釦の手の途中で ShowDialog を回さない）。
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            ShowFirstRun(line, variant, driverVersion);
+            _ = RefreshGpuPickerAsync(refresh: true);
+        });
+        return line;
+    }
+
+    private void OnSleepClick(object sender, RoutedEventArgs e) => _model.Status.OpenSleepConfirm();
+
+    private void OnSleepCancelClick(object sender, RoutedEventArgs e) => _model.Status.SleepConfirmOpen = false;
+
+    private void OnWakeHintCloseClick(object sender, RoutedEventArgs e) => _model.Status.DismissWakeHint();
+
+    private async void OnSleepConfirmClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await _model.Status.ConfirmSleepAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _model.AppendLog("休止が失敗しました：" + Mvvm.AsyncRelayCommand.Describe(ex));
+        }
     }
 
     /// <summary>
@@ -212,6 +536,14 @@ public partial class MainWindow : Window
 
         _player.Stop();
 
+        // 制御の口を先に閉じる＝終わりかけのアプリが新しい頼み事を受けない。
+        _control?.Dispose();
+        _control = null;
+        if (AppServices.Control is { } closing)
+        {
+            closing.Tracker.Changed -= OnControlChanged;
+        }
+
         AppServices.Server.StateChanged -= OnServerStateChanged;
         AppServices.Server.LogLine -= OnServerLogLine;
         AppServices.Server.StatusSampled -= OnStatusSampled;
@@ -245,8 +577,17 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (AppServices.Settings.HeldAfterFailure())
+        {
+            // 試作の板で前回起こせなかった＝開くたびに同じ事故を繰り返さない。帯が理由と〔もう一度試す〕を出す。
+            _model.AppendLog(ViewModels.BandText.HeldAfterFailureHint);
+            return;
+        }
+
         if (AppServices.Settings.AutoStartServer)
         {
+            // 契約 ⑽＝この 1 回は「自動起動」（利用者が画面で押した起動と分ける）。
+            AppServices.Control?.Tracker.MarkNextStartAsStartup();
             _ = _model.StartServerAsync();
         }
     }
@@ -404,6 +745,11 @@ public partial class MainWindow : Window
             // Windows セキュリティそのものへ落ちる道を持つ。
             case BandActionKind.OpenSmartAppControl:
                 OpenSmartAppControlSettings();
+                break;
+
+            // 休止からの再開＝1 押し（両対応版）。頼むのは制御の口と同じ 1 本で、出所だけが違う。
+            case BandActionKind.Wake:
+                RequestWake();
                 break;
 
             case BandActionKind.None:

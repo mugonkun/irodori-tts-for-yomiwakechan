@@ -331,6 +331,12 @@ public sealed class StatusViewModel : ObservableObject
         _hostFieldPresent = fieldPresent;
         _hostBusy = busy;
 
+        // 読み分けちゃん2 がまた呼び始めた＝再開の案内は役目を終えた。
+        if (busy)
+        {
+            DismissWakeHint();
+        }
+
         // 「まだ呼ばれていません」は**この起動で 1 度でも見たら二度と出さない**（§2-1c）。
         _hostSeen |= busy;
         RefreshBand();
@@ -462,7 +468,20 @@ public sealed class StatusViewModel : ObservableObject
     public bool CanStop => IsRunning || HasProcess;
 
     /// <summary>状態の日本語（裁定 52＝UI は日本語のみ）。</summary>
-    public string StateText => StateLabel(State);
+    /// <remarks>
+    /// <b>休止と切り替えは、帯と同じ語で名乗る</b>（実機で見つけた・2026-12-24）＝帯が「休止中」と
+    /// 言っているのに、窓の下の 1 行が「止まっています」のままだった。
+    /// </remarks>
+    public string StateText => _controlState switch
+    {
+        Services.Control.ControlContract.StateSuspending => BandText.Suspending,
+        Services.Control.ControlContract.StateSwitching => BandText.Switching,
+        Services.Control.ControlContract.StateSleeping when State is ServerState.Stopped => BandText.Sleeping,
+        Services.Control.ControlContract.StateLoading when State is ServerState.Stopped =>
+            _resuming ? BandText.Resuming : BandText.Preparing,
+        _ when _resuming && State is ServerState.Starting or ServerState.Listening && _resuming => BandText.Resuming,
+        _ => StateLabel(State),
+    };
 
     /// <summary>起こしてある（起動中・読込中・待機・暖機中）。</summary>
     public bool IsRunning => State is ServerState.Starting or ServerState.Listening
@@ -742,6 +761,7 @@ public sealed class StatusViewModel : ObservableObject
             RuntimeLoaded: _runtimeLoaded,
             UserStopped: _userStopped,
             AutoStartDisabled: _desired is not null && !_desired.AutoStartServer,
+            HeldAfterFailure: _desired is not null && _desired.HeldAfterFailure(),
             DriverVersion: _driverVersion,
             Variant: _running?.Variant ?? _desired?.Variant,
             AlternativeVariant: _alternativeVariant,
@@ -752,7 +772,10 @@ public sealed class StatusViewModel : ObservableObject
             FirstRunPending: _firstRunPending,
             ElapsedSeconds: PreparingTicker.IsRunning ? PreparingTicker.Seconds : null,
             SmartAppControlBlocked: _smartAppControlBlocked,
-            SmartAppControl: _smartAppControl);
+            SmartAppControl: _smartAppControl,
+            ControlState: _controlState,
+            Resuming: _resuming,
+            AudioBroken: _audioBroken);
 
         var next = BandText.For(State, Reason, context);
         if (!Equals(_band, next))
@@ -769,7 +792,8 @@ public sealed class StatusViewModel : ObservableObject
 
         // 走行数の欄は段 D が契約に足した（`server/ywk_server.py` の `requests.in_flight`・
         // `docs/contract.md` ⑹）。標本は `ApplyHost` が配る（§2-1c）。
-        BandHostText = BandText.HostLine(State, _hostFieldPresent, _hostSeen, _hostBusy);
+        BandHostText = BandText.HostLine(State, _hostFieldPresent, _hostSeen, _hostBusy, IsControlBusy);
+        RaisePropertyChanged(nameof(ReasonVisible));
     }
 
     /// <summary>
@@ -940,8 +964,30 @@ public sealed class StatusViewModel : ObservableObject
             _smartAppControlBlocked = false;
         }
 
-        // 待っている間だけ秒を刻む（決裁 137 ⒞）＝使えるようになった・止まった回は 0 に戻す。
-        if (state is ServerState.Starting or ServerState.Listening)
+        // 使えなくなった回は、ひらいたままの確かめの段を畳む（確かめる相手がもう居ない）。
+        if (!CanSleep)
+        {
+            SleepConfirmOpen = false;
+        }
+
+        UpdateTicker();
+        RebuildRuntimeCommand.RaiseCanExecuteChanged();
+        RaiseSleepChanged();
+        RefreshBand();
+    }
+
+    /// <summary>
+    /// 待っている間だけ秒を刻む（決裁 137 ⒞）＝使えるようになった・止まった回は 0 に戻す。
+    /// <b>休止へ向かっている間・GPU を切り替えている間も刻む</b>（押した後は経過の秒数を見せる）。
+    /// </summary>
+    private void UpdateTicker()
+    {
+        // 再開を押した直後（子をまだ起こしていない数秒）も、押した時から数える。
+        var waiting = State is ServerState.Starting or ServerState.Listening
+            || _controlState is Services.Control.ControlContract.StateSuspending
+                or Services.Control.ControlContract.StateSwitching
+            || (_controlState is Services.Control.ControlContract.StateLoading && State is ServerState.Stopped);
+        if (waiting)
         {
             PreparingTicker.Start();
         }
@@ -949,9 +995,179 @@ public sealed class StatusViewModel : ObservableObject
         {
             PreparingTicker.Stop();
         }
+    }
 
-        RebuildRuntimeCommand.RaiseCanExecuteChanged();
+    // ---- 休止と再開（両対応版・司令官の裁定 2026-12-24） ----------------------
+
+    private string? _controlState;
+    private bool _sleepConfirmOpen;
+    private bool _resuming;
+    private bool _wakeHintVisible;
+    private bool _audioBroken;
+
+    /// <summary>wrapper が「出た音が音ではなかった」と告げる 1 行の頭（<c>server/ywk_server.py</c> と同じ綴り）。</summary>
+    public const string AudioCheckMarker = "ywk_audio_check";
+
+    /// <summary>暖機の失敗の 1 行が、音の検査の失敗か（<b>純関数</b>）。</summary>
+    public static bool IsAudioCheckFailure(string? warmupError) =>
+        !string.IsNullOrWhiteSpace(warmupError)
+        && warmupError.TrimStart().StartsWith(AudioCheckMarker, StringComparison.Ordinal);
+
+    /// <summary>休止へ向かっている・GPU を切り替えている最中（走っている 1 件は待ってから止める）。</summary>
+    public bool IsControlBusy =>
+        _controlState is Services.Control.ControlContract.StateSuspending
+            or Services.Control.ControlContract.StateSwitching;
+
+    /// <summary>
+    /// 帯の理由 1 行を出すか＝確かめをひらいている間は、同じ場所を確かめの 2 行が使う
+    /// （帯の高さを動かさない＝Astra の初見検分 D）。
+    /// </summary>
+    public bool ReasonVisible => HasBandReason && !SleepConfirmOpen;
+
+    /// <summary>再開が済んだ案内を出しているか（緑の名乗りの下・閉じられる）。</summary>
+    public bool WakeHintVisible
+    {
+        get => _wakeHintVisible;
+        private set => SetProperty(ref _wakeHintVisible, value);
+    }
+
+    /// <summary>再開が済んだ（主窓が呼ぶ）。使える状態の間だけ出す。</summary>
+    public void ShowWakeHint()
+    {
+        if (State is ServerState.Ready or ServerState.Warming)
+        {
+            WakeHintVisible = true;
+        }
+    }
+
+    /// <summary>案内を閉じる（［×］・読み分けちゃん2 がまた呼び始めた・使えなくなった）。</summary>
+    public void DismissWakeHint() => WakeHintVisible = false;
+
+    /// <summary>休止を実際に頼む手（主窓が差す。差さっていなければ釦は出ない）。</summary>
+    public Func<Task>? SleepAction { get; set; }
+
+    /// <summary>
+    /// 制御の口の状態（<c>sleeping</c>・<c>suspending</c>・<c>switching</c> …）を受ける。
+    /// 帯はこれを子の状態より先に名乗る（<see cref="BandText.For"/>）。
+    /// </summary>
+    public void ApplyControl(string? controlState)
+    {
+        if (_controlState == controlState)
+        {
+            return;
+        }
+
+        // 休止中から読み込みへ移った回＝再開。使えるようになるか、止まる・落ちるまで続く。
+        if (_controlState == Services.Control.ControlContract.StateSleeping
+            && controlState == Services.Control.ControlContract.StateLoading)
+        {
+            _resuming = true;
+        }
+        else if (controlState is not (Services.Control.ControlContract.StateLoading
+                 or Services.Control.ControlContract.StateWarming))
+        {
+            _resuming = false;
+        }
+
+        _controlState = controlState;
+        if (!CanSleep)
+        {
+            SleepConfirmOpen = false;
+        }
+
+        // 使えなくなった回は、再開の案内も下ろす（「再開しました」が休止中に残らない）。
+        if (controlState is Services.Control.ControlContract.StateSuspending
+            or Services.Control.ControlContract.StateSleeping
+            or Services.Control.ControlContract.StateSwitching
+            or Services.Control.ControlContract.StateFailed
+            or Services.Control.ControlContract.StateStopped)
+        {
+            DismissWakeHint();
+        }
+
+        UpdateTicker();
+        RaiseSleepChanged();
+        RaisePropertyChanged(nameof(StateText));
         RefreshBand();
+    }
+
+    /// <summary>
+    /// 〔休止（VRAM を解放）〕を出してよいか＝声が載っていて、休止・切り替えの最中でない。
+    /// <b>処理中は釦そのものを出さない</b>（帯が「休止しています…」と名乗っている）。
+    /// </summary>
+    public bool CanSleep =>
+        SleepAction is not null
+        && State is ServerState.Ready or ServerState.Warming
+        && _controlState is not (Services.Control.ControlContract.StateSuspending
+            or Services.Control.ControlContract.StateSwitching
+            or Services.Control.ControlContract.StateSleeping);
+
+    /// <summary>釦を見せるか（確かめの段をひらいている間は、段の中の 2 つに任せる）。</summary>
+    public bool SleepButtonVisible => CanSleep && !SleepConfirmOpen;
+
+    /// <summary>確かめの段をひらいているか（別の窓は出さない＝その場で 1 段ひらく）。</summary>
+    public bool SleepConfirmOpen
+    {
+        get => _sleepConfirmOpen;
+        set
+        {
+            if (SetProperty(ref _sleepConfirmOpen, value))
+            {
+                RaisePropertyChanged(nameof(SleepButtonVisible));
+                RaisePropertyChanged(nameof(SleepConfirmText));
+                RaisePropertyChanged(nameof(ReasonVisible));
+            }
+        }
+    }
+
+    /// <summary>確かめの段の 1 行目（空く量が判れば添える＝OS の計数でこのアプリが使っている分）。</summary>
+    public string SleepConfirmText => DescribeSleepConfirm(_osGpuRows);
+
+    /// <summary>確かめの段の 1 行目を組む（<b>純関数</b>）。</summary>
+    public static string DescribeSleepConfirm(IReadOnlyList<OsGpuMemoryRow>? rows)
+    {
+        long bytes = 0;
+        foreach (var row in rows ?? [])
+        {
+            bytes += Math.Max(0, row.ProcessBytes);
+        }
+
+        // 100 MB に満たない数は「読めていない」と同じに扱う（半端な数で約束しない）。
+        if (bytes < 100L * 1000 * 1000)
+        {
+            return UiStrings.SleepConfirmLine;
+        }
+
+        var amount = (bytes / 1e9).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " GB";
+        return string.Format(
+            System.Globalization.CultureInfo.InvariantCulture, UiStrings.SleepConfirmLineWithAmountFormat, amount);
+    }
+
+    /// <summary>確かめの段をひらく。</summary>
+    public void OpenSleepConfirm()
+    {
+        if (CanSleep)
+        {
+            SleepConfirmOpen = true;
+        }
+    }
+
+    /// <summary>〔休止する〕＝段を畳んでから頼む。</summary>
+    public async Task ConfirmSleepAsync()
+    {
+        var action = SleepAction;
+        var allowed = CanSleep;
+        SleepConfirmOpen = false;
+        if (action is not null && allowed)
+        {
+            await action().ConfigureAwait(true);
+        }
+    }
+
+    private void RaiseSleepChanged()
+    {
+        RaisePropertyChanged(nameof(CanSleep));
+        RaisePropertyChanged(nameof(SleepButtonVisible));
     }
 
     /// <summary>
@@ -1126,6 +1342,7 @@ public sealed class StatusViewModel : ObservableObject
             _osGpuRows = [];
             _serverAnswered = false;
             _runtimeLoaded = false;
+            _audioBroken = false;
             RepaintMemory();
             GpuMismatch = null;
             RefreshBand();
@@ -1154,6 +1371,9 @@ public sealed class StatusViewModel : ObservableObject
 
             ApplySmartAppControlBlock(true);
         }
+
+        // 準備の読み上げで出た音が音ではなかった（wrapper の印＝`ywk_audio_check`）。
+        _audioBroken = IsAudioCheckFailure(status.Warmup?.Error);
 
         DeviceText = Compose(status.Device);
         WarmupText = Compose(status.Warmup, warmupBlocked);

@@ -371,8 +371,13 @@ public sealed class AppPaths
 
         // 1 度目は版を決めるためだけ（AppDir は版に依らないので、この 1 往復で足りる）。
         var probe = Resolve(baseDir, localAppData, Env);
-        var determined = ReleaseFlavors.TryDetectFrom(probe.LedgerDir, out var flavor)
+        // **素性の決め方（両対応版・裁定 168-2 の乙）**＝⑴ インストーラが置いた印 ⑵ 導入先の名
+        // ⑶ 台帳（片方しか無い旧い形の樹だけ＝両方在る樹は語らない）⑷ もう出来ているデータの樹。
+        // 台帳を先頭から外したのは、両対応版が台帳を全部入れるから（先頭のままだと全員が Radeon 版になり、
+        // RTX の人が空の Radeon の置き場を見る）。
+        var determined = ReleaseFlavors.TryDetectFromMarker(probe.AppDir, out var flavor)
                          || ReleaseFlavors.TryDetectFromDirectoryName(probe.InstallDir, out flavor)
+                         || ReleaseFlavors.TryDetectFrom(probe.LedgerDir, out flavor)
                          || TryFlavorFromExistingTree(localAppData, out flavor);
 
         // 2 度目＝版の樹で解き直す（この時点ではまだ settings.json を読んでいない）。

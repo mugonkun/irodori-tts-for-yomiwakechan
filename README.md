@@ -1,5 +1,7 @@
 # irodori-TTS for 読み分けちゃん
 
+**GeForce RTX／Radeon 両対応 ・ インストーラーで入れるだけ ・ マルチ GPU 切り替え対応**
+
 **Windows のパソコンに入れて開くと、書いた文をその場でしゃべってくれるアプリです。**
 Python も pip も、黒い画面も要りません。同梱の声か、自分の音声ファイルから作った声を選んで、文を打って、鳴らす。それだけの道具です。
 配信ソフト「読み分けちゃん2」を使っている人は、このアプリを開いておけばコメントの読み上げに使えます。
@@ -19,15 +21,15 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 | **自分のアプリから使う** | [アプリ開発者の方へ](https://mugonkun.github.io/irodori-tts-for-yomiwakechan/developers.html)（`127.0.0.1:18088` の OpenAI 互換 API・呼び方・作法・利用条件）／仕様の正本は [`docs/contract.md`](docs/contract.md) |
 | **知らせる** | X の [@yomiwakechan](https://x.com/yomiwakechan) |
 
-- お使いのパソコンに合う方を選びます＝**RTX（CUDA）**（NVIDIA の GeForce・RTX などのパソコンの方）／
-  **Radeon（ROCm）**（AMD の Radeon のパソコンの方。動作を確かめられているのは
-  Ryzen AI MAX+ 395 ／ Radeon 8060S のパソコンで、ほかの Radeon では試していません）。
-- **はじめて開いたときに、動かすための一式（約 5.3 GB）をダウンロードします**（10 分ほど）。
+- NVIDIA の GeForce RTX でも、AMD の Radeon でも、同じ 1 つのアプリで動きます（v2.1.0 から）。2 つ入っている
+  パソコンでは、使う方を画面で選べます。Radeon で動作を確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S だけで、
+  RX 9000／7000／6000 シリーズと RX 5700 は試作（実機で未確認）です＝[`docs/radeon-generations.md`](docs/radeon-generations.md)。
+- **はじめて開いたときに、動かすための一式（約 5 GB）をダウンロードします**（10 分ほど）。
   ほかの方が作ったプログラムや音声モデルを勝手に配って回らない方針なので、そのぶんをあなたのパソコンへ入れます。
   一度すませば、次からはすぐ使えます。
 - **必要なもの**＝Windows 11 / 10（64 ビット）・NVIDIA か AMD のグラフィックス・空き 12 GB ほど・
   はじめの準備のときだけネット接続。入れ終わったあとにこのアプリが使うのは約 8 GB です。
-- この版の案内＝[`docs/release-notes/v2.0.12.md`](docs/release-notes/v2.0.12.md)。
+- この版の案内＝[`docs/release-notes/v2.1.0.md`](docs/release-notes/v2.1.0.md)。
 
 ---
 

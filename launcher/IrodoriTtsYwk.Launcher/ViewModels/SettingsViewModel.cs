@@ -81,8 +81,7 @@ public sealed class SettingsViewModel : ObservableObject
         _warmupVoicesText = string.Join(", ", _draft.WarmupVoices);
 
         Flavor = ReleaseFlavors.Detect(ReleaseFlavors.LedgerNames(paths.LedgerDir));
-        VariantChoices = ReleaseFlavors.AvailableChoices(
-            Flavor, ReleaseFlavors.LedgerNames(paths.LedgerDir));
+        VariantChoices = AppServices.RuntimeChoices(paths.LedgerDir);
 
         RefreshGpusCommand = new AsyncRelayCommand(RefreshGpusAsync);
         GpuMemoryLimitAdviceCommand = new RelayCommand(

@@ -96,9 +96,15 @@ public static class VariantRecommendation
             return RuntimeVariants.Cpu;
         }
 
-        if (Has(choices, RuntimeVariants.RocmGfx1151))
+        // **Radeon 用しか選べない回は Radeon 用**（今までの Radeon 版・両対応版で AMD の板だけが在る機体）。
+        // 両対応版で RTX と Radeon の両方が在る回（選択肢に cu* と rocm が並ぶ）は、ここで決めずに下へ進む
+        // ＝ドライバの版が読めていれば RTX 用（速く、メインメモリを食わない）を初めの選びにする。
+        // 〔どちらを初めの選びにするかは司令官の裁定待ち（2026-12-24）。利用者は、はじめの準備と設定で選べる。〕
+        var hasCuda = Has(choices, RuntimeVariants.Cu130) || Has(choices, RuntimeVariants.Cu126);
+        var rocm = FirstRocm(choices);
+        if (rocm is not null && !hasCuda)
         {
-            return RuntimeVariants.RocmGfx1151;
+            return rocm;
         }
 
         if (!string.IsNullOrWhiteSpace(probe.DriverVersion))
@@ -115,7 +121,19 @@ public static class VariantRecommendation
                 return RuntimeVariants.Cu126;
             }
 
+            // RTX のドライバが下限に届かない回、Radeon も在るなら Radeon 用へ（CPU へ落とさない）。
+            if (rocm is not null)
+            {
+                return rocm;
+            }
+
             return Has(choices, RuntimeVariants.Cpu) ? RuntimeVariants.Cpu : choices[0];
+        }
+
+        // ドライバの版が読めない＝NVIDIA の道具が答えない。Radeon 用が選べるなら、そちらが確かな方。
+        if (hasCuda && rocm is not null && probe.Probed)
+        {
+            return rocm;
         }
 
         // **「見た上で 0 台」だけを GPU 無しと読む**（是正・検分）＝初回取得の時点では実行系がまだ
@@ -226,6 +244,20 @@ public static class VariantRecommendation
         }
 
         return UnknownDriverNote + "（検分＝" + probe.FailureReason.Trim() + "）";
+    }
+
+    /// <summary>一覧の中の最初の Radeon 用（確かめた世代が先に並ぶ）。無ければ null。</summary>
+    private static string? FirstRocm(IReadOnlyList<string> choices)
+    {
+        foreach (var item in choices)
+        {
+            if (RuntimeVariants.IsRocm(item))
+            {
+                return item;
+            }
+        }
+
+        return null;
     }
 
     private static bool Has(IReadOnlyList<string> choices, string candidate)

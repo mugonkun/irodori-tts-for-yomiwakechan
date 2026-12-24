@@ -396,7 +396,9 @@ public sealed class GpuEnumerator : IGpuEnumerator
         var started = Stopwatch.GetTimestamp();
 
         // ① nvidia-smi（速い・NVIDIA だけ）
-        var smi = await TryNvidiaSmiAsync(request.Timeout, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<GpuInfo> smi = request.SkipNvidiaSmi
+            ? []
+            : await TryNvidiaSmiAsync(request.Timeout, cancellationToken).ConfigureAwait(false);
         if (smi.Count > 0)
         {
             return new GpuEnumerationResult(smi, GpuSource.NvidiaSmi, Stopwatch.GetElapsedTime(started), null);

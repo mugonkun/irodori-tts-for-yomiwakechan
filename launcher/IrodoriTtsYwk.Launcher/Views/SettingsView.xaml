@@ -96,6 +96,69 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel MaxWidth="720" HorizontalAlignment="Left">
 
+        <!--
+          使う GPU（両対応版・司令官の号令 2026-12-24）＝**いちばん上・枠で独立**（Astra の 3 回目の検分）。
+          ここだけは〔切り替える〕を押したその場で効く。下の設定は〔適用〕して次の起動から効く＝
+          2 つを混ぜない。枠の DataContext は主 ViewModel の GpuPicker（窓まで登って取る）。
+          1 枚だけの人には選ぶ欄を出さず、名前だけ。使えない板は理由つきで並び、選べない。
+          説明の欄は 2 行ぶんの高さを取ってある（字が出入りしても下が動かない）。
+        -->
+        <Border BorderBrush="#C8C8C8" BorderThickness="1" CornerRadius="4" Padding="12,8,12,10" Margin="0,2,0,14"
+                AutomationProperties.AutomationId="SettingsGpuPickerPanel"
+                DataContext="{Binding DataContext.GpuPicker, RelativeSource={RelativeSource AncestorType=Window}}">
+          <StackPanel>
+            <TextBlock FontWeight="Bold" Text="{x:Static vm:UiStrings.GpuPickerLabel}" />
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="SettingsGpuPickerCurrentText"
+                       Text="{Binding CurrentText, Mode=OneWay}" />
+            <DockPanel Margin="0,6,0,0"
+                       Visibility="{Binding HasList, Converter={StaticResource BoolToVis}}">
+              <Button DockPanel.Dock="Right" Padding="12,3" Margin="8,0,0,0"
+                      AutomationProperties.AutomationId="SettingsGpuPickerSwitchButton"
+                      Content="{Binding SwitchText, Mode=OneWay}"
+                      Command="{Binding SwitchCommand}" />
+              <ComboBox AutomationProperties.AutomationId="SettingsGpuPickerCombo"
+                        ItemsSource="{Binding Rows}"
+                        SelectedItem="{Binding Selected, Mode=TwoWay}"
+                        IsEnabled="{Binding CanPick, Mode=OneWay}"
+                        DisplayMemberPath="Label">
+                <ComboBox.ItemContainerStyle>
+                  <Style TargetType="ComboBoxItem">
+                    <Setter Property="IsEnabled" Value="{Binding Selectable}" />
+                  </Style>
+                </ComboBox.ItemContainerStyle>
+              </ComboBox>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Note}"
+                       AutomationProperties.AutomationId="SettingsGpuPickerMessageText"
+                       Text="{Binding Message, Mode=OneWay}" />
+            <Border Margin="0,4,0,0" Padding="6,4" MinHeight="44"
+                    Visibility="{Binding HasChoice, Converter={StaticResource BoolToVis}}">
+              <Border.Style>
+                <Style TargetType="Border">
+                  <Setter Property="Background" Value="Transparent" />
+                  <Style.Triggers>
+                    <!-- 試作の板を選んでいる間は、薄い黄色の地で知らせる。 -->
+                    <DataTrigger Binding="{Binding SelectedIsExperimental}" Value="True">
+                      <Setter Property="Background" Value="#FFF6D6" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Border.Style>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Padding="10,3" Margin="8,0,0,0" VerticalAlignment="Top"
+                        AutomationProperties.AutomationId="SettingsGpuReportButton"
+                        Content="{x:Static vm:UiStrings.GpuReportButton}"
+                        Visibility="{Binding ReportVisible, Converter={StaticResource BoolToVis}}"
+                        Command="{Binding ReportCommand}" />
+                <TextBlock TextWrapping="Wrap"
+                           AutomationProperties.AutomationId="SettingsGpuPickerNoteText"
+                           Text="{Binding SelectedNote, Mode=OneWay}" />
+              </DockPanel>
+            </Border>
+          </StackPanel>
+        </Border>
+
         <!-- ===== ふだんの設定（4 つだけ）===== -->
 
         <CheckBox Margin="0,4,0,0" Content="{x:Static vm:UiStrings.SettingsAutoStart}"
@@ -147,6 +210,9 @@
 
             <!-- 1＝使うグラフィックス（UUID の 1 行は消した） -->
             <TextBlock Text="{x:Static vm:UiStrings.SettingsGpuLabel}" Style="{StaticResource Head}" />
+            <!-- 上の「使う GPU」と役目を分ける 1 行（Astra の 3 回目の検分 4・司令塔の意見＝消さずに残す）。 -->
+            <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsGpuAdvancedNote}"
+                       AutomationProperties.AutomationId="SettingsGpuAdvancedNoteText" />
             <DockPanel>
               <Button DockPanel.Dock="Right" Content="{x:Static vm:UiStrings.SettingsRefreshGpuButton}"
                       Padding="12,3" Margin="8,0,0,0"
