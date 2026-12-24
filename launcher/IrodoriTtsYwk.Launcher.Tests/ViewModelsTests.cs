@@ -198,23 +198,22 @@ public sealed class ReleaseFlavorTests
     [Fact]
     public void 窓題はインストーラの表示名と1字も違わない()
     {
-        // installer/irodori-tts-ywk.iss の MyAppName の逐語（全角ダッシュ・前後に半角空白 1 つ）。
-        Assert.Equal(
-            "irodori-TTS for 読み分けちゃん － RTX（CUDA）", ReleaseFlavors.AppTitle(ReleaseFlavor.Cuda));
-        Assert.Equal(
-            "irodori-TTS for 読み分けちゃん － Radeon（ROCm）", ReleaseFlavors.AppTitle(ReleaseFlavor.Radeon));
-        Assert.StartsWith(ReleaseFlavors.AppBaseName, ReleaseFlavors.AppTitle(ReleaseFlavor.Radeon), StringComparison.Ordinal);
+        // **両対応版（裁定 168-2 ⑵・2026-12-24）＝題に版の名札を付けない**。1 つのアプリが RTX も Radeon も
+        // 動かすので、題は「irodori-TTS for 読み分けちゃん」だけ（どちらの素性でも同じ）。
+        // 〔題目は台帳の履歴＝インストーラの表示名（.iss の MyAppName）を同じ 1 語に揃えるのは、
+        // インストーラを組み直す回の仕事。〕
+        Assert.Equal("irodori-TTS for 読み分けちゃん", ReleaseFlavors.AppTitle(ReleaseFlavor.Cuda));
+        Assert.Equal("irodori-TTS for 読み分けちゃん", ReleaseFlavors.AppTitle(ReleaseFlavor.Radeon));
+        Assert.Equal(ReleaseFlavors.AppBaseName, ReleaseFlavors.AppTitle(ReleaseFlavor.Radeon));
     }
 
     [Fact]
     public void はじめの準備の窓題も版で分かれる()
     {
         // 幹に本体名を入れない＝` － ` が 2 つ並ばない（`v2-copy.md` §1-8 の :110）。
-        Assert.Equal("はじめの準備 － RTX（CUDA）", ReleaseFlavors.WizardTitle(ReleaseFlavor.Cuda));
-        Assert.Equal("はじめの準備 － Radeon（ROCm）", ReleaseFlavors.WizardTitle(ReleaseFlavor.Radeon));
-        Assert.Equal(
-            1,
-            ReleaseFlavors.WizardTitle(ReleaseFlavor.Cuda).Split(ReleaseFlavors.Separator).Length - 1);
+        // 両対応版（裁定 168-2 ⑵）＝こちらも名札なし（題目は台帳の履歴）。
+        Assert.Equal("はじめの準備", ReleaseFlavors.WizardTitle(ReleaseFlavor.Cuda));
+        Assert.Equal("はじめの準備", ReleaseFlavors.WizardTitle(ReleaseFlavor.Radeon));
     }
 
     [Fact]
@@ -222,10 +221,9 @@ public sealed class ReleaseFlavorTests
     {
         // `v2-copy.md` §1-8 の :39＝「バージョン v2.0.1 － RTX（CUDA）」。
         // 主窓の隅は番号だけ（同 §1-1 の 33 行目）＝AboutViewModel.VersionText は通さない。
-        Assert.Equal(
-            AppVersion.Display + " － RTX（CUDA）", AboutViewModel.VersionText(ReleaseFlavor.Cuda));
-        Assert.Equal(
-            AppVersion.Display + " － Radeon（ROCm）", AboutViewModel.VersionText(ReleaseFlavor.Radeon));
+        // 両対応版（裁定 168-2 ⑵）＝番号だけ（題目は台帳の履歴）。
+        Assert.Equal(AppVersion.Display, AboutViewModel.VersionText(ReleaseFlavor.Cuda));
+        Assert.Equal(AppVersion.Display, AboutViewModel.VersionText(ReleaseFlavor.Radeon));
     }
 
     // トレイの吹き出しの 2 本（`TrayText` の版の名札と 63 字の枠）は裁定 124 で消えた＝

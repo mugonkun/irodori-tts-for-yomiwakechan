@@ -114,16 +114,34 @@
           （帯の高さは動かない＝Astra の初見検分 D）。**〔休止…〕が在った所に出るのは〔やめる〕**＝
           同じ所を続けて 2 度押しても休止は確定しない。〔休止する〕は右・太字。
         -->
-        <Button Margin="12,0,0,0" Padding="12,3"
-                AutomationProperties.AutomationId="MainSleepButton"
-                Content="{x:Static vm:UiStrings.SleepButton}"
-                Visibility="{Binding Status.SleepButtonVisible, Converter={StaticResource BoolToVis}}"
-                Click="OnSleepClick" />
-        <Button Margin="12,0,0,0" Padding="14,3"
-                AutomationProperties.AutomationId="MainSleepCancelButton"
-                Content="{x:Static vm:UiStrings.SleepCancelButton}"
-                Visibility="{Binding Status.SleepConfirmOpen, Converter={StaticResource BoolToVis}}"
-                Click="OnSleepCancelClick" />
+        <!--
+          **〔休止…〕と〔やめる〕は同じ 1 つの枠に重ねる**（Astra の 2 回目の検分）＝〔やめる〕は
+          〔休止…〕と**同じ矩形**になり、〔休止する〕はその右の外に出る。確かめをひらいている間、
+          〔休止…〕は消さずに隠すだけ（Hidden＝幅を残す）なので、枠の幅は変わらない。
+          ⇒ 〔休止…〕のどこを続けて 2 度押しても、2 度目が当たるのは〔やめる〕である。
+        -->
+        <Grid Margin="12,0,0,0"
+              Visibility="{Binding Status.CanSleep, Converter={StaticResource BoolToVis}}">
+          <Button Padding="12,3"
+                  AutomationProperties.AutomationId="MainSleepButton"
+                  Content="{x:Static vm:UiStrings.SleepButton}"
+                  Click="OnSleepClick">
+            <Button.Style>
+              <Style TargetType="Button">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Status.SleepConfirmOpen}" Value="True">
+                    <Setter Property="Visibility" Value="Hidden" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Button.Style>
+          </Button>
+          <Button Padding="12,3" HorizontalAlignment="Stretch"
+                  AutomationProperties.AutomationId="MainSleepCancelButton"
+                  Content="{x:Static vm:UiStrings.SleepCancelButton}"
+                  Visibility="{Binding Status.SleepConfirmOpen, Converter={StaticResource BoolToVis}}"
+                  Click="OnSleepCancelClick" />
+        </Grid>
         <Button Margin="8,0,0,0" Padding="14,3" FontWeight="Bold"
                 AutomationProperties.AutomationId="MainSleepConfirmButton"
                 Content="{x:Static vm:UiStrings.SleepConfirmButton}"
@@ -177,9 +195,15 @@
                     AutomationProperties.AutomationId="MainWakeHintCloseButton"
                     AutomationProperties.Name="{x:Static vm:UiStrings.WakeHintCloseName}"
                     Content="×" Click="OnWakeHintCloseClick" />
-            <TextBlock TextWrapping="Wrap" Foreground="#555555"
-                       AutomationProperties.AutomationId="MainWakeHintText"
-                       Text="{x:Static vm:UiStrings.WakeHostHint}" />
+            <!-- 取ってある 2 行を使って分ける（長い 1 行は見落とす＝Astra の 2 回目の検分）。 -->
+            <StackPanel>
+              <TextBlock TextWrapping="Wrap"
+                         AutomationProperties.AutomationId="MainWakeHintText"
+                         Text="{x:Static vm:UiStrings.WakeHostHintFirst}" />
+              <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Foreground="#555555"
+                         AutomationProperties.AutomationId="MainWakeHintSecondText"
+                         Text="{x:Static vm:UiStrings.WakeHostHintSecond}" />
+            </StackPanel>
           </DockPanel>
         </StackPanel>
 

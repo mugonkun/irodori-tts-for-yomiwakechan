@@ -96,7 +96,12 @@ public static class VariantRecommendation
             return RuntimeVariants.Cpu;
         }
 
-        if (Has(choices, RuntimeVariants.RocmGfx1151))
+        // **Radeon 用しか選べない回は Radeon 用**（今までの Radeon 版・両対応版で AMD の板だけが在る機体）。
+        // 両対応版で RTX と Radeon の両方が在る回（選択肢に cu* と rocm が並ぶ）は、ここで決めずに下へ進む
+        // ＝ドライバの版が読めていれば RTX 用（速く、メインメモリを食わない）を初めの選びにする。
+        // 〔どちらを初めの選びにするかは司令官の裁定待ち（2026-12-24）。利用者は、はじめの準備と設定で選べる。〕
+        var hasCuda = Has(choices, RuntimeVariants.Cu130) || Has(choices, RuntimeVariants.Cu126);
+        if (Has(choices, RuntimeVariants.RocmGfx1151) && !hasCuda)
         {
             return RuntimeVariants.RocmGfx1151;
         }
@@ -115,7 +120,19 @@ public static class VariantRecommendation
                 return RuntimeVariants.Cu126;
             }
 
+            // RTX のドライバが下限に届かない回、Radeon も在るなら Radeon 用へ（CPU へ落とさない）。
+            if (Has(choices, RuntimeVariants.RocmGfx1151))
+            {
+                return RuntimeVariants.RocmGfx1151;
+            }
+
             return Has(choices, RuntimeVariants.Cpu) ? RuntimeVariants.Cpu : choices[0];
+        }
+
+        // ドライバの版が読めない＝NVIDIA の道具が答えない。Radeon 用が選べるなら、そちらが確かな方。
+        if (hasCuda && Has(choices, RuntimeVariants.RocmGfx1151) && probe.Probed)
+        {
+            return RuntimeVariants.RocmGfx1151;
         }
 
         // **「見た上で 0 台」だけを GPU 無しと読む**（是正・検分）＝初回取得の時点では実行系がまだ

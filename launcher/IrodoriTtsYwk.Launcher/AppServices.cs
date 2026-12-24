@@ -125,6 +125,34 @@ public static class AppServices
     /// </summary>
     public static Services.Control.ControlCoordinator? Control { get; set; }
 
+    /// <summary>
+    /// このパソコンに NVIDIA／AMD の板が在るか（両対応版＝選べる動かし方を在る GPU の分に絞る）。
+    /// 調べられなければ両方 null。既定は OS のアダプタ一覧。試験は偽物を差す。
+    /// </summary>
+    public static Func<(bool? Nvidia, bool? Amd)> GpuPresence { get; set; } = ReadGpuPresence;
+
+    /// <summary>台帳に在る物のうち、在る GPU の分の動かし方（<see cref="ViewModels.ReleaseFlavors.RuntimeChoices"/>）。</summary>
+    public static System.Collections.Generic.IReadOnlyList<string> RuntimeChoices(string ledgerDir)
+    {
+        var names = ViewModels.ReleaseFlavors.LedgerNames(ledgerDir);
+        if (!ViewModels.ReleaseFlavors.HasBothFamilies(names))
+        {
+            // 片方の台帳しか無い樹は GPU を見ない（今までどおり・COM も叩かない）。
+            return ViewModels.ReleaseFlavors.RuntimeChoices(names, null, null);
+        }
+
+        var (nvidia, amd) = GpuPresence();
+        return ViewModels.ReleaseFlavors.RuntimeChoices(names, nvidia, amd);
+    }
+
+    private static (bool? Nvidia, bool? Amd) ReadGpuPresence()
+    {
+        var adapters = new Services.Gpu.DxgiGpuAdapters().Adapters();
+        return adapters.Count == 0
+            ? (null, null) // 一覧そのものが読めない＝何も判らない
+            : (Services.Gpu.GpuVendors.AnyNvidia(adapters), Services.Gpu.GpuVendors.AnyAmd(adapters));
+    }
+
     /// <summary>設定を書き戻す（原子的）。</summary>
     public static void SaveSettings() => SettingsStore.Save(Settings);
 
@@ -147,5 +175,6 @@ public static class AppServices
         VoicesJsonWriter = null;
         VoiceInbox = null;
         Control = null;
+        GpuPresence = ReadGpuPresence;
     }
 }

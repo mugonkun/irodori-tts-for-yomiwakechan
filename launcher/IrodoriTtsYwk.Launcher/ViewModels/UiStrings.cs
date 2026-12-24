@@ -117,9 +117,15 @@ public static class UiStrings
     /// 再開が済んだ案内（緑の名乗りの下に、閉じられる形で残す）。読み分けちゃん2 の側の操作の名は、
     /// あちらの画面の字のまま。このアプリの「使えます」は、読み分けちゃん2 が読み始める時までは約束しない。
     /// </summary>
-    public const string WakeHostHint =
-        "再開しました。読み分けちゃん2 で使っているときは、元の声に戻るまで最大 1 分ほどかかります。"
-        + "戻らないときは、読み分けちゃん2 の「ステータス」で［ソフト再検出 ↻］を押してください。";
+    public const string WakeHostHintFirst =
+        "再開しました。読み分けちゃん2 で使っているときは、元の声に戻るまで 1 分ほどかかることがあります。";
+
+    /// <summary>その 2 行目＝戻らないときの 1 手。</summary>
+    public const string WakeHostHintSecond =
+        "戻らないときは、読み分けちゃん2 の「ステータス」で［ソフト再検出 ↻］を押してください。";
+
+    /// <summary>記録の欄に残す 1 行（上の 2 行を続けた物）。</summary>
+    public const string WakeHostHint = WakeHostHintFirst + WakeHostHintSecond;
 
     /// <summary>その案内を閉じる釦の読み上げ名。</summary>
     public const string WakeHintCloseName = "この案内を閉じる";

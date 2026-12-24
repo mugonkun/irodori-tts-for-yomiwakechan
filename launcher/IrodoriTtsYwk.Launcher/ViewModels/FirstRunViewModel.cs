@@ -181,7 +181,7 @@ public sealed class FirstRunViewModel : ObservableObject
 
         var ledgerNames = ReleaseFlavors.LedgerNames(paths.LedgerDir);
         Flavor = ReleaseFlavors.Detect(ledgerNames);
-        VariantChoices = ReleaseFlavors.AvailableChoices(Flavor, ledgerNames);
+        VariantChoices = AppServices.RuntimeChoices(paths.LedgerDir);
         _variant = VariantChoices.Contains(settings.Variant, StringComparer.Ordinal)
             ? settings.Variant
             : VariantChoices[0];

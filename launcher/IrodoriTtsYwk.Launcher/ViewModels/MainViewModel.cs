@@ -776,8 +776,7 @@ public sealed class MainViewModel : ObservableObject
         }
 
         // 勧める先は**ウィザードが出す一覧と同じ物**から選ぶ（＝開いた先の初期値と食い違わない）。
-        var ledgerNames = ReleaseFlavors.LedgerNames(_paths.LedgerDir);
-        var choices = ReleaseFlavors.AvailableChoices(ReleaseFlavors.Detect(ledgerNames), ledgerNames);
+        var choices = AppServices.RuntimeChoices(_paths.LedgerDir);
         var recommended = VariantRecommendation.Recommend(
             choices, new DriverProbe(driverVersion, 1, Probed: true));
 
@@ -817,8 +816,7 @@ public sealed class MainViewModel : ObservableObject
     /// </summary>
     private string? RecommendedAlternative(string? driverVersion)
     {
-        var ledgerNames = ReleaseFlavors.LedgerNames(_paths.LedgerDir);
-        var choices = ReleaseFlavors.AvailableChoices(ReleaseFlavors.Detect(ledgerNames), ledgerNames);
+        var choices = AppServices.RuntimeChoices(_paths.LedgerDir);
         var recommended = VariantRecommendation.Recommend(
             choices, new DriverProbe(driverVersion, 1, Probed: true));
 
