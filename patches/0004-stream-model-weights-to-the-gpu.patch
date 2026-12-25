@@ -25,7 +25,7 @@ Applies on top of 0001 and 0002 (same file).
 Base: 8224dafb46d0aba89209a8f905f1cb7e3299d9c1 + 0001 + 0002
 ---
 diff --git a/irodori_tts/inference_runtime.py b/irodori_tts/inference_runtime.py
-index 1807fae..f4ead5a 100644
+index 1807fae..d92bcbe 100644
 --- a/irodori_tts/inference_runtime.py
 +++ b/irodori_tts/inference_runtime.py
 @@ -4,7 +4,9 @@ import gc
@@ -38,7 +38,7 @@ index 1807fae..f4ead5a 100644
  import threading
  import time
  from collections.abc import Callable
-@@ -528,6 +530,177 @@ def _load_checkpoint_for_inference(
+@@ -528,6 +530,179 @@ def _load_checkpoint_for_inference(
      return _load_checkpoint_from_pt(path)
  
  
@@ -121,13 +121,15 @@ index 1807fae..f4ead5a 100644
 +
 +    The standard path fills every parameter with random fp32 numbers that the checkpoint
 +    replaces a moment later (about 3.9 GiB of host memory for v4.1-Small).  Buffers stay real.
-+    Only one model is built at a time (the loader thread), so the class-level hook is safe here.
++    The hook sits on the class, so it only acts for the thread that is building this model:
++    a module built by any other thread in the meantime keeps its real parameters.
 +    """
 +    register = torch.nn.Module.register_parameter
++    builder = threading.get_ident()
 +
 +    def register_on_meta(self, name, param):
 +        register(self, name, param)
-+        if param is not None:
++        if param is not None and threading.get_ident() == builder:
 +            self._parameters[name] = torch.nn.Parameter(
 +                param.detach().to("meta"),
 +                requires_grad=param.requires_grad,
@@ -216,7 +218,7 @@ index 1807fae..f4ead5a 100644
  def _split_hf_checkpoint_source(source: str) -> tuple[str, str | None]:
      raw = str(source).strip().strip("/")
      if not raw:
-@@ -633,27 +806,36 @@ class InferenceRuntime:
+@@ -633,27 +808,36 @@ class InferenceRuntime:
          )
  
          checkpoint_path = Path(key.checkpoint)
