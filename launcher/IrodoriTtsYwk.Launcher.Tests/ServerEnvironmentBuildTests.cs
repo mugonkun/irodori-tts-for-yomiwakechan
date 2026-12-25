@@ -82,6 +82,24 @@ public sealed class ServerEnvironmentBuildTests
     }
 
     [Theory]
+    [InlineData(RuntimeVariants.RocmGfx1151)]
+    [InlineData(RuntimeVariants.Cu130)]
+    [InlineData(RuntimeVariants.Cpu)]
+    public void 捨てた重みの領域はすぐOSに返させる(string variant)
+    {
+        // 裁定 170＝torch 同梱の mimalloc に、空いたページをすぐ返させる（子の working set が 2 GiB ほど減る）。
+        // 親の環境に同じ名が在る時はそちらを通すので、この試験は名が無い時だけを見る。
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(ServerEnvironment.MimallocPurgeDelay)))
+        {
+            return;
+        }
+
+        var env = ServerEnvironment.Build(Settings(variant), Paths(), gpuIndex: RuntimeVariants.IsCpu(variant) ? null : 0);
+
+        Assert.Equal("0", env[ServerEnvironment.MimallocPurgeDelay]);
+    }
+
+    [Theory]
     [InlineData(RuntimeVariants.RocmGfx1151, true)]
     [InlineData(RuntimeVariants.Cu130, false)]
     [InlineData(RuntimeVariants.Cu126, false)]

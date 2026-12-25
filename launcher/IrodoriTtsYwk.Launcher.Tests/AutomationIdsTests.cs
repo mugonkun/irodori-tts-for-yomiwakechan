@@ -28,6 +28,10 @@ public sealed class AutomationIdsTests
     /// （`git show HEAD:Views/*.xaml` の実測＝`launcher/README.md` §7-3 の表）。
     /// <b>この配列から勝手に 1 行を消してはならない。</b>足すのは新設した id だけである。
     /// <para>
+    /// <b>裁定 169（2026-12-25・v2.1.2）で 1 個が退役して 131 個</b>＝<c>AboutWatermarkText</c>。
+    /// 透かしを掛けなくなったので、「このアプリについて」の「音に埋め込まれる印」の段ごと無くした。
+    /// </para>
+    /// <para>
     /// <b>退役した 7 個</b>（v2.0 段 C／A-5・`v2-copy.md` §4 末尾「入らなかったので消した 7 件」＝
     /// `v2-spec.md` §2-5 の「入らなかったので消した物（移さない）」）＝
     /// <c>SettingsShowMemoryCheck</c>（GPU メモリの欄を出す設定）・
@@ -52,7 +56,6 @@ public sealed class AutomationIdsTests
         "AboutUpstreamText",
         "AboutVersionText",
         "AboutView",
-        "AboutWatermarkText",
         "FirstRunAcceptCheck",
         "FirstRunBackButton",
         "FirstRunCancelButton",
@@ -178,12 +181,12 @@ public sealed class AutomationIdsTests
     ];
 
     [Fact]
-    public void 生きている132個のidは1つも消えていない()
+    public void 生きている131個のidは1つも消えていない()
     {
         var found = AllIds();
         var missing = Existing.Where(id => !found.Contains(id)).ToArray();
 
-        Assert.Equal(132, Existing.Length);
+        Assert.Equal(131, Existing.Length);
         Assert.True(
             missing.Length == 0,
             "消えた AutomationId：" + string.Join("・", missing));
@@ -373,6 +376,13 @@ public sealed class AutomationIdsTests
     /// <b>退役させた id は本当に画面から消えているか</b>（段 C）＝
     /// 「消した」と帳面に書いておいて XAML に残っている、を止める錠である。
     /// </summary>
+    [Fact]
+    public void 透かしの段のidは画面に残っていない()
+    {
+        // 裁定 169＝透かしを掛けない。「入ります」と言う段が画面に残っていてはならない。
+        Assert.DoesNotContain("AboutWatermarkText", AllIds());
+    }
+
     [Fact]
     public void 段Cで退役させた7個は画面に残っていない()
     {

@@ -48,9 +48,6 @@ public sealed class AboutViewModel : ObservableObject
     /// <summary>裁定 1（README 冒頭と同じ）。</summary>
     public static string Disclaimer => UiStrings.Disclaimer;
 
-    /// <summary>裁定 9（透かしは既定 ON・切る経路を持たない）。</summary>
-    public static string WatermarkNotice => UiStrings.WatermarkNotice;
-
     /// <summary>README §4（Ethical Restrictions 1・No Impersonation）。</summary>
     public static string EthicsNotice => VoicesViewModel.ImpersonationNotice;
 

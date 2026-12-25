@@ -34,7 +34,6 @@ public partial class AboutView : UserControl
         DisclaimerText.Text = AboutViewModel.Disclaimer;
         VersionText.Text = AboutViewModel.VersionText(flavor);
         UpstreamText.Text = AboutViewModel.UpstreamText;
-        WatermarkText.Text = AboutViewModel.WatermarkNotice;
         EthicsText.Text = AboutViewModel.EthicsNotice;
 
         DataContextChanged += OnDataContextChanged;

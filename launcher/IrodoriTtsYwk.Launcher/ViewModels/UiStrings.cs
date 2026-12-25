@@ -684,9 +684,6 @@ public static class UiStrings
     /// <summary>版の見出し（旧「版」）。</summary>
     public const string AboutVersionLabel = "バージョン";
 
-    /// <summary>透かしの見出し（旧「電子透かし」）。</summary>
-    public const string AboutWatermarkLabel = "音に埋め込まれる印";
-
     /// <summary>但し書きの見出し（旧「参照ボイスの扱い」）。</summary>
     public const string AboutEthicsLabel = "声の元にする音声について";
 
@@ -925,11 +922,6 @@ public static class UiStrings
         "これは非公式のアプリです。"
         + "もとになった音声合成 Irodori-TTS の作者（Aratako 氏）とは関係がありません。"
         + "うまく動かないときも、Aratako 氏へは問い合わせないでください。";
-
-    /// <summary>音に埋め込まれる印（<c>decisions.md</c> 9＝切る経路を持たない）。</summary>
-    public const string WatermarkNotice =
-        "出した音声には、AI が作った音であるという目印が入ります。人には聞こえません。"
-        + "外す方法はありません。";
 
     // ---- 設定・状態から出る 1 行 ----
 

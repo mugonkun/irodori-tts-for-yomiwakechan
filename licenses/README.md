@@ -119,6 +119,9 @@
 
 ## 5. `Sony/SilentCipher` の「重み」について（唯一の空白）
 
+> **2026-12-25（裁定 169・v2.1.2 から）**＝透かしを掛けなくなったので、**この重みは取らなくなった**（`ledger/models.json` から外した）。下の記述は v2.1.1 までの経緯として残す。
+> コードの方（`silentcipher` パッケージ）は、はじめの準備で入るプログラムの一覧に残っているので、`licenses/silentcipher/LICENSE` はそのまま置く。
+
 - `licenses/silentcipher/LICENSE` は **コードの MIT** である。
 - **重み（68 MB）の配布条件は、原文のどこにも書かれていない**＝
   HF `Sony/SilentCipher` は **`cardData` が `null`**（license メタデータ無し・tags にも `license:*` 無し）、

@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: irodori-tts-for-yomiwakechan <noreply@example.invalid>
+Date: Fri, 25 Dec 2026 00:00:00 +0900
+Subject: [PATCH] codec: decode long latents in fixed 64-frame windows
+
+DACVAECodec.decode_latent hands the whole utterance to the decoder at once.
+The decoder's working memory grows with the length (measured on the GPU, bf16:
+about 0.045 GiB per second of audio on CUDA and about 0.087 GiB on ROCm), so the
+peak of a synthesis is set by how long the sentence happens to be.
+
+Latents longer than 64 frames are now decoded in windows of exactly 64 frames
+(48 kept, 8 of context on each side; the windows at both ends take their
+context from one side).  The peak no longer depends on the length, and the
+convolution backend sees a single input shape instead of one per output length.
+
+Against a one-piece fp32 decode of the same latents on the GPU, the one-piece
+bf16 decode measures 40.8-42.6 dB and the windowed bf16 decode 40.8-42.5 dB;
+fp32 windowed against fp32 one-piece is 67-70 dB.
+
+YWK_DECODE_WINDOW=0 restores the one-piece decode.
+
+Applies on top of 0001 (same file, neighbouring lines).
+
+Base: 8224dafb46d0aba89209a8f905f1cb7e3299d9c1 + 0001
+---
+diff --git a/irodori_tts/codec.py b/irodori_tts/codec.py
+index 2a1bc1f..0477510 100644
+--- a/irodori_tts/codec.py
++++ b/irodori_tts/codec.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++import os
+ import sys
+ from dataclasses import dataclass
+ from pathlib import Path
+@@ -11,6 +12,24 @@ from huggingface_hub import hf_hub_download
+ _CODEC_DEFAULT = object()
+ 
+ 
++DECODE_WINDOW_FRAMES = 64
++DECODE_MARGIN_FRAMES = 8
++
++
++def _decode_window_frames() -> int:
++    """Latent frames per decode window; YWK_DECODE_WINDOW=0 decodes in one piece."""
++    raw = os.environ.get("YWK_DECODE_WINDOW", "").strip()
++    if not raw:
++        return DECODE_WINDOW_FRAMES
++    try:
++        value = int(raw)
++    except ValueError:
++        return DECODE_WINDOW_FRAMES
++    if value <= 0:
++        return 0
++    return max(value, 4 * DECODE_MARGIN_FRAMES)
++
++
+ def patchify_latent(latent: torch.Tensor, patch_size: int) -> torch.Tensor:
+     """
+     Convert latent from (B, T, D) -> (B, T//patch, D*patch).
+@@ -264,7 +283,30 @@ class DACVAECodec:
+         if latent.ndim != 3:
+             raise ValueError(f"Expected latent ndim=3, got shape={tuple(latent.shape)}")
+         z = latent.transpose(1, 2).contiguous().to(self.device, dtype=self.dtype)  # (B, D, T)
+-        return self.model.decode(z)
++        frames = int(z.shape[-1])
++        window = _decode_window_frames()
++        if window <= 0 or frames <= window:
++            return self.model.decode(z)
++        # Decode in windows of exactly `window` latent frames and keep the middle of each.
++        # The decoder's working memory grows with the length it is handed, so one piece of a
++        # 30 s utterance needs several GiB; a fixed window needs the same small amount for
++        # any length, and the convolution backend sees one input shape instead of one per
++        # output length.  DECODE_MARGIN_FRAMES of context on each side cover the decoder's
++        # receptive field, so the kept samples match the one-piece decode.
++        hop = int(self.model.hop_length)
++        core = window - 2 * DECODE_MARGIN_FRAMES
++        pieces: list[torch.Tensor] = []
++        start = 0
++        while start < frames:
++            stop = min(frames, start + core)
++            left = max(0, start - DECODE_MARGIN_FRAMES)
++            right = min(frames, max(stop + DECODE_MARGIN_FRAMES, left + window))
++            left = max(0, right - window)
++            audio = self.model.decode(z[..., left:right])
++            pieces.append(audio[..., (start - left) * hop : (stop - left) * hop].cpu())
++            del audio
++            start = stop
++        return torch.cat(pieces, dim=-1)
+ 
+     def encode_file(self, path: str | Path) -> torch.Tensor:
+         try:
+-- 
+2.51.0
+

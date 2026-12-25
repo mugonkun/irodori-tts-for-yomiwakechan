@@ -55,10 +55,6 @@
                    Text="{x:Static vm:UiStrings.AboutUpdateNote}" />
       </StackPanel>
 
-      <TextBlock Text="{x:Static vm:UiStrings.AboutWatermarkLabel}" FontWeight="Bold" Margin="0,16,0,4" />
-      <TextBlock x:Name="WatermarkText" TextWrapping="Wrap"
-                 AutomationProperties.AutomationId="AboutWatermarkText" />
-
       <TextBlock Text="{x:Static vm:UiStrings.AboutEthicsLabel}" FontWeight="Bold" Margin="0,16,0,4" />
       <TextBlock x:Name="EthicsText" TextWrapping="Wrap"
                  AutomationProperties.AutomationId="AboutEthicsText" />

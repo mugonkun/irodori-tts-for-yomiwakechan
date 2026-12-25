@@ -2023,13 +2023,6 @@ public sealed class AboutViewModelTests
     }
 
     [Fact]
-    public void 透かしは切れないと明記する()
-    {
-        // 裁定 9＝既定 ON・切る経路を持たない
-        Assert.Contains("外す方法はありません", AboutViewModel.WatermarkNotice, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void 開発ビルドはそう名乗る()
     {
         Assert.Contains("開発ビルド", AboutViewModel.UpstreamText, StringComparison.Ordinal);

@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: irodori-tts-for-yomiwakechan <noreply@example.invalid>
+Date: Fri, 25 Dec 2026 00:00:00 +0900
+Subject: [PATCH] runtime: do not load or apply the SilentCipher watermark
+
+Distribution-only change; not meant for upstream.
+
+InferenceRuntime builds a SilentCipherWatermarker next to the codec and runs
+every decoded waveform through it.  The watermark model works on the whole
+utterance at once, in fp32, at 44.1 kHz, so its working memory grows with the
+length of the audio (about 0.085 GiB per second of audio on the GPU) and it is
+the largest contributor to the peak of a synthesis.
+
+This removes the import, the construction, the "silentcipher_watermark" field
+of the start line, and the stage itself.  The "not watermarked" warning goes
+with it: upstream appends it to every result when the watermarker is not
+ready, and the server forwards result messages to the client.
+
+irodori_tts/watermark.py is left in place and is simply no longer imported.
+
+Base: 8224dafb46d0aba89209a8f905f1cb7e3299d9c1
+---
+diff --git a/irodori_tts/inference_runtime.py b/irodori_tts/inference_runtime.py
+index 8044bba..1447f14 100644
+--- a/irodori_tts/inference_runtime.py
++++ b/irodori_tts/inference_runtime.py
+@@ -35,7 +35,6 @@ from .speaker_inversion import (
+ )
+ from .text_normalization import normalize_text
+ from .tokenizer import PretrainedTextTokenizer
+-from .watermark import SilentCipherWatermarker
+ 
+ 
+ def _is_mps_available() -> bool:
+@@ -616,7 +615,6 @@ class InferenceRuntime:
+         self.default_text_max_len = default_text_max_len
+         self.default_caption_max_len = default_caption_max_len
+         self.default_max_ref_seconds = float(default_max_ref_seconds)
+-        self.watermarker = SilentCipherWatermarker(device=str(self.codec_device))
+         self._infer_lock = threading.Lock()
+         self._model_dtype = next(self.model.parameters()).dtype
+         self._lora_adapter_names: dict[str, str] = {}
+@@ -1048,13 +1046,12 @@ class InferenceRuntime:
+             (
+                 "[runtime] start synthesize "
+                 "model_device={} model_precision={} codec_device={} codec_precision={} "
+-                "silentcipher_watermark={} mode={} seconds={} steps={} seed={} candidates={} decode_mode={}"
++                "mode={} seconds={} steps={} seed={} candidates={} decode_mode={}"
+             ).format(
+                 self.key.model_device,
+                 self.key.model_precision,
+                 self.key.codec_device,
+                 self.key.codec_precision,
+-                self.watermarker.ready,
+                 req.cfg_guidance_mode,
+                 req.seconds,
+                 req.num_steps,
+@@ -1430,23 +1427,6 @@ class InferenceRuntime:
+             stage_timings.append(("decode_latent", stage_sec))
+             _log(f"[runtime] decode_latent ({decode_mode}): {stage_sec * 1000.0:.1f} ms")
+ 
+-            if self.watermarker.ready:
+-                t0 = _measure_start(self.codec_device)
+-                trimmed_audios = self.watermarker.encode_batch(
+-                    trimmed_audios,
+-                    sample_rate=int(self.codec.sample_rate),
+-                )
+-                stage_sec = _measure_end(self.codec_device, t0)
+-                stage_timings.append(("silentcipher_watermark", stage_sec))
+-                _log(f"[runtime] silentcipher_watermark: {stage_sec * 1000.0:.1f} ms")
+-            else:
+-                msg = (
+-                    "warning: SilentCipher watermark is unavailable; generated audio was not "
+-                    "watermarked."
+-                )
+-                messages.append(msg)
+-                _log(msg)
+-
+             total_to_decode = _measure_end(self.model_device, post_load_t0, self.codec_device)
+             _log(f"[runtime] total_to_decode: {total_to_decode:.3f} s")
+ 
+-- 
+2.51.0
+

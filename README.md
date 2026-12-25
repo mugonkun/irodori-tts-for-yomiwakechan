@@ -29,7 +29,7 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
   一度すませば、次からはすぐ使えます。
 - **必要なもの**＝Windows 11 / 10（64 ビット）・NVIDIA か AMD のグラフィックス・空き 12 GB ほど・
   はじめの準備のときだけネット接続。入れ終わったあとにこのアプリが使うのは約 8 GB です。
-- この版の案内＝[`docs/release-notes/v2.1.1.md`](docs/release-notes/v2.1.1.md)。
+- この版の案内＝[`docs/release-notes/v2.1.2.md`](docs/release-notes/v2.1.2.md)。
 
 ---
 
@@ -53,7 +53,6 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 **注意**
 
 - グラフィックスが無いパソコンでも動きますが、**とても遅い**ので配信には使えません。
-- 出した音声には、**AI が作った音であるという目印**（人には聞こえません）が入ります。外す方法はありません。
 - **実在する人の声を、本人の許しなくまねる目的では使えません**（もとになった音声合成の利用条件＝下の §4）。
 - 消すときは、そのアプリが自分の場所に置いていた物（ダウンロードした一式・取り込んだ声・設定・記録）が
   すべて一緒に消えます。**声を追加するときに選んだ、あなたの音声ファイルには触れません。**
@@ -195,7 +194,7 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 - [Aratako/Irodori-TTS-Server](https://github.com/Aratako/Irodori-TTS-Server)（MIT）
 - [Aratako/Irodori-TTS-v4.1-Small](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small)（重み・MIT 宣言）
 - [Aratako/Semantic-DACVAE-Japanese-32dim](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim)（コーデック・MIT 宣言）
-- [sony/silentcipher](https://github.com/sony/silentcipher)（透かし・MIT）
+- [sony/silentcipher](https://github.com/sony/silentcipher)（MIT。v2.1.2 から使っていません。はじめの準備で入るプログラムの一覧には残っています）
 - [facebookresearch/dacvae](https://github.com/facebookresearch/dacvae)（コーデックの由来・Apache-2.0＝**当方の読み**・上の §4 と `licenses/README.md` §4）
 
 繰り返しますが、**本ソフトウェアは非公式であり、上記の作者・組織のいずれとも関係がありません**。

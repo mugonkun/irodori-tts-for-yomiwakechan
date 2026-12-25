@@ -8,6 +8,8 @@
 | 檔 | 対象 | ハンク | 状態 |
 |---|---|---|---|
 | `0001-audio-io-fallback-on-importerror.patch` | `upstream/Irodori-TTS` @ `8224daf` | 3 | 上流へ PR を出す（下書きは patch の commit message そのもの） |
+| `0002-remove-silentcipher-watermark.patch` | `upstream/Irodori-TTS` @ `8224daf` | 4 | **配布版だけの変更**（上流へは出さない）＝透かしを読み込まない・掛けない（`decisions.md` 169）。`irodori_tts/watermark.py` は残り、import されなくなるだけ。`0001` と同じ檔（`inference_runtime.py`）を触るが、ハンクは重ならない |
+| `0003-decode-latent-in-fixed-windows.patch` | `upstream/Irodori-TTS` @ `8224daf` **＋ `0001`** | 3 | **配布版だけの変更**＝64 フレームより長い潜在を、64 フレーム固定の窓で復号する（`decisions.md` 170）。`0001` と同じ檔（`codec.py`）の隣の行を触るので、**`0001` を当てた後の文面から起こしてある**（檔名の順＝当てる順）。`YWK_DECODE_WINDOW=0` で一括の復号に戻る |
 
 ---
 

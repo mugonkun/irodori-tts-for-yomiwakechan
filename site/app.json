@@ -1,20 +1,20 @@
 {
   "v": 1,
   "name": "irodori-tts-ywk",
-  "version": "v2.1.1",
-  "builtAt": "2026-12-24T14:39:57Z",
+  "version": "v2.1.2",
+  "builtAt": "2026-12-25T04:47:26Z",
   "pageUrl": "https://mugonkun.github.io/irodori-tts-for-yomiwakechan/",
-  "note": "v2.1.1: the reason line returned to other apps no longer keeps part of a user name that contains a space, and is always one line",
+  "note": "v2.1.2: lighter on memory (GPU and main memory), and the inaudible AI watermark is no longer added to the audio",
   "installers": {
     "cuda": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.1/irodori-tts-ywk-setup-v2.1.1-cuda.exe",
-      "sha256": "34ddbbe7dfb1edabe2126d4c5f76071f6974d773c10f9cfac004e23b76d08d3e",
-      "sizeBytes": 57495689
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.2/irodori-tts-ywk-setup-v2.1.2-cuda.exe",
+      "sha256": "f418ab061e2bf1f7f388a4e625a879804d223cd39ede555d8116e95692f036a0",
+      "sizeBytes": 57496424
     },
     "radeon": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.1/irodori-tts-ywk-setup-v2.1.1-radeon.exe",
-      "sha256": "14507e4db57a350b4bf04b42ad5fdf2fd992d906403bab8b2f5d8845e24effc5",
-      "sizeBytes": 57495677
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.2/irodori-tts-ywk-setup-v2.1.2-radeon.exe",
+      "sha256": "97ef9a6419cccc15c5dc6e015b8e8990e007cf2ee2f594380330426b1a714ecc",
+      "sizeBytes": 57496429
     }
   }
 }

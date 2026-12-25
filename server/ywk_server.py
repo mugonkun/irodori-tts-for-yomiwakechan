@@ -80,7 +80,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-YWK_VERSION = "2.1.1"
+YWK_VERSION = "2.1.2"
 UPSTREAM_IRODORI_TTS = "8224daf"
 UPSTREAM_SERVER = "841fb7c"
 
@@ -2197,6 +2197,62 @@ def _loader_is_current() -> bool:
     return _loader_thread is threading.current_thread()
 
 
+def release_load_reserve() -> str:
+    """Hand the load-time GPU reserve back to the driver, once, right after the load.
+
+    The upstream loader moves the fp32 weights to the GPU and casts them to the runtime
+    dtype there, so the caching allocator ends the load holding about 3.0 GiB for 1.7 GiB of
+    live tensors (measured on both backends, decisions.md 170).  Nothing asks for blocks of
+    that size again, so the difference just sits in the pool and in the task manager's meter.
+    One ``empty_cache()`` here costs a few milliseconds and no later request pays for it.
+
+    ``YWK_RELEASE_LOAD_RESERVE=0`` keeps the old behaviour.  Returns what happened, for the log.
+    """
+    if os.environ.get("YWK_RELEASE_LOAD_RESERVE", "1").strip() == "0":
+        return "off"
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return "no-gpu"
+        before = int(torch.cuda.memory_reserved())
+        torch.cuda.empty_cache()
+        after = int(torch.cuda.memory_reserved())
+    except Exception as exc:  # noqa: BLE001 -- a courtesy; the load itself has already succeeded
+        return "error: " + _one_line_reason(exc)
+    return f"{before // (1024 * 1024)} -> {after // (1024 * 1024)} MiB reserved"
+
+
+def trim_working_set() -> str:
+    """Give the pages that only the load touched back to Windows, once.
+
+    Loading touches about 2 GiB of host memory (imports, the CUDA / ROCm libraries, the
+    weights on their way to the GPU).  Serving touches very little of it again: after one
+    trim, 24 sentences brought 123 MiB back and took the same time (Radeon 8060S,
+    decisions.md 170).  Without the trim the rest stays resident until Windows runs short.
+
+    This lowers what sits in physical memory, not the commit charge.  ``YWK_TRIM_WORKING_SET=0``
+    turns it off (the launcher reads the same name for itself).  Returns what happened, for the log.
+    """
+    if os.environ.get("YWK_TRIM_WORKING_SET", "1").strip() == "0":
+        return "off"
+    if os.name != "nt":
+        return "not-windows"
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        psapi.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
+        psapi.EmptyWorkingSet.restype = ctypes.c_int
+        if not psapi.EmptyWorkingSet(kernel32.GetCurrentProcess()):
+            return f"failed (winerror {ctypes.get_last_error()})"
+    except Exception as exc:  # noqa: BLE001 -- a courtesy; never a reason to fail the load
+        return "error: " + _one_line_reason(exc)
+    return "done"
+
+
 def _load_runtime_body(
     manager: Any, done: threading.Event, stop: threading.Event
 ) -> None:
@@ -2231,6 +2287,8 @@ def _load_runtime_body(
         # 載り終えた糸が、死にかけの process で GPU を叩いて stderr に書くのを防ぐ。
         if stop.is_set() or not _loader_is_current():
             return
+        _loader_note("load reserve released: " + release_load_reserve())
+        _loader_note("working set trimmed: " + trim_working_set())
         note_device_once()
         _start_on_start_jobs()
     finally:
@@ -2938,6 +2996,9 @@ def _warmup_run(run_id: str, shots: list[dict[str, Any]], text: str) -> None:
         _warmup_run_shots(run_id, shots, text)
     finally:
         _clear_cancel_flag(_warmup_cancel, _warmup_lock, _warmup, run_id)
+        # The first shots touch their own one-time pages (kernel selection, lazy imports):
+        # hand those back too, so the process settles at what serving really uses.
+        trim_working_set()
 
 
 def _warmup_run_shots(run_id: str, shots: list[dict[str, Any]], text: str) -> None:

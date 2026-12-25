@@ -265,13 +265,11 @@ torchaudio==2.11.0.2+rocm10.0.0             （cpu 変種は torchaudio==2.10.0�
 
 ## 6. `models.json`
 
-- 3 リポ・22 檔・**3,570,982,039 B**（2026-09-04 の生成）。
+- 2 リポ・9 檔・**3,500,653,343 B**（2026-09-04 の生成から、2026-12-25 に 3 件目 `sony/silentcipher`＝13 檔・70,328,696 B を外した＝裁定 169。透かしを掛けなくなったので、そのモデルも取らない）。
 - `Aratako/Irodori-TTS-v4.1-Small` は設計書指定の revision `2b28324dc263ed5e6638b3cf3dd94c82ead07b4b` を pin
   （`model.safetensors` 3,064,295,596 B・sha256 は HF API の `lfs.oid`）。
-- 残り 2 本は生成時点の head を pin し、`head_at_generation` にも同じ値を残す。
-- `sony/silentcipher` は **リポジトリ全体**が要る＝上流 `silentcipher/server.py:475` が
-  `snapshot_download(repo_id="sony/silentcipher")` を `allow_patterns` 無しで呼ぶため。
-  この repo の `.ckpt` は LFS ではないので **git blob sha1 でしか検証できない**（`verify: "git-blob-sha1"`）。
+- 残り 1 本（コーデック）は生成時点の head を pin し、`head_at_generation` にも同じ値を残す。
+- **`runtime-*.json` の `silentcipher` の項（archive）は残してある**。抜くと、ランチャが「実行系の中身が変わった」と見て、入れてある機体すべてに実行系の取り直し（数 GB）をさせる。パッケージは入るが、`patches/0002` で import されなくなる。
 - `hf_cache_dir` は `models--<repo を -- で連結>`＝`HF_HOME/hub/` 直下に出来るディレクトリ名。
 - **注意**＝`ywk_fetch_models.py --check-only` は pin した revision の**全檔**を見るので、
   上流サーバが必要分だけ落とした既存キャッシュに対しては `.gitattributes` や `README.md` を「無い」と報告する。
@@ -288,16 +286,18 @@ torchaudio==2.11.0.2+rocm10.0.0             （cpu 変種は torchaudio==2.10.0�
 | `runtime-cu126` | 101 | **2,632.9 MiB**（うち torch 2,589,881,452 B） |
 | `runtime-rocm-gfx1151` | 107 | **1,465.5 MiB**（うち AMD 由来 8 件で 1,367,591,795 B・残り 169,104,569 B は cpu 変種と同じ item） |
 
-＋ `python-embed` 11,133,606 B ＋ `vc_redist` 25,635,768 B ＋ モデル 3,570,982,039 B。
+＋ `python-embed` 11,133,606 B ＋ `vc_redist` 25,635,768 B ＋ モデル 3,500,653,343 B（2026-12-25 まで 3,570,982,039 B）。
 
 **初回取得の合計（台帳の `size` の総和）と、取得中に要る空きは別物**（便 D（2）の low 10 の是正・2026-09-05）。
 
 | 変種 | 落とすバイト（`python-embed`＋`vc_redist`＋`runtime-<変種>`＋`models` の `size`） | GiB | 取得中に要る空き |
 |---|---|---|---|
-| `cpu` | 3,891,000,522 B | **3.62 GiB** | **4.53 GiB** |
-| `cu130` | 5,646,269,459 B | **5.26 GiB** | **11.56 GiB** |
-| `cu126` | 6,368,537,681 B | **5.93 GiB** | **14.45 GiB** |
-| `rocm-gfx1151` | 5,144,447,777 B | **4.79 GiB** | **9.55 GiB** |
+| `cpu` | 3,820,671,826 B | **3.56 GiB** | **4.53 GiB** ※ |
+| `cu130` | 5,575,940,763 B | **5.19 GiB** | **11.56 GiB** ※ |
+| `cu126` | 6,298,208,985 B | **5.87 GiB** | **14.45 GiB** ※ |
+| `rocm-gfx1151` | 5,074,119,081 B | **4.73 GiB** | **9.55 GiB** ※ |
+
+※ 「落とすバイト」は 2026-12-25 に透かしのモデル 70,328,696 B を引いた値（裁定 169）。「取得中に要る空き」は引く前に出した値のままで、足し直していない（約 0.07 GiB 小さくなるはず）。
 
 - この表は各 json の `size` を足し直した値（工具席・便 D（2）・2026-09-05）。cu130 は **5.26 GiB** であり、
   以前ここに書いていた「約 5.4 GiB」は調査便の**見積の丸め**であって台帳の実値ではない
