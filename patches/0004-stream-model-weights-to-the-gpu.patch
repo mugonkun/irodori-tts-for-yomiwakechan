@@ -1,0 +1,279 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: irodori-tts-for-yomiwakechan <noreply@example.invalid>
+Date: Fri, 25 Dec 2026 00:00:00 +0900
+Subject: [PATCH] inference_runtime: stream the model weights straight to the GPU
+
+InferenceRuntime.from_key builds the model with random fp32 parameters (about
+3.9 GiB of host memory for v4.1-Small), reads the whole safetensors file into
+host memory (about 2.9 GiB), copies the values in, moves the fp32 model to the
+GPU and only then casts it to the runtime dtype.  All of that is given back
+afterwards, but while it lasts the process commits 10-11 GiB, which a PC with
+16 GB of memory and a small page file may not have.
+
+For a GPU load of a plain safetensors checkpoint the model is now built with its
+parameters on the meta device (no data), and the file is read one tensor at a
+time: cast to the runtime dtype on the CPU, sent to the GPU, buffer reused.
+The values are the same ones the standard path ends up with (the fp32 -> bf16
+rounding is the same on the CPU and on the GPU).
+
+Anything unexpected (quantized or LoRA checkpoint, unknown dtype, a tensor the
+checkpoint does not provide, any exception) falls back to the standard path.
+YWK_STREAM_LOAD=0 turns the new path off.  LAST_MODEL_LOAD says which path ran.
+
+Applies on top of 0001 and 0002 (same file).
+
+Base: 8224dafb46d0aba89209a8f905f1cb7e3299d9c1 + 0001 + 0002
+---
+diff --git a/irodori_tts/inference_runtime.py b/irodori_tts/inference_runtime.py
+index 1807fae..d92bcbe 100644
+--- a/irodori_tts/inference_runtime.py
++++ b/irodori_tts/inference_runtime.py
+@@ -4,7 +4,9 @@ import gc
+ import hashlib
+ import json
+ import math
++import os
+ import secrets
++import struct
+ import threading
+ import time
+ from collections.abc import Callable
+@@ -528,6 +530,179 @@ def _load_checkpoint_for_inference(
+     return _load_checkpoint_from_pt(path)
+ 
+ 
++# How the model weights were loaded last time ("streamed", or "standard (<why>)").
++LAST_MODEL_LOAD = "standard"
++
++_STREAM_DTYPES = {
++    "F64": torch.float64,
++    "F32": torch.float32,
++    "F16": torch.float16,
++    "BF16": torch.bfloat16,
++    "I64": torch.int64,
++    "I32": torch.int32,
++    "I16": torch.int16,
++    "I8": torch.int8,
++    "U8": torch.uint8,
++    "BOOL": torch.bool,
++}
++
++
++def _stream_safetensors_to_device(
++    path: Path,
++    *,
++    device: torch.device,
++    dtype: torch.dtype,
++) -> tuple[dict[str, torch.Tensor], dict]:
++    """Read a safetensors file one tensor at a time and put each tensor on `device`.
++
++    Floating point tensors are cast to `dtype` on the CPU first, so neither the whole
++    file nor an fp32 copy of the model is ever held in host memory or on the device.
++    """
++    state: dict[str, torch.Tensor] = {}
++    with open(path, "rb", buffering=0) as handle:
++        (header_size,) = struct.unpack("<Q", handle.read(8))
++        header = json.loads(handle.read(header_size))
++        if not isinstance(header, dict):
++            raise ValueError("safetensors header is not a mapping")
++        metadata = header.pop("__metadata__", None) or {}
++        if parse_quantization_metadata(metadata) is not None:
++            raise ValueError("quantized checkpoint")
++        if not header:
++            raise ValueError("no model weights")
++        data_start = 8 + header_size
++        entries = sorted(header.items(), key=lambda item: item[1]["data_offsets"][0])
++        largest = max(entry["data_offsets"][1] - entry["data_offsets"][0] for _, entry in entries)
++        buffer = bytearray(max(largest, 1))
++        view = memoryview(buffer)
++        for name, entry in entries:
++            begin, end = entry["data_offsets"]
++            size = end - begin
++            source_dtype = _STREAM_DTYPES[entry["dtype"]]
++            shape = [int(dim) for dim in entry["shape"]]
++            if size == 0:
++                tensor = torch.empty(shape, dtype=source_dtype)
++            else:
++                handle.seek(data_start + begin)
++                filled = 0
++                while filled < size:
++                    count = handle.readinto(view[filled:size])
++                    if not count:
++                        raise ValueError(f"safetensors file ends inside tensor {name}")
++                    filled += count
++                tensor = torch.frombuffer(
++                    buffer,
++                    dtype=source_dtype,
++                    count=size // source_dtype.itemsize,
++                ).view(shape)
++            if tensor.is_floating_point():
++                # .to(dtype) copies unless the dtype already matches; .to(device) then copies
++                # to the device before `buffer` is reused for the next tensor.
++                state[name] = tensor.to(dtype=dtype).to(device=device)
++            else:
++                state[name] = tensor.to(device=device)
++            del tensor
++    return state, metadata
++
++
++def _construct_model_without_weights(model_cfg: ModelConfig, text_encoder_config: dict | None):
++    """Build the module tree while keeping no parameter data (parameters live on the meta device).
++
++    The standard path fills every parameter with random fp32 numbers that the checkpoint
++    replaces a moment later (about 3.9 GiB of host memory for v4.1-Small).  Buffers stay real.
++    The hook sits on the class, so it only acts for the thread that is building this model:
++    a module built by any other thread in the meantime keeps its real parameters.
++    """
++    register = torch.nn.Module.register_parameter
++    builder = threading.get_ident()
++
++    def register_on_meta(self, name, param):
++        register(self, name, param)
++        if param is not None and threading.get_ident() == builder:
++            self._parameters[name] = torch.nn.Parameter(
++                param.detach().to("meta"),
++                requires_grad=param.requires_grad,
++            )
++
++    torch.nn.Module.register_parameter = register_on_meta
++    try:
++        return TextToLatentRFDiT(
++            model_cfg,
++            pretrained_backbone_config=text_encoder_config,
++            # The standard path passes `not use_pretrained_text_encoder`, and the constructor only
++            # reads the flag when use_pretrained_text_encoder is set: it is False whenever it matters.
++            load_pretrained_backbone_weights=False,
++        )
++    finally:
++        torch.nn.Module.register_parameter = register
++
++
++def _load_model_streamed(
++    path: Path,
++    *,
++    device: torch.device,
++    dtype: torch.dtype,
++):
++    model_state, metadata = _stream_safetensors_to_device(path, device=device, dtype=dtype)
++    flat_config = _parse_json_mapping(
++        metadata.get(_CONFIG_META_KEY),
++        field=_CONFIG_META_KEY,
++        path=path,
++        required=True,
++    )
++    text_encoder_config = _parse_json_mapping(
++        metadata.get(_TEXT_ENCODER_CONFIG_META_KEY),
++        field=_TEXT_ENCODER_CONFIG_META_KEY,
++        path=path,
++    )
++    model_cfg_dict, train_cfg = _split_flat_checkpoint_config(path=path, flat_config=flat_config)
++    model_cfg = merge_dataclass_overrides(
++        ModelConfig(),
++        model_cfg_dict,
++        section="checkpoint model_config",
++    )
++    if is_torchao_quantized_state_dict(model_state) or checkpoint_state_uses_lora(model_state):
++        raise ValueError("quantized or LoRA checkpoint")
++    model = _construct_model_without_weights(model_cfg, text_encoder_config)
++    model.load_state_dict(model_state, assign=True)
++    model_state.clear()
++    left = [name for name, tensor in model.named_parameters() if tensor.is_meta]
++    left += [name for name, tensor in model.named_buffers() if tensor.is_meta]
++    if left:
++        raise ValueError(f"{len(left)} tensors were not in the checkpoint (first: {left[0]})")
++    model = model.to(device)
++    model = _move_inference_module(model, device=device, dtype=dtype)
++    return model, model_cfg, train_cfg
++
++
++def _try_load_model_streamed(
++    path: Path,
++    *,
++    device: torch.device,
++    dtype: torch.dtype,
++):
++    """Stream the checkpoint straight to the GPU; None means "use the standard path".
++
++    YWK_STREAM_LOAD=0 turns this off.  Any failure falls back to the standard path, which
++    then reports its own error if the checkpoint itself is at fault.
++    """
++    global LAST_MODEL_LOAD
++    if os.environ.get("YWK_STREAM_LOAD", "").strip() == "0":
++        LAST_MODEL_LOAD = "standard (YWK_STREAM_LOAD=0)"
++        return None
++    if device.type != "cuda" or path.suffix.lower() != ".safetensors":
++        LAST_MODEL_LOAD = "standard (not a GPU load of a safetensors file)"
++        return None
++    try:
++        result = _load_model_streamed(path, device=device, dtype=dtype)
++    except Exception as exc:  # noqa: BLE001 - every failure means "load the standard way"
++        LAST_MODEL_LOAD = f"standard (stream load gave up: {type(exc).__name__}: {str(exc)[:160]})"
++        gc.collect()
++        torch.cuda.empty_cache()
++        return None
++    LAST_MODEL_LOAD = "streamed"
++    return result
++
++
+ def _split_hf_checkpoint_source(source: str) -> tuple[str, str | None]:
+     raw = str(source).strip().strip("/")
+     if not raw:
+@@ -633,27 +808,36 @@ class InferenceRuntime:
+         )
+ 
+         checkpoint_path = Path(key.checkpoint)
+-        model_state, model_cfg_dict, train_cfg, text_encoder_config = (
+-            _load_checkpoint_for_inference(checkpoint_path)
+-        )
+-        model_cfg = merge_dataclass_overrides(
+-            ModelConfig(),
+-            model_cfg_dict,
+-            section="checkpoint model_config",
++        streamed = _try_load_model_streamed(
++            checkpoint_path,
++            device=model_device,
++            dtype=model_dtype,
+         )
++        if streamed is not None:
++            model, model_cfg, train_cfg = streamed
++        else:
++            model_state, model_cfg_dict, train_cfg, text_encoder_config = (
++                _load_checkpoint_for_inference(checkpoint_path)
++            )
++            model_cfg = merge_dataclass_overrides(
++                ModelConfig(),
++                model_cfg_dict,
++                section="checkpoint model_config",
++            )
+ 
+-        model = TextToLatentRFDiT(
+-            model_cfg,
+-            pretrained_backbone_config=text_encoder_config,
+-            load_pretrained_backbone_weights=not model_cfg.use_pretrained_text_encoder,
+-        )
+-        quantized_model = is_torchao_quantized_state_dict(model_state)
+-        model.load_state_dict(
+-            model_state,
+-            assign=model_cfg.use_pretrained_text_encoder or quantized_model,
+-        )
+-        model = model.to(model_device)
+-        model = _move_inference_module(model, device=model_device, dtype=model_dtype)
++            model = TextToLatentRFDiT(
++                model_cfg,
++                pretrained_backbone_config=text_encoder_config,
++                load_pretrained_backbone_weights=not model_cfg.use_pretrained_text_encoder,
++            )
++            quantized_model = is_torchao_quantized_state_dict(model_state)
++            model.load_state_dict(
++                model_state,
++                assign=model_cfg.use_pretrained_text_encoder or quantized_model,
++            )
++            del model_state
++            model = model.to(model_device)
++            model = _move_inference_module(model, device=model_device, dtype=model_dtype)
+         model.eval()
+         model = _maybe_compile_inference_model(
+             model,
+-- 
+2.51.0
+
