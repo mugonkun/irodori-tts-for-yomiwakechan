@@ -1,20 +1,20 @@
 {
   "v": 1,
   "name": "irodori-tts-ywk",
-  "version": "v2.1.3",
-  "builtAt": "2026-12-25T07:50:16Z",
+  "version": "v2.1.4",
+  "builtAt": "2026-12-25T09:18:01Z",
   "pageUrl": "https://mugonkun.github.io/irodori-tts-for-yomiwakechan/",
-  "note": "v2.1.3: reserves much less main memory (commit), at start-up and while running; the audio is unchanged",
+  "note": "v2.1.4: reports when reading got slow because GPU memory is contended (gpu_pressure on /ywk/control and /ywk/status, two response headers, one line in the window)",
   "installers": {
     "cuda": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.3/irodori-tts-ywk-setup-v2.1.3-cuda.exe",
-      "sha256": "2b0929c1ebe4c5aea4a984316dbb888124bfaa5a694e9d5eb6fba23d018bf04c",
-      "sizeBytes": 57498810
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.4/irodori-tts-ywk-setup-v2.1.4-cuda.exe",
+      "sha256": "97cacafabddc63ba61407e3668b35fa49f7bbe79529fdbdd5e785240fc996902",
+      "sizeBytes": 57486360
     },
     "radeon": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.3/irodori-tts-ywk-setup-v2.1.3-radeon.exe",
-      "sha256": "2b63f7783a0b53095a86fd92d990295705afe21b275e1269d122afd5ab3fb0eb",
-      "sizeBytes": 57498813
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.1.4/irodori-tts-ywk-setup-v2.1.4-radeon.exe",
+      "sha256": "a2433e5388ab8bd4e0249b2a97fe71d9454e1ae68fd5d9d2ee9f4312015a0d21",
+      "sizeBytes": 57486360
     }
   }
 }
