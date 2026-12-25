@@ -146,7 +146,9 @@ $ExpectedAppFiles = 109
 # Same day (decisions.md 170): 6,134,698 -> 6,139,576 B. patches\0003 (windowed decode) adds lines to
 # server\upstream\Irodori-TTS\irodori_tts\codec.py and server\ywk_server.py gained release_load_reserve()
 # and trim_working_set().
-$ExpectedAppBytes = @([int64]6139576)
+# v2.1.3 (2026-12-25, decisions.md 171): 6,139,576 -> 6,147,745 B. patches\0004 (weights streamed to the GPU)
+# adds lines to inference_runtime.py, and ywk_server.py notes which load path ran.
+$ExpectedAppBytes = @([int64]6147745)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --

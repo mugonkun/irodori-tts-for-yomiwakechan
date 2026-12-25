@@ -2287,6 +2287,11 @@ def _load_runtime_body(
         # 載り終えた糸が、死にかけの process で GPU を叩いて stderr に書くのを防ぐ。
         if stop.is_set() or not _loader_is_current():
             return
+        # patches/0004＝重みを 1 本ずつ GPU へ流す読み方が通ったか、今までの読み方に戻ったか（理由つき）。
+        _loader_note(
+            "model weights: "
+            + str(getattr(sys.modules.get("irodori_tts.inference_runtime"), "LAST_MODEL_LOAD", "unknown"))
+        )
         _loader_note("load reserve released: " + release_load_reserve())
         _loader_note("working set trimmed: " + trim_working_set())
         note_device_once()

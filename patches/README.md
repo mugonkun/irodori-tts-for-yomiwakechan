@@ -10,6 +10,7 @@
 | `0001-audio-io-fallback-on-importerror.patch` | `upstream/Irodori-TTS` @ `8224daf` | 3 | 上流へ PR を出す（下書きは patch の commit message そのもの） |
 | `0002-remove-silentcipher-watermark.patch` | `upstream/Irodori-TTS` @ `8224daf` | 4 | **配布版だけの変更**（上流へは出さない）＝透かしを読み込まない・掛けない（`decisions.md` 169）。`irodori_tts/watermark.py` は残り、import されなくなるだけ。`0001` と同じ檔（`inference_runtime.py`）を触るが、ハンクは重ならない |
 | `0003-decode-latent-in-fixed-windows.patch` | `upstream/Irodori-TTS` @ `8224daf` **＋ `0001`** | 3 | **配布版だけの変更**＝64 フレームより長い潜在を、64 フレーム固定の窓で復号する（`decisions.md` 170）。`0001` と同じ檔（`codec.py`）の隣の行を触るので、**`0001` を当てた後の文面から起こしてある**（檔名の順＝当てる順）。`YWK_DECODE_WINDOW=0` で一括の復号に戻る |
+| `0004-stream-model-weights-to-the-gpu.patch` | `upstream/Irodori-TTS` @ `8224daf` **＋ `0001`・`0002`** | 3 | **配布版だけの変更**＝モデルの重みを 1 本ずつ GPU へ流し込む（`decisions.md` 171）。今までは、乱数の fp32 の重み（約 3.9 GiB）を作り、重みの檔を丸ごとメインメモリに読んでから（約 2.9 GiB）GPU へ送っていたので、読み込みの間だけ確保が 10〜11 GiB になっていた。GPU への読み込みで、量子化も LoRA も無い safetensors の時だけ通る道で、うまく行かない時は今までの読み方に戻る。`YWK_STREAM_LOAD=0` で止まる。`0001`・`0002` と同じ檔（`inference_runtime.py`）を触るので、**その 2 つを当てた後の文面から起こしてある** |
 
 ---
 
