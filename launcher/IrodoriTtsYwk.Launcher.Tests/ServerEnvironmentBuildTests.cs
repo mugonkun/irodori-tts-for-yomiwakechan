@@ -101,6 +101,30 @@ public sealed class ServerEnvironmentBuildTests
 
     [Theory]
     [InlineData(RuntimeVariants.RocmGfx1151, true)]
+    [InlineData(RuntimeVariants.Cu130, true)]
+    [InlineData(RuntimeVariants.Cu126, true)]
+    [InlineData(RuntimeVariants.Cpu, false)]
+    public void 行列計算の作業スレッドは_全部をGPUに載せる形でだけ起こさせない(string variant, bool expected)
+    {
+        // 裁定 171＝numpy と scipy の OpenBLAS が、使われない作業スレッドの作業域を 1.5 GB ほど確保する
+        // （32 スレッドの機体）。全部を GPU に載せる形では使っていないので 1 本にする。CPU 変種は今のまま。
+        // 親の環境に同じ名が在る時はそちらを通すので、この試験は名が無い時だけを見る。
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(ServerEnvironment.OpenBlasNumThreads)))
+        {
+            return;
+        }
+
+        var env = ServerEnvironment.Build(Settings(variant), Paths(), gpuIndex: RuntimeVariants.IsCpu(variant) ? null : 0);
+
+        Assert.Equal(expected, env.ContainsKey(ServerEnvironment.OpenBlasNumThreads));
+        if (expected)
+        {
+            Assert.Equal("1", env[ServerEnvironment.OpenBlasNumThreads]);
+        }
+    }
+
+    [Theory]
+    [InlineData(RuntimeVariants.RocmGfx1151, true)]
     [InlineData(RuntimeVariants.Cu130, false)]
     [InlineData(RuntimeVariants.Cu126, false)]
     [InlineData(RuntimeVariants.Cpu, false)]

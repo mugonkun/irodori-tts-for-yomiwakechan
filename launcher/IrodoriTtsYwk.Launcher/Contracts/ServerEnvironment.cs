@@ -117,6 +117,22 @@ public static class ServerEnvironment
     /// <summary><c>0</c>＝空いたページをすぐ OS に返す。</summary>
     public const string MimallocPurgeDelayNow = "0";
 
+    /// <summary>
+    /// numpy と scipy が同梱する行列計算（OpenBLAS）の、計算用スレッドの数。
+    /// <para>
+    /// OpenBLAS は読み込まれた時に、CPU のスレッド数ぶん（上限 24）の作業スレッドを起こし、1 本ごとに 32 MB の
+    /// 作業域を確保する。numpy と scipy が別々に 1 組ずつ持つので、32 スレッドの機体では
+    /// 32 MB × 23 本 × 2 組 ≒ 1.5 GB が、使われないまま子の確保（コミット）に載る（裁定 171 の実測＝
+    /// 素の python で numpy と scipy を読むだけで 1,515 MB → <c>1</c> を置くと 36 MB）。
+    /// 読み上げの計算は GPU の上で行うので、この行列計算は使っていない＝<c>1</c> にしても音はビット同一・所要も同じ。
+    /// OpenBLAS は DLL が読まれる時に環境変数を読むので、<b>子を起こす前に</b>載せる。
+    /// </para>
+    /// </summary>
+    public const string OpenBlasNumThreads = "OPENBLAS_NUM_THREADS";
+
+    /// <summary><c>1</c>＝作業スレッドを起こさない（呼んだスレッドだけで計算する）。</summary>
+    public const string OpenBlasNumThreadsOne = "1";
+
     /// <summary>MIOpen の探索の様態（Radeon（ROCm）だけ・裁定 157）。</summary>
     public const string MiopenFindMode = "MIOPEN_FIND_MODE";
 
@@ -255,6 +271,16 @@ public static class ServerEnvironment
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(MimallocPurgeDelay)))
         {
             env[MimallocPurgeDelay] = MimallocPurgeDelayNow;
+        }
+
+        // 子の確保（コミット）＝numpy と scipy の行列計算の作業スレッドを起こさせない（裁定 171）。
+        // モデルも復号も GPU に載る形だけ＝そこでは、この行列計算を使っていない事を確かめてある。
+        // 復号を CPU に置く形（試作の世代・旧世代の Radeon）と CPU 変種は、確かめていないので今のまま。
+        // 親の環境に同じ名が在れば、そちらを通す（試す時に値を変えられるように）。
+        if (RuntimeVariants.UsesGpu(variant) && codecDevice != "cpu"
+            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(OpenBlasNumThreads)))
+        {
+            env[OpenBlasNumThreads] = OpenBlasNumThreadsOne;
         }
 
         if (hideOthers)
