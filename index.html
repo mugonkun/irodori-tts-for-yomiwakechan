@@ -220,6 +220,7 @@
       <li><strong>声は自分の音声ファイルから作ります。</strong>最初から入っている声は「シャンパンコール（ホスクラ）」の 1 つだけです。</li>
       <li>配信ソフト <strong>読み分けちゃん2</strong> の読み上げにも、<a href="developers.html">自分のアプリやスクリプト</a>（OpenAI 互換の API）からも使えます。</li>
       <li>使わない間は〔休止〕でグラフィックスのメモリを空けられます。ゲームや配信ソフトと同じパソコンで使う方に。</li>
+      <li><strong>短い文なら 1 秒ほどで声になります。</strong>コメントが来てから読み始めるまでが短いのが持ち味です（<a href="#memory">速さとメモリの目安</a>）。</li>
     </ul>
   </header>
 
@@ -347,6 +348,7 @@
     <li><strong>NVIDIA のグラフィックス（GeForce / RTX など）</strong>、または <strong>AMD の Radeon</strong>
       （Radeon で確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S だけです。RX 9000／7000／6000 シリーズと RX 5700／5600 XT は<a href="#radeon-testers">試作</a>で、まだ実機で動かせていません）</li>
     <li>グラフィックスのメモリ（VRAM）は <strong>6 GB 以上</strong>が目安です（確かめた 2 つでは、読み上げに約 3 GB 使いました）</li>
+    <li>メインメモリは、実際に使うのは <strong>0.5 GB ほど</strong>です。ただし「予約」として、GeForce RTX で <strong>約 5 GB</strong>、Radeon で <strong>約 2 GB</strong> を取ります（<a href="#memory">くわしく</a>）</li>
     <li><strong>グラフィックスドライバ</strong>が新しいこと。NVIDIA なら <strong>580.00 以上</strong>だと CUDA 13.0 で、
       <strong>528.33 以上</strong>なら CUDA 12.6 で動きます。古いままだと、アプリが理由と直し方を出します。</li>
     <li><strong>空き容量 12 GB</strong> ほど（準備のあいだだけ必要です。終わったあと、このアプリが使うのは <strong>約 8 GB</strong> です）</li>
@@ -371,6 +373,25 @@
     <p>はじめは、アプリが 1 つ選んでおきます（グラフィックスのメモリが 6 GB 以上ある物のうち、いちばん少ない物。同じなら、メインの画面につないでいない方）。</p>
     <p>NVIDIA のグラフィックスは CUDA、AMD の Radeon は ROCm というしくみで動かします。<strong>できることも、入っている声も同じ</strong>です。もう一方を使うのに要る物は、はじめてそちらを選んだときにダウンロードします（約 5 GB）。</p>
     <p class="aside">2 つが入っているパソコンで確かめたのは、<strong>Radeon 8060S（内蔵）＋ GeForce RTX 3090（OCuLink の外付け）</strong>の 1 台だけです。ほかの組み合わせは確かめていません。</p>
+  </details>
+
+  <details id="memory">
+    <summary>速さとメモリは、どのくらい？</summary>
+    <p>確かめた 2 つのグラフィックスで測った値です（v2.1.3）。</p>
+    <div class="tbl">
+    <table>
+      <tr><th></th><th>GeForce RTX 3090（CUDA）</th><th>Radeon 8060S（ROCm）</th></tr>
+      <tr><td>短い 1 文が声になるまで</td><td>約 0.8 秒</td><td>約 1.1 秒</td></tr>
+      <tr><td>グラフィックスのメモリ</td><td>約 2.7 GB</td><td>約 3 GB</td></tr>
+      <tr><td>メインメモリ（実際に使う量）</td><td>0.3〜0.5 GB</td><td>0.3〜0.5 GB</td></tr>
+      <tr><td>メインメモリ（予約する量）</td><td>約 5 GB</td><td>約 2 GB</td></tr>
+      <tr><td>起動の途中だけ（15〜30 秒）</td><td>実際に約 2.3 GB・予約 約 5.5 GB</td><td>実際に約 2.2 GB・予約 約 2.5 GB</td></tr>
+    </table>
+    </div>
+    <p><strong>「予約」とは</strong>、Windows がこのアプリのために取っておく量です。タスク マネージャーでは「コミット サイズ」の列に出ます。「メモリ」の列に出る、実際に使う量とは別の数字です。予約は、パソコン全体の上限（メモリ＋ページ ファイル）から引かれます。ページ ファイルを切っている・小さく固定しているパソコンでは、予約の分の空きが要ります。</p>
+    <p>GeForce RTX の予約が多いのは、CUDA では、グラフィックスのメモリと同じ量（約 2.5 GB）が、メインメモリの予約にも付くためです。この分は、ふだんは実際のメモリを使いません。</p>
+    <p><strong>予約が多いのは、速さとの引き換えです。</strong>このアプリは、NVIDIA は CUDA、Radeon は ROCm で動かしています。同じパソコン・同じ声・同じ 24 文で、Vulkan で動かす別のソフトと比べたところ、読み終えるまでの時間は約半分でした（できた音 1 秒あたりに直すと、1.4〜1.5 倍の速さ）。そのかわり、グラフィックスのメモリは 0.2〜0.6 GB、GeForce RTX でのメインメモリの予約は約 2.5 GB、こちらの方が多く要ります。実際に使うメインメモリと、Radeon での予約は、同じくらいです。</p>
+    <p class="aside">どれも手元の 1 台で測った値です。文の長さ・声・パソコンで変わります。メインメモリの予約は、CPU のスレッドの数が多いパソコンほど少し増えます。</p>
   </details>
 
   <details>
