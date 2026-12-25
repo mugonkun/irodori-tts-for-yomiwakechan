@@ -130,6 +130,25 @@ public sealed record ControlMemory(
     [property: JsonPropertyName("dedicated")] long? Dedicated,
     [property: JsonPropertyName("sampled_at")] string? SampledAt);
 
+/// <summary>
+/// <c>gpu_pressure</c>（契約 ⑽ 10-2・<c>decisions.md</c> 172）。<b>判じるのは wrapper</b>で、
+/// ランチャは子をまたいで足し合わせるだけ（<see cref="GpuPressureHistory"/>）。
+/// </summary>
+public sealed record ControlGpuPressure(
+    [property: JsonPropertyName("state")] string State,
+    [property: JsonPropertyName("cause")] string? Cause,
+    [property: JsonPropertyName("affected_total")] int AffectedTotal,
+    [property: JsonPropertyName("affected_consecutive")] int AffectedConsecutive,
+    [property: JsonPropertyName("slow_count")] int SlowCount,
+    [property: JsonPropertyName("slow_since")] string? SlowSince,
+    [property: JsonPropertyName("last_affected_at")] string? LastAffectedAt,
+    [property: JsonPropertyName("last_checked_at")] string? LastCheckedAt,
+    [property: JsonPropertyName("last_ratio")] double? LastRatio)
+{
+    /// <summary>まだ何も判じていない形。</summary>
+    public static ControlGpuPressure Neutral { get; } = new("ok", null, 0, 0, 0, null, null, null, null);
+}
+
 public sealed record ControlServer(
     [property: JsonPropertyName("port")] int Port,
     [property: JsonPropertyName("pid")] int? Pid);
@@ -148,6 +167,7 @@ public sealed record ControlSnapshot(
     [property: JsonPropertyName("last_operation")] ControlLastOperation? LastOperation,
     [property: JsonPropertyName("gpu")] ControlGpu Gpu,
     [property: JsonPropertyName("memory")] ControlMemory Memory,
+    [property: JsonPropertyName("gpu_pressure")] ControlGpuPressure GpuPressure,
     [property: JsonPropertyName("server")] ControlServer Server);
 
 /// <summary>

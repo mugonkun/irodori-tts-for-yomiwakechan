@@ -794,6 +794,7 @@ public sealed class StatusViewModel : ObservableObject
         // `docs/contract.md` ⑹）。標本は `ApplyHost` が配る（§2-1c）。
         BandHostText = BandText.HostLine(State, _hostFieldPresent, _hostSeen, _hostBusy, IsControlBusy);
         RaisePropertyChanged(nameof(ReasonVisible));
+        RaisePropertyChanged(nameof(GpuPressureVisible));
     }
 
     /// <summary>
@@ -1004,6 +1005,7 @@ public sealed class StatusViewModel : ObservableObject
     private bool _resuming;
     private bool _wakeHintVisible;
     private bool _audioBroken;
+    private bool _gpuPressureSlow;
 
     /// <summary>wrapper が「出た音が音ではなかった」と告げる 1 行の頭（<c>server/ywk_server.py</c> と同じ綴り）。</summary>
     public const string AudioCheckMarker = "ywk_audio_check";
@@ -1024,11 +1026,28 @@ public sealed class StatusViewModel : ObservableObject
     /// </summary>
     public bool ReasonVisible => HasBandReason && !SleepConfirmOpen;
 
+    /// <summary>
+    /// 「グラフィックスのメモリが足りず…」の 1 行を出すか＝<c>ready</c> の間だけ。
+    /// 同じ場所を 2 行使う物（休止の確かめ・再開の案内）が出ている間は譲る。
+    /// </summary>
+    public bool GpuPressureVisible =>
+        _gpuPressureSlow
+        && State is ServerState.Ready
+        && _controlState is null or Services.Control.ControlContract.StateReady
+        && !SleepConfirmOpen
+        && !WakeHintVisible;
+
     /// <summary>再開が済んだ案内を出しているか（緑の名乗りの下・閉じられる）。</summary>
     public bool WakeHintVisible
     {
         get => _wakeHintVisible;
-        private set => SetProperty(ref _wakeHintVisible, value);
+        private set
+        {
+            if (SetProperty(ref _wakeHintVisible, value))
+            {
+                RaisePropertyChanged(nameof(GpuPressureVisible));
+            }
+        }
     }
 
     /// <summary>再開が済んだ（主窓が呼ぶ）。使える状態の間だけ出す。</summary>
@@ -1116,6 +1135,7 @@ public sealed class StatusViewModel : ObservableObject
                 RaisePropertyChanged(nameof(SleepButtonVisible));
                 RaisePropertyChanged(nameof(SleepConfirmText));
                 RaisePropertyChanged(nameof(ReasonVisible));
+                RaisePropertyChanged(nameof(GpuPressureVisible));
             }
         }
     }
@@ -1343,6 +1363,7 @@ public sealed class StatusViewModel : ObservableObject
             _serverAnswered = false;
             _runtimeLoaded = false;
             _audioBroken = false;
+            _gpuPressureSlow = false;
             RepaintMemory();
             GpuMismatch = null;
             RefreshBand();
@@ -1374,6 +1395,7 @@ public sealed class StatusViewModel : ObservableObject
 
         // 準備の読み上げで出た音が音ではなかった（wrapper の印＝`ywk_audio_check`）。
         _audioBroken = IsAudioCheckFailure(status.Warmup?.Error);
+        _gpuPressureSlow = status.GpuPressure?.IsSlow == true;
 
         DeviceText = Compose(status.Device);
         WarmupText = Compose(status.Warmup, warmupBlocked);

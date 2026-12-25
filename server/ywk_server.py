@@ -75,12 +75,13 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-YWK_VERSION = "2.1.3"
+YWK_VERSION = "2.1.4"
 UPSTREAM_IRODORI_TTS = "8224daf"
 UPSTREAM_SERVER = "841fb7c"
 
@@ -770,6 +771,7 @@ from irodori_tts.text_normalization import normalize_text as _upstream_normalize
 
 import ywk_dictionary  # noqa: E402
 import ywk_emoji  # noqa: E402
+import ywk_gpu_pressure  # noqa: E402
 import ywk_params  # noqa: E402
 from ywk_params import (  # noqa: E402
     DEFAULT_VOICE_ID,
@@ -1849,6 +1851,8 @@ async def _create_speech(request: Request):  # noqa: ANN202
         return _silent_speech_response(prepared)
     payload = prepared.payload
 
+    timings: list[_SynthesisTiming] = []
+    _synthesis_timings.set(timings)
     try:
         response = await _upstream_create_speech(payload)
     except Exception as exc:  # noqa: BLE001 -- record, then re-raise
@@ -1887,6 +1891,7 @@ async def _create_speech(request: Request):  # noqa: ANN202
             note_synthesis_failure(f"HTTP {status}")
         elif status < 400:
             note_synthesis_ok()
+            await _mark_gpu_pressure(response, timings)
     return _scrub_sse(response)
 
 
@@ -1958,6 +1963,137 @@ def synthesis_snapshot() -> dict[str, Any]:
         "last_ok_at": state["last_ok_at"],
         "last_error_at": state["last_error_at"],
     }
+
+
+# --------------------------------------------------------------------------
+# 5d. "slow because the GPU memory is contended" (decisions.md 172)
+#
+# The judging lives in ``ywk_gpu_pressure``; here is only the wiring.  What is
+# timed is the synthesis itself: ``_synthesize_chunks`` runs inside the
+# upstream's slot, so neither the queue nor a model load nor the encoding of the
+# wav can pass for a slow GPU.  The upstream calls it on the wav road only -- the
+# SSE road synthesises chunk by chunk on its own -- so a stream is never judged
+# and never counted (契約 ⑹ ``gpu_pressure``).
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _SynthesisTiming:
+    wall_s: float
+    audio_s: float
+    #: The number of sampling steps: it multiplies the cost, so syntheses are
+    #: only compared with others of the same number.
+    steps: Any
+    pieces: int
+
+
+#: Where the timed call leaves its numbers for the request it belongs to.
+_synthesis_timings: ContextVar[list[_SynthesisTiming] | None] = ContextVar(
+    "ywk_synthesis_timings", default=None
+)
+
+_upstream_synthesize_chunks = upstream._synthesize_chunks
+
+
+async def _timed_synthesize_chunks(runtime: Any, sampling_request: Any, chunks: Any) -> Any:
+    started = time.perf_counter()
+    result = await _upstream_synthesize_chunks(runtime, sampling_request, chunks)
+    wall_s = time.perf_counter() - started
+    timings = _synthesis_timings.get()
+    if timings is not None:
+        try:
+            timings.append(_synthesis_timing(wall_s, sampling_request, result, len(chunks)))
+        except Exception:  # noqa: BLE001 -- a measurement must not fail a request
+            logger.debug("gpu pressure: the synthesis could not be measured", exc_info=True)
+    return result
+
+
+# Rebound in this process only; the upstream source is not touched.
+upstream._synthesize_chunks = _timed_synthesize_chunks
+
+
+def _synthesis_timing(
+    wall_s: float, sampling_request: Any, result: Any, pieces: int
+) -> _SynthesisTiming:
+    return _SynthesisTiming(
+        wall_s=wall_s,
+        audio_s=upstream._audio_duration_seconds(result.audio, result.sample_rate),
+        steps=getattr(sampling_request, "num_steps", None),
+        pieces=pieces,
+    )
+
+
+def _gpu_index() -> int | None:
+    """The torch index of the GPU the model sits on; ``None`` on CPU or unloaded."""
+    device = getattr(_live_runtime(), "model_device", None)
+    if getattr(device, "type", None) != "cuda":
+        return None
+    if device.index is not None:
+        return int(device.index)
+    import torch  # noqa: PLC0415
+
+    return int(torch.cuda.current_device())
+
+
+def _probe_gpu_memory() -> ywk_gpu_pressure.GpuMemory | None:
+    index = _gpu_index()
+    if index is None:
+        return None
+    import torch  # noqa: PLC0415
+
+    free, total = torch.cuda.mem_get_info(index)
+    return ywk_gpu_pressure.GpuMemory(int(free), int(total), int(torch.cuda.memory_reserved(index)))
+
+
+def _new_gpu_pressure_detector() -> ywk_gpu_pressure.GpuPressureDetector:
+    return ywk_gpu_pressure.GpuPressureDetector(
+        # Late-bound, so the tests can swap the probes.
+        memory=lambda: _probe_gpu_memory(),
+        os_memory=lambda: ywk_gpu_pressure.read_os_memory(),
+        clock=_utc_stamp,
+    )
+
+
+_gpu_pressure = _new_gpu_pressure_detector()
+
+
+def _gpu_pressure_active() -> bool:
+    return ywk_gpu_pressure.enabled() and _gpu_index() is not None
+
+
+def gpu_pressure_snapshot() -> dict[str, Any]:
+    if not ywk_gpu_pressure.enabled():
+        return ywk_gpu_pressure.neutral_snapshot()
+    return _gpu_pressure.snapshot()
+
+
+async def _mark_gpu_pressure(response: Any, timings: list[_SynthesisTiming]) -> None:
+    """Judge the wav just synthesised; two headers when it was affected."""
+    try:
+        if not timings or not _gpu_pressure_active():
+            return
+        timing = timings[-1]
+        # Off the event loop: the probes talk to the driver and to the OS.
+        ratio = await upstream._run_blocking(
+            _gpu_pressure.judge,
+            timing.wall_s,
+            timing.audio_s,
+            profile=timing.steps,
+            pieces=timing.pieces,
+        )
+        if ratio is None:
+            return
+        response.headers["X-Irodori-Gpu-Pressure"] = "1"
+        response.headers["X-Irodori-Synth-Ratio"] = f"{ratio:.1f}"
+        logger.info(
+            "gpu memory pressure: wall=%.2fs audio_seconds=%.2f ratio=%.1f cause=%s",
+            timing.wall_s,
+            timing.audio_s,
+            ratio,
+            _gpu_pressure.snapshot()["cause"],
+        )
+    except Exception:  # noqa: BLE001 -- never into the request
+        logger.debug("gpu pressure: not judged", exc_info=True)
 
 
 def _sse_failure_reason(frame: str) -> str | None:
@@ -2695,6 +2831,9 @@ def ywk_status() -> dict[str, Any]:
         # 2026-12-23: 「生きているが合成が壊れている」の申告（5c）。**欄の追加は
         # schema を上げない**（契約 ⑻）・``runtime.error`` の意味は動かさない。
         "synthesis": synthesis_snapshot(),
+        # decisions.md 172: "slow because the GPU memory is contended" (5d).
+        # The launcher repeats this object at the top level of ``/ywk/control``.
+        "gpu_pressure": gpu_pressure_snapshot(),
         "warmup": warmup_snapshot(),
         "precompute": precompute_snapshot(),
     }
@@ -3160,10 +3299,13 @@ def _fire_warmup_shot(shot: dict[str, Any], text: str) -> None:
             last_error = exc
             _wait_until_quiet(WARMUP_QUIET_WAIT_S, cancel=_warmup_cancel)
             continue
+        started = time.perf_counter()
         try:
             result = upstream._synthesize_once(runtime, sampling_request)
+            wall_s = time.perf_counter() - started
         finally:
             _release_upstream_slot(semaphore)
+        _seed_gpu_pressure(wall_s, sampling_request, result)
         if warmup_audio_check_enabled():
             fault = audio_fault(getattr(result, "audio", None)) if result is not None else None
             if fault is not None:
@@ -3172,6 +3314,16 @@ def _fire_warmup_shot(shot: dict[str, Any], text: str) -> None:
                 )
         return
     raise RuntimeError(f"synthesis slot was busy for {_WARMUP_SLOT_ATTEMPTS} attempts: {last_error}")
+
+
+def _seed_gpu_pressure(wall_s: float, sampling_request: Any, result: Any) -> None:
+    """Give the pressure detector (5d) something to compare the first request with."""
+    try:
+        if _gpu_pressure_active():
+            timing = _synthesis_timing(wall_s, sampling_request, result, 1)
+            _gpu_pressure.seed(timing.wall_s, timing.audio_s, profile=timing.steps)
+    except Exception:  # noqa: BLE001 -- a measurement must not fail the warmup
+        logger.debug("gpu pressure: not seeded", exc_info=True)
 
 
 def _acquire_upstream_slot() -> Any:

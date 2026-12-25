@@ -61,6 +61,11 @@ public static class UiStrings
 
     // ===================== GPU メモリのメーター（帯の下・MainWindow.xaml）=====================
 
+    /// <summary>
+    /// GPU メモリの奪い合いで読み上げが遅い間だけ、帯の説明の欄に出す 1 行（契約 ⑹ の <c>gpu_pressure</c>）。
+    /// </summary>
+    public const string GpuPressureSlow = "グラフィックスのメモリが足りず、読み上げが遅くなっています。";
+
     /// <summary>メーターの札（詳しい状態の欄と同じ語）。</summary>
     public const string GpuMeterLabel = "GPU メモリ";
 

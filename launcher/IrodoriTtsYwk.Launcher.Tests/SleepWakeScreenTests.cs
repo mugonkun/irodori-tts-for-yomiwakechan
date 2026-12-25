@@ -329,6 +329,46 @@ public sealed class SleepWakeScreenTests
     }
 
     [Fact]
+    public void メモリが足りず遅い1行はreadyでslowの間だけ出る()
+    {
+        static StatusResponse Pressure(string state) =>
+            new() { GpuPressure = new StatusGpuPressure { State = state } };
+
+        var vm = Vm(out _);
+        vm.ApplyStatus(Pressure("slow"));
+        Assert.False(vm.GpuPressureVisible); // まだ ready ではない
+
+        vm.ApplyState(ServerState.Ready, null);
+        Assert.True(vm.GpuPressureVisible);
+        vm.ApplyControl(ControlContract.StateReady);
+        Assert.True(vm.GpuPressureVisible);
+
+        // 同じ場所を使う物が出ている間は譲る。
+        vm.OpenSleepConfirm();
+        Assert.False(vm.GpuPressureVisible);
+        vm.SleepConfirmOpen = false;
+        vm.ShowWakeHint();
+        Assert.False(vm.GpuPressureVisible);
+        vm.DismissWakeHint();
+        Assert.True(vm.GpuPressureVisible);
+
+        vm.ApplyStatus(Pressure("ok"));
+        Assert.False(vm.GpuPressureVisible);
+        vm.ApplyStatus(new StatusResponse()); // 欄の無い古い個体
+        Assert.False(vm.GpuPressureVisible);
+
+        vm.ApplyStatus(Pressure("slow"));
+        vm.ApplyControl(ControlContract.StateSuspending);
+        Assert.False(vm.GpuPressureVisible);
+        vm.ApplyControl(ControlContract.StateReady);
+        vm.ApplyState(ServerState.Failed, "落ちた");
+        Assert.False(vm.GpuPressureVisible);
+        vm.ApplyStatus(null);
+        vm.ApplyState(ServerState.Ready, null);
+        Assert.False(vm.GpuPressureVisible); // 前の個体の申告を次へ持ち越さない
+    }
+
+    [Fact]
     public void 再開の案内は使える間だけ出て呼ばれ始めたら消える()
     {
         var vm = Vm(out _);

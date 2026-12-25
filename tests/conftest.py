@@ -249,6 +249,9 @@ def baseline() -> Any:
     with ywk_server._synthesis_lock:
         ywk_server._synthesis.clear()
         ywk_server._synthesis.update(ywk_server._SYNTHESIS_IDLE)
+    # decisions.md 172: the baseline of one test must not judge the next one.
+    ywk_server._gpu_pressure = ywk_server._new_gpu_pressure_detector()
+    os.environ.pop("YWK_GPU_PRESSURE", None)
     # 裁定 105: the lifespan starts a background loader thread.  One test's
     # thread must not be alive while the next one reads ``runtime.error``.
     ywk_server.reset_runtime_loader()
