@@ -160,7 +160,7 @@ public sealed record StatusRequests
 
 /// <summary>
 /// <c>/ywk/status.gpu_pressure</c>（契約 ⑹・<c>decisions.md</c> 172）＝「GPU メモリが足りず読み上げが遅い」の申告。
-/// 数は wrapper が起きてからの物＝制御の口は <c>GpuPressureHistory</c> で通しの数にして載せる。<b>欄が無い個体（v2.1.3 以前）では null</b>。
+/// 数は wrapper が起きてからの物＝制御の口は同じ物を <c>/ywk/control</c> の最上段に写す。<b>欄が無い個体（v2.1.3 以前）では null</b>。
 /// </summary>
 public sealed record StatusGpuPressure
 {

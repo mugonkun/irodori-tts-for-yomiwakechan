@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Unicode;
+using IrodoriTtsYwk.Launcher.Contracts;
 
 namespace IrodoriTtsYwk.Launcher.Services.Control;
 
@@ -132,7 +133,7 @@ public sealed record ControlMemory(
 
 /// <summary>
 /// <c>gpu_pressure</c>（契約 ⑽ 10-2・<c>decisions.md</c> 172）。<b>判じるのは wrapper</b>で、
-/// ランチャは子をまたいで足し合わせるだけ（<see cref="GpuPressureHistory"/>）。
+/// ランチャは<b>いま居る子</b>の申告を写すだけ（<see cref="LiveGpuPressure"/>）。
 /// </summary>
 public sealed record ControlGpuPressure(
     [property: JsonPropertyName("state")] string State,
@@ -145,8 +146,22 @@ public sealed record ControlGpuPressure(
     [property: JsonPropertyName("last_checked_at")] string? LastCheckedAt,
     [property: JsonPropertyName("last_ratio")] double? LastRatio)
 {
-    /// <summary>まだ何も判じていない形。</summary>
+    /// <summary>まだ何も判じていない形（子が居ない間・欄の無い古い子もこれ）。</summary>
     public static ControlGpuPressure Neutral { get; } = new("ok", null, 0, 0, 0, null, null, null, null);
+
+    public static ControlGpuPressure From(StatusGpuPressure? status) =>
+        status is null
+            ? Neutral
+            : new ControlGpuPressure(
+                status.State ?? Neutral.State,
+                status.Cause,
+                status.AffectedTotal ?? 0,
+                status.AffectedConsecutive ?? 0,
+                status.SlowCount ?? 0,
+                status.SlowSince,
+                status.LastAffectedAt,
+                status.LastCheckedAt,
+                status.LastRatio);
 }
 
 public sealed record ControlServer(

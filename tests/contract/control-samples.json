@@ -126,7 +126,7 @@
       }
     }
   },
-  "control.gpu_pressure_sleeping": {
+  "control.gpu_pressure_sleeping_resets": {
     "request": "GET /ywk/control",
     "status": 200,
     "body": {
@@ -158,14 +158,14 @@
       },
       "gpu_pressure": {
         "state": "ok",
-        "cause": "vram_full",
-        "affected_total": 5,
+        "cause": null,
+        "affected_total": 0,
         "affected_consecutive": 0,
-        "slow_count": 2,
+        "slow_count": 0,
         "slow_since": null,
-        "last_affected_at": "2026-12-24T08:59:50Z",
-        "last_checked_at": "2026-12-24T08:59:50Z",
-        "last_ratio": 3.8
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
       },
       "server": {
         "port": 18088,

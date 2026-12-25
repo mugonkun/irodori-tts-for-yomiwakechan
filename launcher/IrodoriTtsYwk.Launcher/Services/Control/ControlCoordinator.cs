@@ -55,7 +55,7 @@ public sealed class ControlCoordinator
     private readonly Func<int> _serverPort;
     private readonly Func<string?> _selectedUuid;
 
-    private readonly GpuPressureHistory _pressure = new();
+    private readonly LiveGpuPressure _pressure = new();
 
     private DateTimeOffset? _memorySampledAt;
     private IReadOnlyList<GpuEntry> _gpus = [];
@@ -93,7 +93,7 @@ public sealed class ControlCoordinator
         _server.StatusSampled += (_, status) =>
         {
             _memorySampledAt = _clock();
-            _pressure.Observe(status);
+            _pressure.Observe(status, _server.ProcessId);
         };
     }
 
@@ -129,7 +129,8 @@ public sealed class ControlCoordinator
             _version,
             memory,
             new ControlServer(_serverPort(), alive ? _server.ProcessId : null),
-            _pressure.Snapshot(alive));
+            // 切り替えの間は、止める前の子がまだ居ても出さない（契約 ⑽ 10-2）。
+            alive && Tracker.State != ControlContract.StateSwitching ? _pressure.Snapshot() : null);
     }
 
     /// <summary><c>GET /ywk/gpus</c>。</summary>
