@@ -32,6 +32,9 @@ public sealed class ControlEndpointTests
 
         public int? ProcessId { get; private set; }
 
+        /// <summary>次に起きる子の pid。</summary>
+        public int NextPid { get; set; } = 4321;
+
         public int? ExitCode => null;
 
         public string? FailureReason { get; private set; }
@@ -57,11 +60,11 @@ public sealed class ControlEndpointTests
             var previous = State;
             State = next;
             FailureReason = next == ServerState.Failed ? reason : null;
-            ProcessId = next is ServerState.Stopped or ServerState.Failed ? null : 4321;
+            ProcessId = next is ServerState.Stopped or ServerState.Failed ? null : NextPid;
             StateChanged?.Invoke(this, new ServerStateChangedEventArgs(previous, next, reason));
         }
 
-        public void Sample() => StatusSampled?.Invoke(this, new StatusResponse());
+        public void Sample(StatusResponse? status = null) => StatusSampled?.Invoke(this, status ?? new StatusResponse());
 
         public Task<ServerStartResult> StartAsync(ServerStartRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
@@ -303,6 +306,126 @@ public sealed class ControlEndpointTests
         Assert.Equal(4321, body.GetProperty("server").GetProperty("pid").GetInt32());
         Assert.Equal(4_400_000_000, body.GetProperty("memory").GetProperty("dedicated").GetInt64());
         Assert.Equal("2026-12-24T09:00:00Z", body.GetProperty("memory").GetProperty("sampled_at").GetString());
+    }
+
+    /// <summary>wrapper の <c>/ywk/status</c> と同じ字から標本を作る（読みの道も一緒に通す）。</summary>
+    private static StatusResponse PressureStatus(string json, int pid = 4321) =>
+        JsonSerializer.Deserialize<StatusResponse>(
+            "{\"pid\":" + pid + ",\"gpu_pressure\":" + json + "}",
+            IrodoriTtsYwk.Launcher.Services.Http.WrapperClient.JsonOptions)!;
+
+    private const string SlowPressure =
+        "{\"state\":\"slow\",\"cause\":\"vram_full\",\"affected_total\":5,\"affected_consecutive\":3,"
+        + "\"slow_count\":2,\"slow_since\":\"2026-12-24T08:59:40Z\","
+        + "\"last_affected_at\":\"2026-12-24T08:59:50Z\",\"last_checked_at\":\"2026-12-24T08:59:50Z\",\"last_ratio\":3.8}";
+
+    /// <summary>起きたばかりで何も判じていない wrapper。</summary>
+    private const string FreshPressure =
+        "{\"state\":\"ok\",\"cause\":null,\"affected_total\":0,\"affected_consecutive\":0,"
+        + "\"slow_count\":0,\"slow_since\":null,"
+        + "\"last_affected_at\":null,\"last_checked_at\":null,\"last_ratio\":null}";
+
+    private static async Task<string> Pressure(Rig rig) =>
+        Json(await rig.Send("GET", "/ywk/control")).GetProperty("gpu_pressure").GetRawText();
+
+    [Fact]
+    public async Task gpu_pressureは最上段に在りwrapperの申告が載る()
+    {
+        var rig = new Rig().Running();
+        rig.Server.Sample(PressureStatus(SlowPressure));
+
+        var body = Json(await rig.Send("GET", "/ywk/control"));
+        Assert.Equal(SlowPressure, body.GetProperty("gpu_pressure").GetRawText());
+        Assert.False(body.GetProperty("memory").TryGetProperty("gpu_pressure", out _));
+        Assert.Equal("ready", body.GetProperty("state").GetString());
+
+        // 知らない cause（後の版が足す）もそのまま通す。
+        rig.Server.Sample(PressureStatus(SlowPressure.Replace("vram_full", "something_new", StringComparison.Ordinal)));
+        Assert.Equal("something_new", rig.Coordinator.Snapshot().GpuPressure.Cause);
+    }
+
+    [Fact]
+    public async Task 何も判じていない間のgpu_pressureはokと0とnull()
+    {
+        var rig = new Rig();
+        Assert.Equal(FreshPressure, await Pressure(rig)); // 起動前
+
+        rig.Running();
+        Assert.Equal(FreshPressure, await Pressure(rig)); // 標本がまだ無い
+        rig.Server.Sample(new StatusResponse()); // 欄の無い古い wrapper
+        Assert.Equal(FreshPressure, await Pressure(rig));
+    }
+
+    [Fact]
+    public async Task 休止中のgpu_pressureは何も判じていない形で新しい子は0から始まる()
+    {
+        var rig = new Rig().Running();
+        rig.Server.Sample(PressureStatus(SlowPressure));
+        Assert.Equal(SlowPressure, await Pressure(rig));
+
+        await rig.Send("POST", "/ywk/sleep", "{}");
+        await rig.Coordinator.LastRun;
+        Assert.Equal("sleeping", rig.Coordinator.Snapshot().State);
+        Assert.Equal(FreshPressure, await Pressure(rig));
+
+        // 再開＝新しい子の標本がまだ無い間も、来た後も 0 から。
+        rig.Server.NextPid = 5000;
+        await rig.Send("POST", "/ywk/wake", "{}");
+        await rig.Coordinator.LastRun;
+        Assert.Equal("ready", rig.Coordinator.Snapshot().State);
+        Assert.Equal(FreshPressure, await Pressure(rig));
+        var second = SlowPressure.Replace("\"affected_total\":5", "\"affected_total\":2", StringComparison.Ordinal);
+        rig.Server.Sample(PressureStatus(second, pid: 5000));
+        Assert.Equal(second, await Pressure(rig)); // 前の子の 5 は足さない
+
+        // 落ちた回も同じ。
+        rig.Server.Move(ServerState.Failed, "サーバが異常終了した（終了コード 1）。");
+        Assert.Equal(FreshPressure, await Pressure(rig));
+    }
+
+    [Fact]
+    public async Task 切り替えの間と後のgpu_pressureは前の子の数を持ち越さない()
+    {
+        var rig = new Rig().Running();
+        rig.Server.Sample(PressureStatus(SlowPressure));
+        rig.Server.NextPid = 5000;
+        rig.Host.StartGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await rig.Send("POST", "/ywk/gpu/select", "{\"id\":\"" + GpuCatalog.IdForUuid(Radeon) + "\",\"drain_seconds\":0}");
+        Assert.Equal("switching", rig.Coordinator.Snapshot().State);
+        Assert.Equal(FreshPressure, await Pressure(rig));
+
+        rig.Host.StartGate.SetResult();
+        await rig.Coordinator.LastRun;
+        Assert.Equal("ready", rig.Coordinator.Snapshot().State);
+        Assert.Equal(FreshPressure, await Pressure(rig));
+    }
+
+    [Fact]
+    public async Task 前の子の遅れて届いた標本は新しい子の物として出さない()
+    {
+        var rig = new Rig().Running();
+        rig.Server.Sample(PressureStatus(SlowPressure));
+        await rig.Send("POST", "/ywk/sleep", "{}");
+        await rig.Coordinator.LastRun;
+        rig.Server.Sample(PressureStatus(SlowPressure)); // 止まった後に届いた
+        Assert.Equal(FreshPressure, await Pressure(rig));
+
+        rig.Server.NextPid = 5000;
+        await rig.Send("POST", "/ywk/wake", "{}");
+        await rig.Coordinator.LastRun;
+        rig.Server.Sample(PressureStatus(SlowPressure)); // 新しい子が起きた後に届いた
+        Assert.Equal(FreshPressure, await Pressure(rig));
+
+        // いまの子の pid がまだ判らない間も、居なくなったと知っている pid は採らない。
+        var live = new LiveGpuPressure();
+        live.Observe(PressureStatus(SlowPressure), currentPid: null);
+        Assert.Equal("slow", live.Snapshot().State);
+        live.ChildGone();
+        live.Observe(PressureStatus(SlowPressure), currentPid: null);
+        Assert.Equal(ControlGpuPressure.Neutral, live.Snapshot());
+        live.Observe(PressureStatus(SlowPressure, pid: 5000), currentPid: 5000);
+        Assert.Equal("slow", live.Snapshot().State);
     }
 
     [Fact]
@@ -1058,6 +1181,29 @@ public sealed class ControlEndpointTests
         await Take("control.ready", ready, "GET", "/ywk/control");
         await Take("gpus", ready, "GET", "/ywk/gpus");
         await Take("select.same", ready, "POST", "/ywk/gpu/select", "{\"id\":\"" + GpuCatalog.IdForUuid(Rtx) + "\"}");
+
+        // gpu_pressure の 4 つの姿＝収まった後・遅い最中・遅いまま読み上げが途絶えた後・そのまま休止した後（何も判じていない形に戻る）。
+        async Task TakePressure(string name, string json, bool sleep = false)
+        {
+            var pressed = new Rig().Running();
+            pressed.Server.Sample(PressureStatus(json));
+            if (sleep)
+            {
+                await pressed.Send("POST", "/ywk/sleep", "{\"drain_seconds\":0}");
+                await pressed.Coordinator.LastRun;
+            }
+
+            await Take(name, pressed, "GET", "/ywk/control");
+        }
+
+        await TakePressure(
+            "control.gpu_pressure_ok",
+            "{\"state\":\"ok\",\"cause\":\"evicted\",\"affected_total\":3,\"affected_consecutive\":0,"
+            + "\"slow_count\":1,\"slow_since\":null,"
+            + "\"last_affected_at\":\"2026-12-24T08:40:00Z\",\"last_checked_at\":\"2026-12-24T08:59:50Z\",\"last_ratio\":4.2}");
+        await TakePressure("control.gpu_pressure_slow", SlowPressure);
+        await TakePressure("control.gpu_pressure_slow_stale", SlowPressure.Replace("T08:59:", "T05:12:", StringComparison.Ordinal));
+        await TakePressure("control.gpu_pressure_sleeping_resets", SlowPressure, sleep: true);
 
         var loading = new Rig();
         loading.Tracker.NoteLocalStart(GpuCatalog.IdForUuid(Rtx));

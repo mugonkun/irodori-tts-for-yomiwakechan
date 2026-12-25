@@ -190,6 +190,12 @@
                      Text="{Binding Status.BandReasonText, Mode=OneWay}"
                      Visibility="{Binding Status.ReasonVisible, Converter={StaticResource BoolToVis}}" />
 
+          <!-- GPU メモリの奪い合いで遅い間だけの 1 行（wrapper の gpu_pressure・ready の間だけ）。 -->
+          <TextBlock TextWrapping="Wrap"
+                     AutomationProperties.AutomationId="MainBandGpuPressureText"
+                     Text="{x:Static vm:UiStrings.GpuPressureSlow}"
+                     Visibility="{Binding Status.GpuPressureVisible, Converter={StaticResource BoolToVis}}" />
+
           <!-- 再開が済んだ案内＝閉じられる薄い 1 段（読み分けちゃん2 がまた呼び始めたら消える）。 -->
           <DockPanel Visibility="{Binding Status.WakeHintVisible, Converter={StaticResource BoolToVis}}">
             <Button DockPanel.Dock="Right" Margin="8,0,8,0" Padding="6,0" VerticalAlignment="Top"

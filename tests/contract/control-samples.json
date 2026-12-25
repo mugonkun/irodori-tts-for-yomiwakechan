@@ -29,6 +29,17 @@
         "dedicated": null,
         "sampled_at": null
       },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
       "server": {
         "port": 18088,
         "pid": null
@@ -58,9 +69,187 @@
         "dedicated": null,
         "sampled_at": null
       },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
       "server": {
         "port": 18088,
         "pid": null
+      }
+    }
+  },
+  "control.gpu_pressure_ok": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "ready",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": "gpu-11111111-2222-3333-4444-555555555555",
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": "evicted",
+        "affected_total": 3,
+        "affected_consecutive": 0,
+        "slow_count": 1,
+        "slow_since": null,
+        "last_affected_at": "2026-12-24T08:40:00Z",
+        "last_checked_at": "2026-12-24T08:59:50Z",
+        "last_ratio": 4.2
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      }
+    }
+  },
+  "control.gpu_pressure_sleeping_resets": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "sleeping",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "api",
+      "operation": null,
+      "last_operation": {
+        "id": "0123456789abcdef",
+        "kind": "sleep",
+        "target": null,
+        "result": "done",
+        "finished_at": "2026-12-24T09:00:00Z",
+        "error": null
+      },
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      }
+    }
+  },
+  "control.gpu_pressure_slow": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "ready",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": "gpu-11111111-2222-3333-4444-555555555555",
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "slow",
+        "cause": "vram_full",
+        "affected_total": 5,
+        "affected_consecutive": 3,
+        "slow_count": 2,
+        "slow_since": "2026-12-24T08:59:40Z",
+        "last_affected_at": "2026-12-24T08:59:50Z",
+        "last_checked_at": "2026-12-24T08:59:50Z",
+        "last_ratio": 3.8
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      }
+    }
+  },
+  "control.gpu_pressure_slow_stale": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "ready",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": "gpu-11111111-2222-3333-4444-555555555555",
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "slow",
+        "cause": "vram_full",
+        "affected_total": 5,
+        "affected_consecutive": 3,
+        "slow_count": 2,
+        "slow_since": "2026-12-24T05:12:40Z",
+        "last_affected_at": "2026-12-24T05:12:50Z",
+        "last_checked_at": "2026-12-24T05:12:50Z",
+        "last_ratio": 3.8
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
       }
     }
   },
@@ -86,6 +275,17 @@
       "memory": {
         "dedicated": null,
         "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
       },
       "server": {
         "port": 18088,
@@ -115,6 +315,17 @@
       "memory": {
         "dedicated": 4455000000,
         "sampled_at": "2026-12-24T09:00:00Z"
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
       },
       "server": {
         "port": 18088,
@@ -152,6 +363,17 @@
         "dedicated": null,
         "sampled_at": null
       },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
       "server": {
         "port": 18088,
         "pid": 4321
@@ -188,6 +410,17 @@
         "dedicated": null,
         "sampled_at": null
       },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
       "server": {
         "port": 18088,
         "pid": null
@@ -217,6 +450,17 @@
         "dedicated": null,
         "sampled_at": null
       },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
       "server": {
         "port": 18088,
         "pid": null
@@ -245,6 +489,17 @@
       "memory": {
         "dedicated": null,
         "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
       },
       "server": {
         "port": 18088,
@@ -280,6 +535,17 @@
       "memory": {
         "dedicated": null,
         "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
       },
       "server": {
         "port": 18088,
@@ -323,6 +589,17 @@
         "dedicated": null,
         "sampled_at": null
       },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
       "server": {
         "port": 18088,
         "pid": 4321
@@ -351,6 +628,17 @@
       "memory": {
         "dedicated": null,
         "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
       },
       "server": {
         "port": 18088,

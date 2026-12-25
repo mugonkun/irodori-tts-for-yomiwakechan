@@ -158,6 +158,34 @@ public sealed record StatusRequests
     [JsonPropertyName("in_flight")] public int? InFlight { get; init; }
 }
 
+/// <summary>
+/// <c>/ywk/status.gpu_pressure</c>（契約 ⑹・<c>decisions.md</c> 172）＝「GPU メモリが足りず読み上げが遅い」の申告。
+/// 数は wrapper が起きてからの物＝制御の口は同じ物を <c>/ywk/control</c> の最上段に写す。<b>欄が無い個体（v2.1.3 以前）では null</b>。
+/// </summary>
+public sealed record StatusGpuPressure
+{
+    [JsonPropertyName("state")] public string? State { get; init; }
+
+    [JsonPropertyName("cause")] public string? Cause { get; init; }
+
+    [JsonPropertyName("affected_total")] public int? AffectedTotal { get; init; }
+
+    [JsonPropertyName("affected_consecutive")] public int? AffectedConsecutive { get; init; }
+
+    [JsonPropertyName("slow_count")] public int? SlowCount { get; init; }
+
+    [JsonPropertyName("slow_since")] public string? SlowSince { get; init; }
+
+    [JsonPropertyName("last_affected_at")] public string? LastAffectedAt { get; init; }
+
+    [JsonPropertyName("last_checked_at")] public string? LastCheckedAt { get; init; }
+
+    [JsonPropertyName("last_ratio")] public double? LastRatio { get; init; }
+
+    /// <summary>いま「遅い」と申告しているか。</summary>
+    public bool IsSlow => State == "slow";
+}
+
 /// <summary>暖機の 1 射の記録（契約 ⑺ 7-2）。</summary>
 public sealed record WarmupShot
 {
@@ -430,6 +458,9 @@ public sealed record StatusResponse
     /// <b>欄が無ければ null</b>＝古い wrapper。読み方は <see cref="RequestsInFlight"/>。
     /// </summary>
     [JsonPropertyName("requests")] public StatusRequests? Requests { get; init; }
+
+    /// <summary>GPU メモリの奪い合いで遅くなっているか（契約 ⑹）。欄が無ければ null＝古い wrapper。</summary>
+    [JsonPropertyName("gpu_pressure")] public StatusGpuPressure? GpuPressure { get; init; }
 
     /// <summary>合成できる＝<c>runtime.loaded</c> が真。</summary>
     public bool IsReady => Runtime?.Loaded == true;

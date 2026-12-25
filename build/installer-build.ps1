@@ -128,7 +128,8 @@ trap {
 # (ledger\runtime-rocm-gfx1100/1101/1102/1200/1201.json; 100 -> 105 files). Moved on purpose.
 # Same day, later: the four older Radeon generations (RX 6000 / RX 5700) joined as experimental too
 # (ledger\runtime-rocm-gfx1030/1031/1032/1010.json; 105 -> 109 files).
-$ExpectedAppFiles = 109
+# v2.1.4 (2026-12-25, decisions.md 172): server\ywk_gpu_pressure.py joined the tree (109 -> 110 files).
+$ExpectedAppFiles = 110
 # 裁定 160 (2026-09-24): 11 preset wavs (28,739,044 B) left the tree; measured 5,389,166 B at v2.0.7 final (executor bound, 98 files).
 # v2.0.12 (2026-12-23): two files grew and nothing else moved (100 files). server\ywk_server.py (the stdio
 # guard, /ywk/status.synthesis, the parent watch) and licenses\README.md + licenses\dotnet\README.md (the
@@ -148,7 +149,8 @@ $ExpectedAppFiles = 109
 # and trim_working_set().
 # v2.1.3 (2026-12-25, decisions.md 171): 6,139,576 -> 6,147,897 B. patches\0004 (weights streamed to the GPU)
 # adds lines to inference_runtime.py, and ywk_server.py notes which load path ran.
-$ExpectedAppBytes = @([int64]6147897)
+# v2.1.4 (2026-12-25, decisions.md 172): 6,147,897 -> 6,169,486 B. ywk_gpu_pressure.py (new) and its wiring in ywk_server.py.
+$ExpectedAppBytes = @([int64]6169486)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --

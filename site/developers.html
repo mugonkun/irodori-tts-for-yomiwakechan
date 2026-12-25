@@ -353,6 +353,21 @@ Content-Type: application/json
   <p>細かい決まり（応答の形・エラーの一覧・待ち時間の目安）は
     <a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/docs/contract.md">API の仕様書</a>の ⑽ にあります。</p>
 
+  <h3 id="gpu-pressure">グラフィックスのメモリの取り合いで遅くなったとき（v2.1.4 から）</h3>
+  <p>ゲームや配信ソフトがグラフィックスのメモリをほとんど使い切ると、読み上げは失敗せずに、とても遅くなります（手元の GeForce RTX 3090 でわざと埋めたとき、0.8 秒の短い文が 3〜12 秒）。このアプリは、その読み上げを数えて、次の 3 か所で知らせます。</p>
+  <ul>
+    <li><code>GET /ywk/control</code>（<code>18089</code>）と <code>GET /ywk/status</code>（<code>18088</code>）の <code>gpu_pressure</code>：<code>state</code>（<code>ok</code>／<code>slow</code>）・<code>cause</code>（<code>vram_full</code>／<code>evicted</code>／<code>null</code>）・<code>affected_total</code>・<code>affected_consecutive</code>・<code>slow_count</code>・<code>slow_since</code>・<code>last_affected_at</code>・<code>last_checked_at</code>・<code>last_ratio</code>。</li>
+    <li><code>POST /v1/audio/speech</code> の応答ヘッダ：その読み上げが当てはまったときだけ <code>X-Irodori-Gpu-Pressure: 1</code> と <code>X-Irodori-Synth-Ratio</code>（ふだんの何倍かかったか）。ストリーム（SSE）には付きません。</li>
+  </ul>
+  <ul>
+    <li>数えるのは、「ふだんの 3 倍より長くかかった」と「グラフィックスのメモリの空きがほとんど無い」が<strong>両方</strong>そろった読み上げだけです。</li>
+    <li><code>state</code> は、2 回続くと <code>slow</code>、ふつうの速さが 2 回続くと <code>ok</code> に戻ります。コメントが来ない間は判定が進まないので、<code>last_checked_at</code> が古い <code>slow</code> は、古い知らせです。</li>
+    <li>数は、いま動いている読み上げの準備 1 回ぶんです。休止からの再開・GPU の切り替え・準備のやり直しで 0 に戻ります。通しで数えたいときは、自分の側で持ってください。</li>
+    <li><code>cause</code> は決まった字です（文ではありません）。あとから種類が増えることがあります。</li>
+    <li>Radeon の内蔵グラフィックスでは、この知らせは出ないかもしれません。読まなくても、これまでどおり動きます。</li>
+  </ul>
+  <p>細かい決まりは、<a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/docs/contract.md">API の仕様書</a>の ⑹ と ⑽ にあります。</p>
+
   <h2 id="terms">利用条件</h2>
   <p>この読み上げで作った音声は、Aratako 氏の <a href="https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small">Irodori-TTS-v4.1-Small</a> の利用条件に従います。
     コードとモデルは <strong>MIT ライセンス</strong>で、加えて次の <strong>Ethical Restrictions</strong> があります（原文はモデルカードにあります）。</p>

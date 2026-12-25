@@ -229,6 +229,9 @@
 - **`seed` を明示しないと `X-Irodori-Seed` は 1 本目のチャンクの値しか返らない**
   （`research/lab/notes/14` T-4）＝先読みキャッシュを効かせるなら
   `irodori.chunking_enabled:false` か `irodori.seed` の明示が前提。
+- **GPU メモリの奪い合いで遅くなった回だけ、応答ヘッダが 2 つ増える**（v2.1.4・`decisions.md` 172・**読まなくてよい**）＝
+  `X-Irodori-Gpu-Pressure: 1` と `X-Irodori-Synth-Ratio: 3.8`（いつもの何倍かかったか・小数 1 桁）。
+  **非ストリームだけ**＝SSE（3-5）には載らない。ふつうの回には 2 つとも**無い**（`0` は出ない）。判じ方は ⑹ の `gpu_pressure`。
 - **参照を当てると予測尺が変わる**（94.3→82.4 フレームの実測）＝同じ本文でも出力長が変わる。
 
 ### 3-5 SSE（`stream_format:"sse"`）＝**受けるが本体は使わない**
@@ -729,6 +732,51 @@ Content-Type: application/json
     - **本体は読まなくてよい**。読むなら「欄が無ければ今までどおり・`broken == true` は**手掛かり**＝
       試しの合成 1 回で決める」。自前の閾値を使うなら `consecutive_failures` を読む。**欄が無い個体（v2.0.11 以前）は
       「壊れていない」と読む**。`requests` の後ろ・`warmup` の前。`schema` は上げない（⑻）。
+  - **`gpu_pressure`**（`object`）＝**「GPU メモリが足りず、読み上げが遅くなっている」の申告**（v2.1.4・
+    `decisions.md` 172）。ほかのプログラムが GPU メモリを取ると、合成は**失敗せずに**数倍〜十数倍遅くなる
+    （RTX 3090 で実測＝空き約 1.7 GiB で 0.78 秒 → 9.4〜11.6 秒・満杯を越えて Windows がこのプロセスの
+    メモリを追い出した回は 3.2〜3.6 秒）。その間も `runtime` は載ったまま・`synthesis` は無傷なので、この欄で名乗る。
+
+    ```json
+    {"state":"ok|slow","cause":"vram_full|evicted"|null,"affected_total":int,"affected_consecutive":int,
+     "slow_count":int,"slow_since":"…Z"|null,
+     "last_affected_at":"…Z"|null,"last_checked_at":"…Z"|null,"last_ratio":3.8|null}
+    ```
+
+    - **当たりと数えるのは、次の 2 つが両方そろった合成だけ**＝⑴ **遅い**（同じくらいの長さの音にいつも
+      かかる時間の 3 倍を超えた。比べる相手がまだ無い個体では、音の長さの 1.5 倍を超えて、かつ 2 秒以上）
+      ⑵ **GPU メモリの空きが全体の 10 % 未満**。遅いだけ・満杯なだけの回は数えない。
+      空きは `torch.cuda.mem_get_info` と、Windows の計数（`GPU Adapter Memory\Dedicated Usage`＝その板の
+      全プロセス分）の**少ない方**で見る＝Windows では前者がほかのプロセスの分を含まない（RTX 3090・cu130 で
+      実測＝別のプロセスが 3 GiB 取っても動かない）。だから 6-1 の `gpu_free` が空いて見える回でも立つ。
+      計っているのは合成そのもの＝順番待ち・モデルの読込・音の符号化は入らない。
+    - **`state`**＝当たりが **2 回続くと `slow`**、当たらない合成が **2 回続くと `ok`** に戻る。
+      **時間では戻らない**＝読み上げが途絶えると `slow` のまま残る。古いかどうかは `last_checked_at` で見る。
+    - **`cause`**＝直近の当たりの原因の**符号**（文ではない）。`vram_full`＝GPU メモリが満杯に近い／
+      `evicted`＝Windows がこのプロセスの分を GPU メモリの外へ追い出している。まだ 1 度も無ければ `null`。
+      `ok` に戻っても消えない。**値は後の版で増えうる**＝知らない値は「原因は不明」と読む。
+    - **`affected_total`**＝**この読み上げのプロセスが起きてから**の当たりの数。**`affected_consecutive`**＝
+      いま続いている当たりの数（当たらない合成 1 回で 0）。
+    - **`slow_count`**＝`state` が `ok` から `slow` へ移った回数。**ときどきしか読まない側も、2 回の読みの間に
+      始まって終わった短い `slow` を、この数の増えで知れる**。**`slow_since`**＝いまの `slow` に入った時刻
+      （`ok` の間は `null`）。
+    - **この口（18088）の数と記録は、どれも「この読み上げのプロセスが起きてから」**＝休止・GPU の切り替え・
+      開き直しで全部まっさらに戻る。制御の口（⑽ 10-2）も同じ＝**通しの数が要る側は、自分で足す**
+      （数が前に読んだ値より減っていたら、プロセスが起き直した＝その値を丸ごと足す）。
+    - **`last_affected_at`**＝直近の当たりの時刻。**`last_checked_at`**＝当たり外れを判じた直近の合成の時刻。
+      どちらも UTC の ISO 8601（秒まで・末尾 `Z`）。**`last_ratio`**＝直近の当たりが、いつもの何倍かかったか
+      （小数 1 桁。比べる相手が無かった回は音の長さとの比）。
+    - **判じる物**＝音が返った非ストリームの `POST /v1/audio/speech` だけ。SSE・失敗した回・無音の応答・
+      暖機と事前計算は判じない（暖機は比べる相手の種にだけ使う）。
+    - **動かない個体**＝CPU で動いている個体と、env `YWK_GPU_PRESSURE=0` で切った個体。
+      **欄は在り、`ok`・0・`null` のまま**。
+    - **立たないことがある個体**＝Windows の計数が読めない機体と、GPU メモリがメインメモリと共有の Radeon
+      （torch の言う全体が「専用」の枠より大きいので、専用の枠が埋まっても 10 % 未満にならない）。
+      `ok` は「奪い合いが無い」の証ではない。
+    - **利用者に見せる文は、読む側（クライアント）が自分で作る**＝ここには符号と数しか載せない。
+    - **読まなくてよい欄**＝足しただけで、ほかの欄の意味は 1 つも動かない。欄が無い個体（v2.1.3 以前）は
+      「申告が無い」と読む。`synthesis` の後ろ・`warmup` の前。`schema` は上げない（⑻）。
+      制御の口（⑽ 10-2）の最上段にも**同じ物の写し**が載る。
 - **`warmup` は⑺ 7-2 の暖機の記録**に育った（便 C）。便 A が約束した `state`・`shots` の 2 欄は
   そのままの意味で残っている。
 - **Radeon 版は精度が bf16 に固定**（`decisions.md` 5・36）＝`IRODORI_MODEL_PRECISION=fp32` を
@@ -1002,6 +1050,8 @@ Content-Type: application/json
   1 つも消えず、意味も変わらない。増えるのは `/ywk/status` の 2 欄（`control`・`device.id`＝⑹）と、
   **ランチャが持つ別のポート（18089）の口**である。制御の口は自分の `schema`（`GET /ywk/control` の
   `schema: 1`）を持ち、上げる規則はここと同じ（欄を消す・意味を変えるときだけ）。
+- **v2.1.4 の `gpu_pressure`（⑹・⑽ 10-2）も `schema` を上げない**（`decisions.md` 172）＝`/ywk/status` と
+  `/ywk/control` に欄が 1 つずつ・任意の応答ヘッダが 2 つ（⑶ 3-4）増えるだけ。
 - **配布版の版**＝`/ywk/status.version`。
 - **変更時の告知**＝本書を直し、契約テストの題目を書き換え、本体側（便 F）に知らせる。
   **本書と実装が食い違ったら実装が正で本書が誤り**ではなく、**契約テストが正**である
@@ -1102,6 +1152,9 @@ Content-Type: application/json
                    "result":"done|failed","finished_at":"…Z","error":"<理由 1 行>|null"}|null,
  "gpu":{"current":"<GPU の id>|null","selected":"<GPU の id>|null","previous":"<GPU の id>|null"},
  "memory":{"dedicated":int|null,"sampled_at":"…Z"|null},
+ "gpu_pressure":{"state":"ok|slow","cause":"vram_full|evicted"|null,
+                 "affected_total":int,"affected_consecutive":int,"slow_count":int,"slow_since":"…Z"|null,
+                 "last_affected_at":"…Z"|null,"last_checked_at":"…Z"|null,"last_ratio":3.8|null},
  "server":{"port":18088,"pid":int|null}}
 ```
 
@@ -1140,6 +1193,24 @@ Content-Type: application/json
   計数＝`GPU Process Memory\Dedicated Usage`・ランチャが 2 秒ごとに採っている値）。取れない・
   wrapper が居ないときは `null`（`0` ではない）。**統合メモリの機体では「専用」の読みが離散 GPU と
   違う**（⑹ 6-1 の註と同じ）＝目安であって保証ではない。
+- **`gpu_pressure`**（v2.1.4・`decisions.md` 172・**読まなくてよい**）＝「GPU メモリが足りず、読み上げが
+  遅くなっている」の申告。**いまの読み上げのプロセスの `/ywk/status.gpu_pressure`（⑹）の写し**で、
+  形も欄の意味も同じ（⑹ を見る）。
+  **最上段に在る**（`memory` の中ではない）。足しただけなので `schema` は 1 のまま・`state` 8 つの意味も
+  動かない＝**遅い間も `state` は `ready`**。
+  - **数も記録も「いまの読み上げのプロセスが起きてから」**（18088 と同じ）＝再開・GPU の切り替え・開き直し・
+    落ちた後の起こし直しで、`state` は `ok`・数は 0・ほかは `null` から始まる。
+  - **読み上げのプロセスが居ない間（`stopped`・`sleeping`・`failed`・起きる途中）と `switching` の間**は、
+    欄は在って同じ「何も判じていない形」（写しの `control.gpu_pressure_sleeping_resets`）。
+    欄を持たない古い wrapper の間も同じ。
+  - **`POST /ywk/sleep` を頼むと数は消える**＝要る値は頼む前に読んでおく。**通しの数はクライアントが自分で持つ**。
+  - ランチャが **2 秒ごと**に採っている標本の写し＝wrapper の値より最大で 2 秒ほど遅れる
+    （この欄のための問い合わせは足していない）。
+  - **同じプロセスの間なら、読みと読みの間の短い `slow` も `slow_count` の増えで分かる**
+    （`state` は `ok` に戻っていてもよい）。
+  - **`cause` は符号であって文ではなく、値は増えうる**。利用者に見せる文はクライアントが作る。
+  - **`slow` は時間では消えない**＝読み上げが途絶えると残る。`last_checked_at` が古ければ
+    「いま遅い」とは読まない（写しの `control.gpu_pressure_slow_stale`）。
 - **`server.pid`** は wrapper が居ない間 `null`（`failed`／`stopped`／`sleeping` では必ず `null`）。
   `/ywk/status.pid`（⑹）と同じ数。
 - **`reason` に絶対パスは出ない**＝ドライブ名や `\\` で始まる路は `<path>` に畳み、300 字で切る
@@ -1313,8 +1384,13 @@ body＝sleep は `{"drain_seconds":15}`（任意・同上）／wake は `{}`。
 `使えないGPUのselectは409`／`知らないidは400`／`進行中に重ねると409でoperationが載る`／
 `一覧は使える物が先で順は変わらない`／`一覧のcurrentとselectedはcontrolの写し`／`ブラウザ由来の要求は403`／
 `Hostが127_0_0_1でなければ403`／`JSON以外は415`／`休止中も停止中もcontrolは200`／`掴めなければ逃げずに偽を返す`／
-`大きすぎる本文は413`／`応答の写しは実物と同じ`（`ControlEndpointTests`）・wrapper の側＝
-`test_status_repeats_the_control_port_and_the_gpu_id` ほか 3 本（`tests/contract/test_status.py`）。
+`大きすぎる本文は413`／`gpu_pressureは最上段に在りwrapperの申告が載る`／
+`何も判じていない間のgpu_pressureはokと0とnull`／
+`休止中のgpu_pressureは何も判じていない形で新しい子は0から始まる`／
+`切り替えの間と後のgpu_pressureは前の子の数を持ち越さない`／
+`前の子の遅れて届いた標本は新しい子の物として出さない`／`応答の写しは実物と同じ`（`ControlEndpointTests`）・wrapper の側＝
+`test_status_repeats_the_control_port_and_the_gpu_id` ほか 3 本（`tests/contract/test_status.py`）・
+`gpu_pressure` の判じ方とヘッダ＝`tests/contract/test_gpu_pressure.py`。
 
 設計の段での題目（上に吸われた）＝`制御の口は18089でlocalhost名は使わない`／`休止中も停止中もcontrolは200`／
 `controlは100ms以内に答える`／`状態は8つ`／`wrapperが落ちたらfailedでsleepingと混ぜない`／

@@ -372,6 +372,13 @@ public sealed class AutomationIdsTests
         Assert.True(missing.Length == 0, "新設できていない AutomationId：" + string.Join("・", missing));
     }
 
+    /// <summary><c>decisions.md</c> 172（v2.1.4）＝帯の説明の欄に足した 1 行。退役・改名は無い。</summary>
+    [Fact]
+    public void メモリが足りず遅い回の1行で新設したidが在る()
+    {
+        Assert.Contains("MainBandGpuPressureText", AllIds());
+    }
+
     /// <summary>
     /// <b>退役させた id は本当に画面から消えているか</b>（段 C）＝
     /// 「消した」と帳面に書いておいて XAML に残っている、を止める錠である。
