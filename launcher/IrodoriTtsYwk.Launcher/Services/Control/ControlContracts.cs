@@ -171,7 +171,10 @@ public sealed record ControlServer(
     [property: JsonPropertyName("port")] int Port,
     [property: JsonPropertyName("pid")] int? Pid);
 
-/// <summary><c>preparation.download</c>（ダウンロードの段階だけ）。バイト数は<b>その段階の合計</b>。</summary>
+/// <summary>
+/// <c>preparation.download</c>（ダウンロードの段階だけ）。バイト数は<b>その段階で、この回に本当に落とす分の合計</b>。
+/// 速さと残りは、落ち着くまでと止まっている間は null（<see cref="TransferMeter"/>）。
+/// </summary>
 public sealed record ControlDownload(
     [property: JsonPropertyName("label")] string Label,
     [property: JsonPropertyName("done_bytes")] long DoneBytes,
@@ -179,10 +182,11 @@ public sealed record ControlDownload(
     [property: JsonPropertyName("bytes_per_second")] long? BytesPerSecond,
     [property: JsonPropertyName("eta_seconds")] int? EtaSeconds);
 
-/// <summary><c>preparation.items</c>（バイトの無い段階の件数）。</summary>
+/// <summary><c>preparation.items</c>（バイトの無い段階の件数）。<c>label</c>＝何を数えているかの短い名。</summary>
 public sealed record ControlItems(
     [property: JsonPropertyName("done")] int Done,
-    [property: JsonPropertyName("total")] int Total);
+    [property: JsonPropertyName("total")] int Total,
+    [property: JsonPropertyName("label")] string Label);
 
 /// <summary><c>preparation.failure</c>。<c>message</c> は利用者に見せられる文。</summary>
 public sealed record ControlPreparationFailure(

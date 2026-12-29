@@ -808,7 +808,13 @@ public static class UiStrings
 
     public const string PreparationCheckingFiles = "新しいファイルを確認しています";
 
-    public const string PreparationStartingServer = "起動しています";
+    /// <summary>
+    /// 新しいファイルの確認の後に来る段＝「起動しています」では、始めに戻ったように読めた（本体の席の要求・2026-12-30）。
+    /// </summary>
+    public const string PreparationStartingServer = "読み上げの準備をしています";
+
+    /// <summary>何が要るか・自分で始めてよいかを確かめている間（段階の名は <c>checking_files</c> のまま）。</summary>
+    public const string PreparationCheckingNeeds = "必要な物を確かめています";
 
     public const string PreparationLoadingModel = "声を読み込んでいます";
 
@@ -827,11 +833,20 @@ public static class UiStrings
 
     public const string PreparationItemWindowsParts = "Microsoft の部品";
 
+    /// <summary>件数（<c>items</c>）が何を数えているかの短い名。</summary>
+    public const string PreparationCountParts = "部品";
+
+    public const string PreparationCountFiles = "ファイル";
+
+    public const string PreparationCountVoices = "声";
+
+    public const string PreparationCountTrials = "試し読み";
+
     // **読み分けちゃん2 の窓に、そのまま 1 行で出る文**（docs/design/preparation-status.md §2-2）＝
     // どの窓の話かの主語を必ず入れ、40 字くらいまで。このアプリの窓に出す長い文とは分ける。
 
     public const string PreparationNeedsConsent =
-        "irodori-TTS の画面で、お知らせに同意して〔" + WizardNextButton + "〕を押してください。";
+        "irodori-TTS の画面で、お知らせを読んで✓を入れ、〔" + WizardNextButton + "〕を押してください。";
 
     /// <summary>「この釦を押してください」（<c>{0}</c>＝irodori-TTS の画面の釦の字）。</summary>
     public const string PreparationNeedsPressFormat = "irodori-TTS の画面で、〔{0}〕を押してください。";
@@ -1392,6 +1407,9 @@ public static class UiStrings
 
     /// <summary>同・後半。</summary>
     public const string WizardModelsTail = " 秒）";
+
+    /// <summary>声のデータがもう揃っていて、壊れていないかだけを見ている間の前半（落としていないので、そう言わない）。</summary>
+    public const string WizardModelsCheckHead = "声のデータを確かめています（";
 
     /// <summary>
     /// <b>起こしている間の 1 行</b>の前半（決裁 137 ⒝の是正・検分）。

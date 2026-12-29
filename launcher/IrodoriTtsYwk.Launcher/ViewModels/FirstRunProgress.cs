@@ -27,6 +27,62 @@ namespace IrodoriTtsYwk.Launcher.ViewModels;
 /// </summary>
 public static class FirstRunProgress
 {
+    /// <summary>
+    /// <b>この回に本当にする仕事だけ</b>の取り分（総和 1）。飛ばす段は 0＝声のデータだけを取る回が、始めから
+    /// 60 % に見えない（本体の席の要求・2026-12-30）。残りの段は、ふだんの重みの比のまま広げる。
+    /// </summary>
+    /// <param name="Download">取得（動かすための一式）。</param>
+    /// <param name="Install">展開。</param>
+    /// <param name="Models">モデル（声のデータ）。</param>
+    /// <param name="Warmup">新しいファイルの確認。</param>
+    /// <param name="Start">起動の確認。</param>
+    public sealed record Shares(double Download, double Install, double Models, double Warmup, double Start)
+    {
+        public static Shares For(string? variant, bool download = true, bool install = true, bool models = true)
+        {
+            var fast = Contracts.RuntimeVariants.IsCpuFast(variant);
+            var all = new Shares(
+                fast ? CpuFastDownloadWeight : DownloadWeight,
+                fast ? CpuFastInstallWeight : InstallWeight,
+                fast ? CpuFastModelsWeight : ModelsWeight,
+                WarmupWeight,
+                StartWeight);
+            if (download && install && models)
+            {
+                return all;
+            }
+
+            var kept = all with
+            {
+                Download = download ? all.Download : 0,
+                Install = install ? all.Install : 0,
+                Models = models ? all.Models : 0,
+            };
+            var sum = kept.Download + kept.Install + kept.Models + kept.Warmup + kept.Start;
+            return new Shares(
+                kept.Download / sum, kept.Install / sum, kept.Models / sum, kept.Warmup / sum, kept.Start / sum);
+        }
+
+        /// <summary>この取り分での全体の進み（<see cref="FirstRunProgress.Overall"/> の中身・<b>純関数</b>）。</summary>
+        public double Overall(FirstRunStep step, double fraction)
+        {
+            var f = double.IsNaN(fraction) ? 0 : Math.Clamp(fraction, 0, 1);
+            return step switch
+            {
+                FirstRunStep.Notices or FirstRunStep.Variant => 0,
+                FirstRunStep.Download => Clamp(f * Download),
+                FirstRunStep.Install => Clamp(Download + (f * Install)),
+                FirstRunStep.Models => Clamp(Download + Install + (f * Models)),
+                FirstRunStep.Warmup => Clamp(Download + Install + Models + (f * Warmup)),
+                FirstRunStep.Start => Clamp(Download + Install + Models + Warmup + (f * Start)),
+                FirstRunStep.Done => 1,
+
+                // 列挙に無い値＝知らない段。**手前なら 0・先なら 1**（＝直前に出した値のまま）。
+                _ => (int)step < (int)FirstRunStep.Notices ? 0 : 1,
+            };
+        }
+    }
+
     /// <summary>取得（動かすための一式）の取り分。</summary>
     public const double DownloadWeight = 0.50;
 
@@ -69,28 +125,8 @@ public static class FirstRunProgress
     /// <param name="step">いまの段。</param>
     /// <param name="fraction">その段の進み。</param>
     /// <param name="variant">動かし方（CPU（高速）だけ重みが違う。null＝ふつうの重み）。</param>
-    public static double Overall(FirstRunStep step, double fraction, string? variant = null)
-    {
-        var f = double.IsNaN(fraction) ? 0 : Math.Clamp(fraction, 0, 1);
-        var fast = Contracts.RuntimeVariants.IsCpuFast(variant);
-        var download = fast ? CpuFastDownloadWeight : DownloadWeight;
-        var install = fast ? CpuFastInstallWeight : InstallWeight;
-        var models = fast ? CpuFastModelsWeight : ModelsWeight;
-
-        return step switch
-        {
-            FirstRunStep.Notices or FirstRunStep.Variant => 0,
-            FirstRunStep.Download => Clamp(f * download),
-            FirstRunStep.Install => Clamp(download + (f * install)),
-            FirstRunStep.Models => Clamp(download + install + (f * models)),
-            FirstRunStep.Warmup => Clamp(download + install + models + (f * WarmupWeight)),
-            FirstRunStep.Start => Clamp(download + install + models + WarmupWeight + (f * StartWeight)),
-            FirstRunStep.Done => 1,
-
-            // 列挙に無い値＝知らない段。**手前なら 0・先なら 1**（＝直前に出した値のまま）。
-            _ => (int)step < (int)FirstRunStep.Notices ? 0 : 1,
-        };
-    }
+    public static double Overall(FirstRunStep step, double fraction, string? variant = null) =>
+        Shares.For(variant).Overall(step, fraction);
 
     /// <summary>
     /// 進捗の 1 行（`v2-copy.md` §2 段 3＝<c>42 %　あと 6 分ほど</c>・<b>純関数</b>）。

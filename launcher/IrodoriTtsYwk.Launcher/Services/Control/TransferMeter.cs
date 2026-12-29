@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using IrodoriTtsYwk.Launcher.Contracts;
 
@@ -7,9 +8,12 @@ namespace IrodoriTtsYwk.Launcher.Services.Control;
 
 /// <summary>ダウンロードの段階 1 つの、いまの数（<see cref="TransferMeter.Read"/>）。</summary>
 /// <param name="DoneBytes">済んだバイト（その段階の合計・<b>戻らない</b>）。</param>
-/// <param name="TotalBytes">分母（長さの分からない檔が混ざる間は null）。</param>
-/// <param name="BytesPerSecond">直近数秒の速さ（まだ測れなければ null・止まっていれば 0）。</param>
-/// <param name="EtaSeconds">残りの秒（分からなければ null）。</param>
+/// <param name="TotalBytes">
+/// 分母＝<b>この回に本当に落とす量</b>（もう在る檔は入らない）。長さの分からない檔が混ざる間・落とす物が
+/// 1 つも無い間は null。
+/// </param>
+/// <param name="BytesPerSecond">直近の速さ。<b>測り始めてすぐと、止まっている間は null</b>（0 とは言わない）。</param>
+/// <param name="EtaSeconds">残りの秒（速さが言えない間は null・済んでいれば 0）。</param>
 public sealed record TransferReading(long DoneBytes, long? TotalBytes, long? BytesPerSecond, int? EtaSeconds)
 {
     /// <summary>0〜1。分母が無ければ null。</summary>
@@ -25,14 +29,35 @@ public sealed record TransferReading(long DoneBytes, long? TotalBytes, long? Byt
 /// ここは檔ごとに覚えて足す。取り直しで 0 から落とし直す檔は、<b>済んだ分を据え置き</b>（合計が戻らない）、
 /// 本当に落ちてきた分だけを「進んだ」と数える（落とし直しの間も、止まっているとは言わない）。
 /// </para>
+/// <para>
+/// <b>もう在る檔は、分母にも済んだ分にも入れない</b>（2026-12-30・本体の席の要求）＝この回に落とす量だけを言う。
+/// 在ると思った檔が壊れていて取り直しになった回は、その時に足す。途中まで落としてあった檔は丸ごと数え、
+/// 前の回の分は初めから済んだ側に入れる。
+/// </para>
+/// <para>
+/// <b>速さと残りは、落ち着くまで言わない</b>（同上）＝v4 の取り手は 64 MB ほどをまとめて書くので、最初の数 KB や
+/// 止まった直後の 1 通から割ると、65 秒で済む物に「あと 41 時間」と出た。
+/// </para>
 /// </summary>
 public sealed class TransferMeter
 {
     /// <summary>速さを測る幅。</summary>
-    public static readonly TimeSpan SpeedWindow = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan SpeedWindow = TimeSpan.FromSeconds(10);
 
-    /// <summary>これより短い間しか見ていない速さは出さない（最初の 1 報で桁違いの数を出さない）。</summary>
-    private static readonly TimeSpan MinimumSpan = TimeSpan.FromMilliseconds(500);
+    /// <summary>落ち始めて（動き直して）から、これだけ見るまでは速さを言わない。</summary>
+    public static readonly TimeSpan MinimumObservation = TimeSpan.FromSeconds(5);
+
+    /// <summary>これだけ 1 バイトも来なければ「止まっている」＝速さを言わず、動き出したら測り直す。</summary>
+    public static readonly TimeSpan StalledAfter = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// 速さを言うのに要る、届いた回数。まとめて届く取り手では、2 回だけでは大きさの違う 1 通に振り回される
+    /// （実機の記録＝67 MB の次に 13 MB が来て、残り 1 分が 13 分に見えた）。
+    /// </summary>
+    private const int MinimumArrivals = 3;
+
+    /// <summary>これより長い残りは、測れていないのと同じに扱う（画面の 1 行も 12 時間までしか言わない）。</summary>
+    private const double LongestEtaSeconds = 12 * 3600;
 
     private sealed class Part
     {
@@ -51,6 +76,9 @@ public sealed class TransferMeter
         public bool Started;
 
         public bool Finished;
+
+        /// <summary>もう在るので落とさない檔（分母にも済んだ分にも入れない）。</summary>
+        public bool Present;
     }
 
     private readonly object _gate = new();
@@ -58,11 +86,50 @@ public sealed class TransferMeter
     private readonly Dictionary<string, Part> _parts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _keysByName = new(StringComparer.Ordinal);
     private readonly Queue<(DateTimeOffset At, long Moved)> _samples = new();
+
+    /// <summary>落ち始めた（動き直した）時。</summary>
+    private DateTimeOffset _observedFrom;
+
+    /// <summary>最後にバイトが届いた時。</summary>
+    private DateTimeOffset _lastArrival;
+
+    /// <summary>落ち始めて（動き直して）から届いた回数。</summary>
+    private int _arrivals;
+
     private long _moved;
+    private DateTimeOffset? _completedAt;
 
     public TransferMeter(Func<DateTimeOffset>? clock = null) => _clock = clock ?? (static () => DateTimeOffset.UtcNow);
 
-    /// <summary>これから落とす檔を先に並べる（分母を最初から全部の合計にする）。</summary>
+    /// <summary>落とす物が在るか（並べた檔がぜんぶもう在る回・まだ 1 つも知らない回は偽）。</summary>
+    public bool HasWork
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return Wanted().Any();
+            }
+        }
+    }
+
+    /// <summary>落とす量が全部済んだのを見てからの間（まだ済んでいない・落とす物が無かった回は null）。</summary>
+    public TimeSpan? SinceCompleted
+    {
+        get
+        {
+            lock (_gate)
+            {
+                NoteCompletion();
+                return _completedAt is { } at ? _clock() - at : null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// これから落とす檔を先に並べる（分母を最初から全部の合計にする）。<b>もう在る檔</b>（着地先に台帳どおりの長さで
+    /// 在る）は数えない＝<b>檔を見に行くので、画面の糸では呼ばない</b>。
+    /// </summary>
     public void Expect(IEnumerable<DownloadRequest> requests)
     {
         ArgumentNullException.ThrowIfNull(requests);
@@ -72,8 +139,23 @@ public sealed class TransferMeter
             {
                 var key = DownloadProgress.KeyFor(request);
                 _keysByName.TryAdd(request.DisplayName, key);
-                PartFor(key).Total = request.ExpectedSize;
+                var part = PartFor(key);
+                part.Total = request.ExpectedSize;
+                part.Present = !part.Started && IsPresent(request);
             }
+        }
+    }
+
+    private static bool IsPresent(DownloadRequest request)
+    {
+        try
+        {
+            var file = new FileInfo(request.DestinationPath);
+            return file.Exists && request.ExpectedSize is long size && file.Length == size;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
         }
     }
 
@@ -88,6 +170,10 @@ public sealed class TransferMeter
                 ?? (_keysByName.TryGetValue(progress.DisplayName, out var known) ? known : progress.DisplayName);
             var part = PartFor(key);
             part.Total ??= progress.TotalBytes;
+            if (progress.Phase is DownloadPhase.Connecting or DownloadPhase.Downloading)
+            {
+                part.Present = false; // 在ると思った檔が使えず、落とすことになった
+            }
 
             switch (progress.Phase)
             {
@@ -109,11 +195,7 @@ public sealed class TransferMeter
                         part.Streaming = true;
                         part.Started = true;
                         Rebase(part, progress.BytesReceived);
-                        if (_samples.Count == 0)
-                        {
-                            _samples.Enqueue((_clock(), _moved));
-                        }
-
+                        Observe();
                         return false;
                     }
 
@@ -124,6 +206,7 @@ public sealed class TransferMeter
                     return part.Streaming && Advance(part, progress.BytesReceived);
 
                 case DownloadPhase.CacheHit or DownloadPhase.Done:
+                    part.Present = progress.Phase is DownloadPhase.CacheHit && !part.Started;
                     if (part.Streaming)
                     {
                         Advance(part, progress.BytesReceived);
@@ -154,11 +237,7 @@ public sealed class TransferMeter
             {
                 part.Streaming = true;
                 Rebase(part, doneBytes);
-                if (_samples.Count == 0)
-                {
-                    _samples.Enqueue((_clock(), _moved));
-                }
-
+                Observe();
                 return false;
             }
 
@@ -172,7 +251,7 @@ public sealed class TransferMeter
         lock (_gate)
         {
             var moved = false;
-            foreach (var part in _parts.Values)
+            foreach (var part in Wanted())
             {
                 moved |= Finish(part, part.Raw);
             }
@@ -185,20 +264,17 @@ public sealed class TransferMeter
     {
         lock (_gate)
         {
-            var done = _parts.Values.Sum(static p => p.Done);
-            long? total = _parts.Count == 0 || _parts.Values.Any(static p => p.Total is null)
-                ? null
-                : _parts.Values.Sum(static p => p.Total!.Value);
-
+            var done = Wanted().Sum(static p => p.Done);
+            var total = TotalUnlocked();
             var speed = SpeedUnlocked();
             int? eta = null;
             if (total is long all)
             {
                 // 残りは「いま手元に在る長さ」から数える＝落とし直しの間に、残りを短く言わない。
-                var left = Math.Max(all - _parts.Values.Sum(static p => p.Raw), 0);
+                var left = Math.Max(all - Wanted().Sum(static p => p.Raw), 0);
                 eta = left == 0
                     ? 0
-                    : speed is > 0 && left / speed.Value < int.MaxValue
+                    : speed is > 0 && left / speed.Value <= LongestEtaSeconds
                         ? (int)Math.Ceiling(left / speed.Value)
                         : null;
             }
@@ -208,28 +284,63 @@ public sealed class TransferMeter
         }
     }
 
-    private double? SpeedUnlocked()
+    private IEnumerable<Part> Wanted() => _parts.Values.Where(static p => !p.Present);
+
+    private long? TotalUnlocked()
     {
-        if (_samples.Count == 0)
+        if (Wanted().Any(static p => p.Total is null))
         {
             return null;
         }
 
+        var total = Wanted().Sum(static p => p.Total!.Value);
+        return total > 0 ? total : null;
+    }
+
+    private void NoteCompletion()
+    {
+        if (TotalUnlocked() is not long total || Wanted().Sum(static p => p.Done) < total)
+        {
+            _completedAt = null;
+        }
+        else
+        {
+            _completedAt ??= _clock();
+        }
+    }
+
+    /// <summary>動き始めを覚える（最初の 1 度だけ）。</summary>
+    private void Observe()
+    {
+        if (_samples.Count == 0)
+        {
+            _observedFrom = _lastArrival = _clock();
+            _samples.Enqueue((_observedFrom, _moved));
+        }
+    }
+
+    /// <summary>
+    /// 直近の速さ。<b>最後に届いた時まで</b>で割る＝まとめて届く取り手でも、次のまとまりを待っている間に
+    /// 速さが下がって見えたり、届いた瞬間に跳ねたりしない（待ちが <see cref="StalledAfter"/> を超えれば言わない）。
+    /// </summary>
+    private double? SpeedUnlocked()
+    {
         var now = _clock();
-        while (_samples.Count > 1 && now - _samples.ElementAt(1).At >= SpeedWindow)
+        if (_arrivals < MinimumArrivals
+            || now - _observedFrom < MinimumObservation
+            || now - _lastArrival > StalledAfter)
+        {
+            return null;
+        }
+
+        while (_samples.Count > 2 && now - _samples.ElementAt(1).At >= SpeedWindow)
         {
             _samples.Dequeue();
         }
 
         var first = _samples.Peek();
-        var span = now - first.At;
-        if (span < MinimumSpan)
-        {
-            return null;
-        }
-
-        // 長く止まった後に動き出した回は、止まっていた間で薄めない。
-        return (_moved - first.Moved) / Math.Min(span.TotalSeconds, SpeedWindow.TotalSeconds);
+        var span = (_lastArrival - first.At).TotalSeconds;
+        return span > 0 && _moved > first.Moved ? (_moved - first.Moved) / span : null;
     }
 
     private Part PartFor(string key)
@@ -259,11 +370,24 @@ public sealed class TransferMeter
         }
 
         _moved += delta;
-        _samples.Enqueue((_clock(), _moved));
+        var now = _clock();
+        if (now - _lastArrival > StalledAfter)
+        {
+            // 止まった後に動き出した＝ここから測り直す。この 1 通の分は、いつ落ちてきた物か分からないので使わない。
+            _samples.Clear();
+            _observedFrom = now;
+            _arrivals = -1; // この 1 通は数えない
+        }
+
+        _arrivals++;
+
+        _lastArrival = now;
+        _samples.Enqueue((now, _moved));
+        NoteCompletion();
         return true;
     }
 
-    private static bool Finish(Part part, long bytes)
+    private bool Finish(Part part, long bytes)
     {
         part.Total ??= bytes;
         part.Streaming = false;
@@ -271,6 +395,7 @@ public sealed class TransferMeter
         part.Done = part.Total.Value;
         var first = !part.Finished;
         part.Finished = true;
+        NoteCompletion();
         return first;
     }
 

@@ -42,7 +42,8 @@ public sealed class PreparationTracker
         ControlItems? Items = null,
         ControlPreparationFailure? Failure = null,
         ControlNeedsUser? Needs = null,
-        bool Blocks = false);
+        bool Blocks = false,
+        string? Label = null);
 
     private static readonly IReadOnlyDictionary<string, int> StallAfter = new Dictionary<string, int>(StringComparer.Ordinal)
     {
@@ -64,6 +65,7 @@ public sealed class PreparationTracker
     private bool _wizardOpen;
     private Own _own;
     private string _ownStage = PreparationStages.Idle;
+    private string? _ownLabel;
     private ControlItems? _ownItems;
     private ControlNeedsUser? _ownNeeds;
     private ControlPreparationFailure? _ownFailure;
@@ -100,6 +102,12 @@ public sealed class PreparationTracker
         _clock = clock ?? (static () => DateTimeOffset.UtcNow);
         _stageSince = _clock();
     }
+
+    /// <summary>
+    /// <b>利用者の手が要る事・失敗が、立った・替わった・消えた</b>（書いた糸で、錠の外で上がる）。
+    /// 読み分けちゃん2 に起こされた回に、窓を前へ出すかを決める側が聞く（<c>docs/design/preparation-status.md</c> §6）。
+    /// </summary>
+    public event EventHandler? AttentionChanged;
 
     // ---- 読む ---------------------------------------------------------------
 
@@ -152,7 +160,7 @@ public sealed class PreparationTracker
             return new ControlPreparation(
                 IsActive(stage),
                 stage,
-                PreparationStages.Label(stage),
+                _shown.Label ?? PreparationStages.Label(stage),
                 _startedAt is { } started ? ControlContract.Stamp(started) : null,
                 ControlContract.Stamp(_stageSince),
                 stage != PreparationStages.Idle && _overall is double overall ? Math.Round(overall, 3) : null,
@@ -216,12 +224,14 @@ public sealed class PreparationTracker
     /// <param name="meter">ダウンロードの段階の数え役。</param>
     /// <param name="downloadLabel">落としている物の短い名。</param>
     /// <param name="stallSeconds">この段階だけの「止まっているかもしれない」秒（null＝段階の既定）。</param>
+    /// <param name="label">この回だけの短い文（null＝段階の既定）。</param>
     public void BeginStage(
         string stage,
         Func<double, double>? overall = null,
         TransferMeter? meter = null,
         string? downloadLabel = null,
-        int? stallSeconds = null)
+        int? stallSeconds = null,
+        string? label = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(stage);
         Write(() =>
@@ -229,6 +239,7 @@ public sealed class PreparationTracker
             ClearOwn();
             _own = Own.Working;
             _ownStage = stage;
+            _ownLabel = label;
             _overallOf = overall;
             _meter = meter;
             _downloadLabel = downloadLabel ?? string.Empty;
@@ -238,6 +249,18 @@ public sealed class PreparationTracker
         {
             RaiseOverall(0);
         }
+    }
+
+    /// <summary>
+    /// <b>何が要るかを確かめている</b>＝この後、自分で始めるか、押してもらうかがまだ決まっていない間。
+    /// ここで「押してください」と言うと、押さずに始まる回にも一瞬だけ見えてしまう（本体の席の要求・2026-12-30）。
+    /// </summary>
+    /// <param name="stallSeconds">「止まっているかもしれない」秒（null＝段階の既定）。</param>
+    public void CheckNeeds(int? stallSeconds = null)
+    {
+        Write(() => _startExpected = false);
+        BeginStage(
+            PreparationStages.CheckingFiles, stallSeconds: stallSeconds, label: UiStrings.PreparationCheckingNeeds);
     }
 
     public void SetDownloadLabel(string label) => Write(() => _downloadLabel = label);
@@ -262,8 +285,10 @@ public sealed class PreparationTracker
         }
     }
 
-    /// <summary>バイトの無い段階の件数。遅れて着いた少ない数では戻さない。</summary>
-    public void SetItems(int done, int total) => Write(() =>
+    /// <summary>
+    /// バイトの無い段階の件数（<paramref name="label"/>＝何を数えているか）。遅れて着いた少ない数では戻さない。
+    /// </summary>
+    public void SetItems(int done, int total, string label) => Write(() =>
     {
         if (_own != Own.Working || total <= 0
             || (_ownItems is { } old && old.Total == total && done <= old.Done))
@@ -271,7 +296,7 @@ public sealed class PreparationTracker
             return;
         }
 
-        _ownItems = new ControlItems(done, total);
+        _ownItems = new ControlItems(done, total, label);
         RaiseOverall((double)done / total);
     });
 
@@ -405,7 +430,7 @@ public sealed class PreparationTracker
 
         if (_own == Own.Working && _ownStage != PreparationStages.StartingServer)
         {
-            return new Derived(_ownStage, _ownItems, Blocks: true);
+            return new Derived(_ownStage, _ownItems, Blocks: true, Label: _ownLabel);
         }
 
         // 窓の外の待ち・失敗は、読み上げ側が動いている間は言わない（使える物を「止まっている」と見せない）。
@@ -490,10 +515,18 @@ public sealed class PreparationTracker
 
     private void Write(Action change)
     {
+        bool raise;
         lock (_gate)
         {
+            var before = (_shown.Needs, _shown.Failure);
             change();
             Refresh();
+            raise = before != (_shown.Needs, _shown.Failure);
+        }
+
+        if (raise)
+        {
+            AttentionChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -515,6 +548,7 @@ public sealed class PreparationTracker
     {
         _own = Own.None;
         _ownStage = PreparationStages.Idle;
+        _ownLabel = null;
         _ownItems = null;
         _ownNeeds = null;
         _ownFailure = null;

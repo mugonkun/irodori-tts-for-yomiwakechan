@@ -249,6 +249,7 @@ public sealed partial class CpuFastModelTests
         MainViewModel main, bool openedForAcquisition = true, int readMilliseconds = 1)
     {
         var wizard = main.CreateFirstRun(openedForAcquisition);
+        wizard.SettleTime = TimeSpan.Zero; // 待つのを見る試験だけが戻す
         wizard.WarmupReader = (path, _) =>
         {
             Thread.Sleep(readMilliseconds);
@@ -320,6 +321,11 @@ public sealed partial class CpuFastModelTests
         await using var watcher = new Watcher(control);
         var wizard = OpenWizard(main, readMilliseconds: 250); // 件数の報せは 0.5 秒ごと
         wizard.Accepted = true;
+        wizard.SettleTime = TimeSpan.FromMilliseconds(100);
+
+        // 速さは 5 秒見てから言う＝数え役の時計だけを 8 倍で進める。
+        var began = DateTimeOffset.UtcNow;
+        wizard.TransferClock = () => began + ((DateTimeOffset.UtcNow - began) * 8);
         await wizard.NextAsync();
         await Task.Delay(50);
         Assert.Equal("ywk_preparing", Assert.IsType<ControlErrorResponse>(control.Wake().Body).Error.Code);
@@ -339,10 +345,17 @@ public sealed partial class CpuFastModelTests
 
         var seen = await watcher.StopAsync();
         Keep("happy", seen);
+        // 押した直後の「確かめている」は一瞬＝覗けない回も在るので、並びからは外して見る。
+        var stages = Stages(seen).ToList();
+        if (stages[2] == "checking_files")
+        {
+            stages.RemoveAt(2);
+        }
+
         Assert.Equal(
             ["waiting_user:consent", "waiting_user:confirm_start", "downloading_runtime", "installing",
              "downloading_model", "checking_files", "starting_server", "loading_model", "preparing_voices", "ready"],
-            Stages(seen));
+            stages);
         AssertNeverGoesBack(seen);
         Assert.True(seen[^1].ProgressSeq > seq + 10);
         Assert.Equal(1, seen[^1].Overall);
@@ -370,6 +383,15 @@ public sealed partial class CpuFastModelTests
         Assert.Contains(seen, static s => s is { Stage: "checking_files", Items: { Done: > 0, Total: > 1 } });
         Assert.Contains(seen, static s => s is { Stage: "preparing_voices", Items: { Done: 1, Total: 2 } });
         Assert.Contains(seen, static s => s is { Stage: "installing", Items: { Done: 1, Total: 1 } });
+        Assert.Equal(
+            ["部品", "ファイル", "声"],
+            seen.Where(static s => s.Items is not null).Select(static s => s.Items!.Label).Distinct());
+
+        // 落とした後の確認は、いつもの名。
+        Assert.Equal("新しいファイルを確認しています", seen.Last(static s => s.Stage == "checking_files").Label);
+
+        // 落とし終えた数が見えてから、次の段階へ移る。
+        Assert.Equal(runtime[^1].Download!.TotalBytes, runtime[^1].Download!.DoneBytes);
     }
 
     [Theory]
@@ -594,11 +616,17 @@ public sealed partial class CpuFastModelTests
         };
 
         ControlPreparation? during = null;
+        var now = DateTimeOffset.UtcNow;
+        wizard.TransferClock = () => now;
         wizard.ModelFetcher = async (progress, token) =>
         {
             progress.Report(new ModelFetchProgress("plan") { DoneBytes = 0, TotalBytes = 3_500 });
-            await Task.Delay(600, token);
-            progress.Report(new ModelFetchProgress("1") { DoneBytes = 1_400, TotalBytes = 3_500 });
+            foreach (var done in new[] { 500, 1_000, 1_400 })
+            {
+                now += TimeSpan.FromSeconds(2);
+                progress.Report(new ModelFetchProgress("1") { DoneBytes = done, TotalBytes = 3_500 });
+            }
+
             during = control.Snapshot().Preparation;
             for (var i = 0; i < 100 && !wizard.ProgressDetailText.Contains("/s", StringComparison.Ordinal); i++)
             {
@@ -670,7 +698,7 @@ public sealed partial class CpuFastModelTests
         await main.StopServerAsync();
         Assert.Equal("idle", manual.Snapshot().Preparation.Stage);
 
-        // 声のデータだけ無い＝同意済みなので、〔準備を始める〕待ちから。
+        // 声のデータだけ無い＝同意済みなので、〔準備を始める〕待ちから（自動で始める設定が切の回）。
         File.Delete(_paths.CpuFastModelPath);
         var (again, missing, _) = NewPrepared(settings);
         Assert.Equal("confirm_start", missing.Snapshot().Preparation.NeedsUser!.Kind);
@@ -711,6 +739,104 @@ public sealed partial class CpuFastModelTests
         // 一式は在る＝落とす段階も組み立ての段階も名乗らない。
         Assert.DoesNotContain("downloading_runtime", Stages(seen));
         Assert.DoesNotContain("installing", Stages(seen));
+
+        // 押さずに始まる回は、「押してください」を 1 度も言わない。
+        if (!auto)
+        {
+            Assert.Equal(["waiting_user:confirm_start"], Stages(seen));
+            return;
+        }
+
+        AssertNeverGoesBack(seen);
+        Assert.All(seen, static s => Assert.Null(s.NeedsUser));
+        Assert.Equal(("checking_files", "必要な物を確かめています"), (seen[0].Stage, seen[0].Label));
+        Assert.True(seen[0].Active);
+
+        // 棒は、この回にする仕事だけ＝0 の近くから始まる。
+        Assert.True(seen.First(static s => s.Overall is not null).Overall < 0.05);
+        Assert.Equal(1, seen[^1].Overall);
+        Assert.Equal(string.Empty, wizard.Message);
+    }
+
+    [Fact]
+    public async Task 声のデータだけを落とす間_画面の2行は食い違わない()
+    {
+        MakeWizardTree();
+        var settings = await PreparedOnceAsync(auto: true);
+        File.Delete(_paths.CpuFastModelPath);
+        var wizard = OpenWizard(NewPrepared(settings).Main);
+        var fetch = wizard.ModelFetcher!;
+        (string Phase, string Message)? during = null;
+        wizard.ModelFetcher = (progress, token) =>
+        {
+            during = (wizard.PhaseText, wizard.Message);
+            return fetch(progress, token);
+        };
+        Assert.True(await wizard.TryAutoContinueAsync());
+        Assert.StartsWith("声のデータをダウンロードしています", during!.Value.Phase, StringComparison.Ordinal);
+        Assert.Equal("必要な部品は揃っています。声のデータだけをダウンロードします。", during.Value.Message);
+
+        // どちらも揃っている回のやり直し＝どちらの行も「ダウンロード」と言わず、段階も名乗らない。
+        var (main, control, _) = NewPrepared(settings);
+        await using var watcher = new Watcher(control);
+        var again = OpenWizard(main, openedForAcquisition: false);
+        fetch = again.ModelFetcher!;
+        during = null;
+        again.ModelFetcher = (progress, token) =>
+        {
+            during = (again.PhaseText, again.Message);
+            return fetch(progress, token);
+        };
+        await again.NextAsync();
+        Assert.Equal(FirstRunStep.Done, again.Step);
+        Assert.StartsWith("声のデータを確かめています", during!.Value.Phase, StringComparison.Ordinal);
+        Assert.Equal("必要な部品は揃っています。", during.Value.Message);
+        var seen = await watcher.StopAsync();
+        Assert.DoesNotContain("downloading_model", Stages(seen));
+        AssertNeverGoesBack(seen);
+    }
+
+    [Fact]
+    public async Task 揃っているはずの声のデータが壊れていれば_落とし直しの段階を名乗る()
+    {
+        var body = MakeWizardTree();
+        var settings = await PreparedOnceAsync(auto: false);
+        await File.WriteAllBytesAsync(_paths.CpuFastModelPath, TestHttpServer.Payload(body.Length, 77)); // 長さは同じ
+        var (main, control, _) = NewPrepared(settings);
+        await using var watcher = new Watcher(control);
+        var wizard = OpenWizard(main, openedForAcquisition: false);
+        wizard.SettleTime = TimeSpan.FromMilliseconds(100);
+        await wizard.NextAsync();
+        Assert.Equal(FirstRunStep.Done, wizard.Step);
+        var model = (await watcher.StopAsync()).Where(static s => s.Stage == "downloading_model").ToArray();
+        Assert.Equal(body.Length, model[^1].Download!.TotalBytes);
+        Assert.Equal(body.Length, model[^1].Download!.DoneBytes);
+        Assert.Equal(body, await File.ReadAllBytesAsync(_paths.CpuFastModelPath));
+    }
+
+    [Fact]
+    public async Task 最後の檔がまとめて書かれても_落とし終えた数が見えてから次へ移る()
+    {
+        MakeWizardTree();
+        var (main, control, _) = NewPrepared(new LauncherSettings { Variant = "cpu", Port = 18197 });
+        Assert.Equal(FirstRunViewModel.DefaultSettleTime, main.CreateFirstRun().SettleTime); // 本番は待つ
+        await using var watcher = new Watcher(control);
+        var wizard = OpenWizard(main);
+        wizard.SettleTime = TimeSpan.FromMilliseconds(300);
+        wizard.VcRedistRunner = static (_, _, _) => Task.FromResult<VcRedistResult?>(null);
+        wizard.ModelFetcher = static (progress, _) =>
+        {
+            progress.Report(new ModelFetchProgress("1") { DoneBytes = 0, TotalBytes = 3_500 });
+            progress.Report(new ModelFetchProgress("1") { DoneBytes = 3_071, TotalBytes = 3_500 });
+            return Task.FromResult<ModelFetchOutcome>(true); // 残りの 429 は 1 度も報せずに終わる
+        };
+        wizard.Accepted = true;
+        await wizard.NextAsync();
+        await wizard.NextAsync();
+        var seen = await watcher.StopAsync();
+        var model = seen.Where(static s => s.Stage == "downloading_model").ToArray();
+        Assert.Equal((3_500L, (long?)3_500), (model[^1].Download!.DoneBytes, model[^1].Download!.TotalBytes));
+        Assert.Equal(0, model[^1].Download!.EtaSeconds);
     }
 
     [Fact]

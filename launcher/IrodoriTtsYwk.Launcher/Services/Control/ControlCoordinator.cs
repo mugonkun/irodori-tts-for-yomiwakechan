@@ -129,11 +129,15 @@ public sealed class ControlCoordinator
     {
         if (status?.Precompute is { State: "running", Total: > 0 } voices)
         {
-            return new ControlItems(Math.Clamp(voices.Done ?? 0, 0, voices.Total.Value), voices.Total.Value);
+            return new ControlItems(
+                Math.Clamp(voices.Done ?? 0, 0, voices.Total.Value), voices.Total.Value,
+                ViewModels.UiStrings.PreparationCountVoices);
         }
 
         return status?.Warmup is { IsRunning: true, ShotsTotal: > 0 } shots
-            ? new ControlItems(Math.Clamp(shots.ShotsDone ?? 0, 0, shots.ShotsTotal.Value), shots.ShotsTotal.Value)
+            ? new ControlItems(
+                Math.Clamp(shots.ShotsDone ?? 0, 0, shots.ShotsTotal.Value), shots.ShotsTotal.Value,
+                ViewModels.UiStrings.PreparationCountTrials)
             : null;
     }
 

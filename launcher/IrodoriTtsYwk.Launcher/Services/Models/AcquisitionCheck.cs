@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using IrodoriTtsYwk.Launcher.Contracts;
 using IrodoriTtsYwk.Launcher.Services.Ledger;
 
@@ -33,6 +34,13 @@ public sealed record AcquisitionState(
     /// <summary>実行系もモデルも揃っている。</summary>
     public bool Ready => RuntimeReady && ModelsReady;
 }
+
+/// <summary>v4 の声のデータの檔 1 つ（<see cref="AcquisitionCheck.ModelFiles"/>）。</summary>
+/// <param name="Repo">置き場の名（台本の報せの <c>repo</c> と同じ綴り）。</param>
+/// <param name="Path">その中の路（同じく <c>path</c>）。</param>
+/// <param name="Size">一覧の長さ。</param>
+/// <param name="Present">もう在るか（在れば、この回は落とさない）。</param>
+public sealed record ModelFileState(string Repo, string Path, long Size, bool Present);
 
 /// <summary>
 /// 初回取得の済み具合を<b>檔の在否だけ</b>で見る（裁定 121＝司令官の報告
@@ -159,6 +167,52 @@ public static class AcquisitionCheck
 
         return missing;
     }
+
+    /// <summary>
+    /// v4 の檔ごとの長さと在否（<b>落とす量を数えるため</b>）。一覧が読めない・長さの分からない檔が在る回は
+    /// null＝分からない。
+    /// </summary>
+    public static IReadOnlyList<ModelFileState>? ModelFiles(AppPaths paths, string? variant)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ModelsLedger ledger;
+        try
+        {
+            ledger = new LedgerReader(paths.LedgerDir).ReadModels(variant);
+        }
+        catch (LedgerException)
+        {
+            return null;
+        }
+
+        var hub = Path.Combine(paths.HfHomeDir, HubSubdirectory);
+        var files = new List<ModelFileState>();
+        foreach (var repo in ledger.Repos)
+        {
+            foreach (var file in repo.Files)
+            {
+                if (string.IsNullOrWhiteSpace(repo.Repo) || string.IsNullOrWhiteSpace(repo.Revision)
+                    || string.IsNullOrWhiteSpace(file.Path) || file.Size is not >= 0)
+                {
+                    return null;
+                }
+
+                files.Add(new ModelFileState(
+                    repo.Repo, file.Path, file.Size.Value,
+                    Present(SnapshotPath(hub, repo.Repo, repo.Revision, file.Path), file.Size)));
+            }
+        }
+
+        return files.Count == 0 ? null : files;
+    }
+
+    /// <summary>
+    /// 声のデータを落とすことになりそうか（v4・v5 とも）。<b>分からない回は真</b>＝落とす前提で段階と棒を作る。
+    /// </summary>
+    public static bool NeedsModelDownload(AppPaths paths, string variant) =>
+        RuntimeVariants.IsCpuFast(variant)
+            ? MissingCpuFastModel(paths).Count > 0
+            : ModelFiles(paths, variant)?.Any(static f => !f.Present) ?? true;
 
     /// <summary>
     /// v5（1 檔・路は固定）の検分。

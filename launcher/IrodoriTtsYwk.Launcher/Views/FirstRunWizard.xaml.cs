@@ -39,6 +39,9 @@ public partial class FirstRunWizard : Window
         Loaded += OnLoadedProbeDriver;
     }
 
+    /// <summary>確かめの箱を出す直前の 1 手（主窓が差す＝後ろに控えている回は、前へ出てから聞く）。</summary>
+    public Action? BeforeAsking { get; init; }
+
     private void OnLoadedProbeDriver(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoadedProbeDriver;
@@ -48,8 +51,15 @@ public partial class FirstRunWizard : Window
     /// <summary>ドライバを見て動かし方を決め、設定が入の回だけ、そのまま続きを始める。</summary>
     private async System.Threading.Tasks.Task PrepareAsync()
     {
-        await _model.RefreshDriverAsync().ConfigureAwait(true);
-        await _model.TryAutoContinueAsync().ConfigureAwait(true);
+        try
+        {
+            await _model.RefreshDriverAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            // ドライバを見られなかった回も必ず決める＝決めるまでは「確かめています」のままなので。
+            await _model.TryAutoContinueAsync().ConfigureAwait(true);
+        }
     }
 
     /// <summary>
@@ -73,6 +83,7 @@ public partial class FirstRunWizard : Window
     /// </summary>
     private bool? AskVcRedist(string reason)
     {
+        BeforeAsking?.Invoke();
         var answer = MessageBox.Show(
             this,
             UiStrings.WizardUacBody,
@@ -92,6 +103,7 @@ public partial class FirstRunWizard : Window
     {
         if (_model.IsBusy)
         {
+            BeforeAsking?.Invoke();
             var answer = MessageBox.Show(
                 this,
                 UiStrings.WizardCloseBody,

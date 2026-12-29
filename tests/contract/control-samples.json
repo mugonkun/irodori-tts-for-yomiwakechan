@@ -392,7 +392,7 @@
       "preparation": {
         "active": true,
         "stage": "starting_server",
-        "label": "起動しています",
+        "label": "読み上げの準備をしています",
         "started_at": "2026-12-24T09:00:00Z",
         "stage_since": "2026-12-24T09:00:00Z",
         "overall": null,
@@ -449,12 +449,12 @@
         "stage": "cancelled",
         "label": "準備を中断しました",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:03:21Z",
+        "stage_since": "2026-12-24T09:03:22Z",
         "overall": 0.569,
         "download": null,
         "items": null,
-        "progress_seq": 113,
-        "last_progress_at": "2026-12-24T09:03:21Z",
+        "progress_seq": 114,
+        "last_progress_at": "2026-12-24T09:03:22Z",
         "stall_after_seconds": null,
         "failure": null,
         "needs_user": {
@@ -508,15 +508,71 @@
         "stage": "checking_files",
         "label": "新しいファイルを確認しています",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:03:21Z",
+        "stage_since": "2026-12-24T09:03:22Z",
         "overall": 0.91,
         "download": null,
         "items": {
           "done": 900,
-          "total": 1507
+          "total": 1507,
+          "label": "ファイル"
         },
-        "progress_seq": 115,
-        "last_progress_at": "2026-12-24T09:03:21Z",
+        "progress_seq": 116,
+        "last_progress_at": "2026-12-24T09:03:22Z",
+        "stall_after_seconds": 60,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_checking_needs": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "checking_files",
+        "label": "必要な物を確かめています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 1,
+        "last_progress_at": "2026-12-24T09:00:00Z",
         "stall_after_seconds": 60,
         "failure": null,
         "needs_user": null
@@ -566,7 +622,7 @@
         "stage": "downloading_model",
         "label": "声のデータをダウンロードしています",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:00:40Z",
+        "stage_since": "2026-12-24T09:00:41Z",
         "overall": 0.569,
         "download": {
           "label": "声のデータ",
@@ -576,8 +632,8 @@
           "eta_seconds": 60
         },
         "items": null,
-        "progress_seq": 111,
-        "last_progress_at": "2026-12-24T09:02:21Z",
+        "progress_seq": 112,
+        "last_progress_at": "2026-12-24T09:02:22Z",
         "stall_after_seconds": 90,
         "failure": null,
         "needs_user": null
@@ -627,18 +683,18 @@
         "stage": "downloading_model",
         "label": "声のデータをダウンロードしています",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:00:40Z",
+        "stage_since": "2026-12-24T09:00:41Z",
         "overall": 0.569,
         "download": {
           "label": "声のデータ",
           "done_bytes": 1100000000,
           "total_bytes": 1759757216,
-          "bytes_per_second": 0,
+          "bytes_per_second": null,
           "eta_seconds": null
         },
         "items": null,
-        "progress_seq": 111,
-        "last_progress_at": "2026-12-24T09:02:21Z",
+        "progress_seq": 112,
+        "last_progress_at": "2026-12-24T09:02:22Z",
         "stall_after_seconds": 90,
         "failure": null,
         "needs_user": null
@@ -688,7 +744,7 @@
         "stage": "downloading_model",
         "label": "声のデータをダウンロードしています",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:00:40Z",
+        "stage_since": "2026-12-24T09:00:41Z",
         "overall": 0.1,
         "download": {
           "label": "声のデータ",
@@ -698,8 +754,8 @@
           "eta_seconds": null
         },
         "items": null,
-        "progress_seq": 11,
-        "last_progress_at": "2026-12-24T09:00:40Z",
+        "progress_seq": 12,
+        "last_progress_at": "2026-12-24T09:00:41Z",
         "stall_after_seconds": 90,
         "failure": null,
         "needs_user": null
@@ -755,12 +811,12 @@
           "label": "動かすための一式",
           "done_bytes": 17000000,
           "total_bytes": 28000000,
-          "bytes_per_second": 4250000,
-          "eta_seconds": 3
+          "bytes_per_second": 3400000,
+          "eta_seconds": 4
         },
         "items": null,
-        "progress_seq": 6,
-        "last_progress_at": "2026-12-24T09:00:35Z",
+        "progress_seq": 7,
+        "last_progress_at": "2026-12-24T09:00:36Z",
         "stall_after_seconds": 90,
         "failure": null,
         "needs_user": null
@@ -810,12 +866,12 @@
         "stage": "failed",
         "label": "準備が止まりました",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:03:21Z",
+        "stage_since": "2026-12-24T09:03:22Z",
         "overall": 0.569,
         "download": null,
         "items": null,
-        "progress_seq": 112,
-        "last_progress_at": "2026-12-24T09:03:21Z",
+        "progress_seq": 113,
+        "last_progress_at": "2026-12-24T09:03:22Z",
         "stall_after_seconds": null,
         "failure": {
           "code": "model_download_failed",
@@ -936,15 +992,16 @@
         "stage": "installing",
         "label": "ダウンロードしたファイルを使えるようにしています",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:00:37Z",
+        "stage_since": "2026-12-24T09:00:38Z",
         "overall": 0.068,
         "download": null,
         "items": {
           "done": 8,
-          "total": 22
+          "total": 22,
+          "label": "部品"
         },
-        "progress_seq": 10,
-        "last_progress_at": "2026-12-24T09:00:37Z",
+        "progress_seq": 11,
+        "last_progress_at": "2026-12-24T09:00:38Z",
         "stall_after_seconds": 180,
         "failure": null,
         "needs_user": null
@@ -961,7 +1018,7 @@
       "state": "loading",
       "reason": null,
       "reason_code": null,
-      "since": "2026-12-24T09:03:26Z",
+      "since": "2026-12-24T09:03:27Z",
       "changed_by": "launcher_ui",
       "operation": null,
       "last_operation": null,
@@ -994,12 +1051,12 @@
         "stage": "loading_model",
         "label": "声を読み込んでいます",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:03:26Z",
+        "stage_since": "2026-12-24T09:03:27Z",
         "overall": 0.95,
         "download": null,
         "items": null,
-        "progress_seq": 117,
-        "last_progress_at": "2026-12-24T09:03:26Z",
+        "progress_seq": 118,
+        "last_progress_at": "2026-12-24T09:03:27Z",
         "stall_after_seconds": 180,
         "failure": null,
         "needs_user": null
@@ -1016,7 +1073,7 @@
       "state": "warming",
       "reason": null,
       "reason_code": null,
-      "since": "2026-12-24T09:03:26Z",
+      "since": "2026-12-24T09:03:27Z",
       "changed_by": "launcher_ui",
       "operation": null,
       "last_operation": null,
@@ -1049,15 +1106,16 @@
         "stage": "preparing_voices",
         "label": "声の準備をしています",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:03:26Z",
+        "stage_since": "2026-12-24T09:03:27Z",
         "overall": 1,
         "download": null,
         "items": {
           "done": 1,
-          "total": 2
+          "total": 2,
+          "label": "声"
         },
-        "progress_seq": 118,
-        "last_progress_at": "2026-12-24T09:03:26Z",
+        "progress_seq": 119,
+        "last_progress_at": "2026-12-24T09:03:27Z",
         "stall_after_seconds": 120,
         "failure": null,
         "needs_user": null
@@ -1074,7 +1132,7 @@
       "state": "ready",
       "reason": null,
       "reason_code": null,
-      "since": "2026-12-24T09:03:30Z",
+      "since": "2026-12-24T09:03:31Z",
       "changed_by": "launcher_ui",
       "operation": null,
       "last_operation": null,
@@ -1107,12 +1165,12 @@
         "stage": "ready",
         "label": "使えます",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:03:30Z",
+        "stage_since": "2026-12-24T09:03:31Z",
         "overall": 1,
         "download": null,
         "items": null,
-        "progress_seq": 119,
-        "last_progress_at": "2026-12-24T09:03:30Z",
+        "progress_seq": 120,
+        "last_progress_at": "2026-12-24T09:03:31Z",
         "stall_after_seconds": null,
         "failure": null,
         "needs_user": null
@@ -1160,14 +1218,14 @@
       "preparation": {
         "active": true,
         "stage": "starting_server",
-        "label": "起動しています",
+        "label": "読み上げの準備をしています",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:03:26Z",
+        "stage_since": "2026-12-24T09:03:27Z",
         "overall": 0.95,
         "download": null,
         "items": null,
-        "progress_seq": 116,
-        "last_progress_at": "2026-12-24T09:03:26Z",
+        "progress_seq": 117,
+        "last_progress_at": "2026-12-24T09:03:27Z",
         "stall_after_seconds": 60,
         "failure": null,
         "needs_user": null
@@ -1286,7 +1344,7 @@
         "failure": null,
         "needs_user": {
           "kind": "consent",
-          "message": "irodori-TTS の画面で、お知らせに同意して〔次へ〕を押してください。",
+          "message": "irodori-TTS の画面で、お知らせを読んで✓を入れ、〔次へ〕を押してください。",
           "action_label": "次へ"
         }
       }
@@ -1453,12 +1511,12 @@
         "stage": "waiting_user",
         "label": "操作を待っています",
         "started_at": "2026-12-24T09:00:00Z",
-        "stage_since": "2026-12-24T09:00:35Z",
+        "stage_since": "2026-12-24T09:00:36Z",
         "overall": 0.03,
         "download": null,
         "items": null,
-        "progress_seq": 7,
-        "last_progress_at": "2026-12-24T09:00:35Z",
+        "progress_seq": 8,
+        "last_progress_at": "2026-12-24T09:00:36Z",
         "stall_after_seconds": null,
         "failure": null,
         "needs_user": {
@@ -1805,7 +1863,7 @@
       "preparation": {
         "active": true,
         "stage": "starting_server",
-        "label": "起動しています",
+        "label": "読み上げの準備をしています",
         "started_at": "2026-12-24T09:00:00Z",
         "stage_since": "2026-12-24T09:00:00Z",
         "overall": null,
@@ -1873,7 +1931,7 @@
       "preparation": {
         "active": true,
         "stage": "starting_server",
-        "label": "起動しています",
+        "label": "読み上げの準備をしています",
         "started_at": "2026-12-24T09:00:00Z",
         "stage_since": "2026-12-24T09:00:00Z",
         "overall": null,

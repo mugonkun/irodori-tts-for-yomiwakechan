@@ -461,6 +461,7 @@ public sealed partial class CpuFastModelTests : IDisposable
         var main = NewMain(settings, server);
 
         var wizard = main.CreateFirstRun();
+        wizard.SettleTime = TimeSpan.Zero;
         Assert.Contains(Fast, wizard.VariantChoices);
         Assert.Equal(Fast, wizard.Variant);
         Assert.Contains("約 1.8 GB", wizard.PlanText, StringComparison.Ordinal);
@@ -499,6 +500,7 @@ public sealed partial class CpuFastModelTests : IDisposable
         var settings = new LauncherSettings { Variant = Fast, Port = 18197, FirstRunCompleted = true };
         var main = NewMain(settings, new FakeServer { Ok = true });
         var wizard = main.CreateFirstRun();
+        wizard.SettleTime = TimeSpan.Zero;
         wizard.Accepted = true;
         await wizard.NextAsync();
         await wizard.NextAsync();
@@ -509,6 +511,7 @@ public sealed partial class CpuFastModelTests : IDisposable
         Assert.True(main.NeedsAcquisition);
 
         var again = main.CreateFirstRun();
+        again.SettleTime = TimeSpan.Zero;
         Assert.Equal(FirstRunStep.Variant, again.Step); // お知らせは同意済み
         await again.NextAsync();
         Assert.Equal(FirstRunStep.Done, again.Step);
@@ -524,6 +527,7 @@ public sealed partial class CpuFastModelTests : IDisposable
         _http.MapStatus(RouteV5, System.Net.HttpStatusCode.NotFound);
         var main = NewMain(new LauncherSettings { Variant = Fast }, new FakeServer { Ok = true });
         var wizard = main.CreateFirstRun();
+        wizard.SettleTime = TimeSpan.Zero;
         wizard.Accepted = true;
         await wizard.NextAsync();
         await wizard.NextAsync();
@@ -543,6 +547,7 @@ public sealed partial class CpuFastModelTests : IDisposable
         var settings = new LauncherSettings { Variant = Fast, Port = 18197 };
         var main = NewMain(settings, new FakeServer { Ok = true });
         var wizard = main.CreateFirstRun();
+        wizard.SettleTime = TimeSpan.Zero;
         wizard.Accepted = true;
         await wizard.NextAsync();
         await wizard.NextAsync();
@@ -667,6 +672,7 @@ public sealed partial class CpuFastModelTests : IDisposable
 
         var main = NewMain(new LauncherSettings(), new FakeServer { Ok = true });
         var wizard = main.CreateFirstRun();
+        wizard.SettleTime = TimeSpan.Zero;
         Assert.Contains("cu130", wizard.VariantChoices);
         wizard.DriverProbeAsync = _ => Task.FromResult(new DriverProbe(probed, 1, true));
         wizard.GpuEntriesAsync = _ => Task.FromResult<IReadOnlyList<GpuEntry>>(
@@ -757,6 +763,7 @@ public sealed partial class CpuFastModelTests : IDisposable
         main.ReapplySettings();
 
         var wizard = main.CreateFirstRun(openedForAcquisition: true);
+        wizard.SettleTime = TimeSpan.Zero;
         wizard.Preselect(Fast, null);
         wizard.DriverProbeAsync = _ => Task.FromResult(new DriverProbe("610.88", 1, true));
         wizard.GpuEntriesAsync = _ => Task.FromResult<IReadOnlyList<GpuEntry>>(

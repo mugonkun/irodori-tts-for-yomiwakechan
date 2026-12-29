@@ -295,11 +295,25 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>この後すぐ はじめの準備の窓を出す＝先に利用者待ちを立てる。</summary>
-    public void AnnounceWizard() => Preparation.WaitForUser(
-        FirstRunViewModel.NoticesAccepted(_paths, _settings)
-            ? PreparationNeeds.ConfirmStart
-            : PreparationNeeds.Consent);
+    /// <summary>
+    /// この後すぐ はじめの準備の窓を出す＝先に利用者待ちを立てる。<b>押さずに始まるかもしれない回は、待ちと言わず
+    /// 「確かめています」と言う</b>（決めるのは窓＝<see cref="FirstRunViewModel.TryAutoContinueAsync"/>）。
+    /// </summary>
+    public void AnnounceWizard()
+    {
+        if (!FirstRunViewModel.NoticesAccepted(_paths, _settings))
+        {
+            Preparation.WaitForUser(PreparationNeeds.Consent);
+        }
+        else if (FirstRunViewModel.MayAutoContinue(_paths, _settings))
+        {
+            Preparation.CheckNeeds();
+        }
+        else
+        {
+            Preparation.WaitForUser(PreparationNeeds.ConfirmStart);
+        }
+    }
 
     /// <summary>初回取得を通していないか（窓が開いた直後にウィザードを出す判断）。</summary>
     public bool NeedsFirstRun => !_settings.FirstRunCompleted;
@@ -414,6 +428,7 @@ public sealed class MainViewModel : ObservableObject
         // **押す前に告げる**（`decisions.md` 140・憲章 原則 3・v2.0.2）＝Smart App Control が
         // 有効な機体では、5 GB を落とし終えても部品が読み込めない。落としてから言わない。
         vm.SmartAppControl = AppServices.SmartAppControl;
+        vm.SettleTime = FirstRunViewModel.DefaultSettleTime;
 
         // **ウィザードの行も同じ檔へ落とす**（裁定 126 の C（1）・是正・検分）＝切符の元は
         // 清潔導入で、そこで詰まる回（取得・展開・モデル）は状態帯を 1 度も通らない＝
@@ -502,11 +517,13 @@ public sealed class MainViewModel : ObservableObject
             // **数も渡す**（決裁 137 の是正・検分）＝<c>ModelFetchEvent.Fraction</c> は
             // 取得系が 0.5 秒ごとに配る <c>overall_downloaded</c> から出来ているのに、
             // ここで 1 行の文字列へ畳んで捨てていた（＝ウィザードのバーが動く材料が無かった）。
-            var bytes = new ModelFetchBytes();
+            // もう在る檔は、落とす量に入れない＝取る前に在否を見ておく。
+            var files = await Task.Run(() => AcquisitionCheck.ModelFiles(paths, vm.Variant), token).ConfigureAwait(false);
+            var bytes = new ModelFetchBytes(files);
             var relay = new SyncProgress<ModelFetchEvent>(e =>
             {
                 bytes.Observe(e);
-                progress.Report(new ModelFetchProgress(e.ForUi(), e.Fraction)
+                progress.Report(new ModelFetchProgress(e.ForUi(), bytes.Fraction)
                 {
                     DoneBytes = bytes.Total is null ? null : bytes.Done,
                     TotalBytes = bytes.Total,
@@ -1479,7 +1496,7 @@ public sealed class MainViewModel : ObservableObject
         string stage, string label, IReadOnlyList<DownloadRequest> expected, IProgress<DownloadProgress> show)
     {
         var meter = new TransferMeter();
-        meter.Expect(expected);
+        meter.Expect(expected); // 足りない檔だけが並ぶ（MissingCacheRequests が見た後）＝見に行くのは数檔
         Preparation.BeginStage(stage, meter: meter, downloadLabel: label);
         return new SyncProgress<DownloadProgress>(p =>
         {
@@ -1494,7 +1511,7 @@ public sealed class MainViewModel : ObservableObject
         Preparation.BeginStage(PreparationStages.Installing);
         return new SyncProgress<InstallProgress>(p =>
         {
-            Preparation.SetItems(p.Done, p.Total);
+            Preparation.SetItems(p.Done, p.Total, UiStrings.PreparationCountParts);
             show.Report(p);
         });
     }

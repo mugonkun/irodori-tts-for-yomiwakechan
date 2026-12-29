@@ -1468,7 +1468,7 @@ public sealed class ControlEndpointTests
         var runtime = new TransferMeter(() => rig.Now);
         runtime.Expect([new DownloadRequest("u", null, "a.zip", "00", 11_000_000, "a"), new DownloadRequest("u", null, "b.whl", "00", 17_000_000, "b")]);
         rig.Prep.BeginStage(PreparationStages.DownloadingRuntime, f => 0.05 * f, runtime, "動かすための一式");
-        foreach (var (file, bytes) in new[] { ("a.zip", 0L), ("b.whl", 0L), ("a.zip", 5_000_000L), ("b.whl", 6_000_000L), ("a.zip", 11_000_000L) })
+        foreach (var (file, bytes) in new[] { ("a.zip", 0L), ("b.whl", 0L), ("a.zip", 5_000_000L), ("b.whl", 6_000_000L), ("a.zip", 8_000_000L), ("a.zip", 11_000_000L) })
         {
             Pass(1);
             rig.Prep.Transfer(runtime, runtime.Report(new DownloadProgress(
@@ -1483,7 +1483,7 @@ public sealed class ControlEndpointTests
 
         Pass(2);
         rig.Prep.BeginStage(PreparationStages.Installing, f => 0.05 + (0.05 * f));
-        rig.Prep.SetItems(8, 22);
+        rig.Prep.SetItems(8, 22, "部品");
         await Take("control.prep_installing", rig);
 
         Pass(3);
@@ -1508,7 +1508,7 @@ public sealed class ControlEndpointTests
         await Take("control.prep_cancelled", rig);
 
         rig.Prep.BeginStage(PreparationStages.CheckingFiles, f => 0.85 + (0.1 * f));
-        rig.Prep.SetItems(900, 1507);
+        rig.Prep.SetItems(900, 1507, "ファイル");
         await Take("control.prep_checking_files", rig);
 
         Pass(5);
@@ -1526,6 +1526,12 @@ public sealed class ControlEndpointTests
         Pass(4);
         rig.Server.Move(ServerState.Ready);
         await Take("control.prep_ready", rig);
+
+        // 押さずに始まるかもしれない回＝決まるまでは「押してください」と言わない。
+        var checking = new Rig();
+        checking.Prep.CheckNeeds();
+        checking.Prep.WizardOpened();
+        await Take("control.prep_checking_needs", checking);
 
         var closed = new Rig();
         closed.Prep.SetNeeded(PreparationNeeds.OpenPreparation);

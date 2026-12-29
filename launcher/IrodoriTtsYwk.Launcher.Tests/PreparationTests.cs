@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using IrodoriTtsYwk.Launcher.Contracts;
+using IrodoriTtsYwk.Launcher.Services;
 using IrodoriTtsYwk.Launcher.Services.Control;
 using IrodoriTtsYwk.Launcher.Services.Ledger;
 using IrodoriTtsYwk.Launcher.Services.Models;
@@ -170,6 +171,9 @@ public sealed class PreparationTests : IDisposable
             Assert.Equal(kind != "start_manually", tracker.Blocks);
         }
 
+        // 〔次へ〕は、✓を入れるまで押せない＝口の文もそう言う。
+        Assert.Contains("✓を入れ", PreparationNeeds.Consent.Message, StringComparison.Ordinal);
+
         // 画面の釦の字と同じ 1 つから出している。
         Assert.Contains(UiStrings.WizardStartButton, PreparationNeeds.ConfirmStart.Message, StringComparison.Ordinal);
     }
@@ -255,11 +259,11 @@ public sealed class PreparationTests : IDisposable
 
         // 件数・段階・利用者待ち・失敗。
         tracker.BeginStage(PreparationStages.Installing);
-        tracker.SetItems(1, 3);
-        tracker.SetItems(1, 3);
-        tracker.SetItems(0, 3); // 遅れて着いた 1 通
+        tracker.SetItems(1, 3, "部品");
+        tracker.SetItems(1, 3, "部品");
+        tracker.SetItems(0, 3, "部品"); // 遅れて着いた 1 通
         Assert.Equal(seq + 3, tracker.Snapshot().ProgressSeq);
-        Assert.Equal(new ControlItems(1, 3), tracker.Snapshot().Items);
+        Assert.Equal(new ControlItems(1, 3, "部品"), tracker.Snapshot().Items);
         using (tracker.Prompt(PreparationNeeds.WindowsPermission))
         {
             Assert.Equal(seq + 4, tracker.Snapshot().ProgressSeq);
@@ -272,7 +276,7 @@ public sealed class PreparationTests : IDisposable
 
         // 止まった後に着いた 1 通は数えない。
         Report(P("a", DownloadPhase.Downloading, 90));
-        tracker.SetItems(3, 3);
+        tracker.SetItems(3, 3, "部品");
         Assert.Equal(seq + 6, tracker.Snapshot().ProgressSeq);
         Assert.Null(tracker.Snapshot().Download);
         Assert.Null(tracker.Snapshot().Items);
@@ -286,7 +290,7 @@ public sealed class PreparationTests : IDisposable
         Assert.Null(tracker.Snapshot().Overall);
         tracker.BeginRun();
         tracker.BeginStage(PreparationStages.Installing, static f => 0.5 + (0.1 * f));
-        tracker.SetItems(2, 4);
+        tracker.SetItems(2, 4, "部品");
         Assert.Equal(0.55, tracker.Snapshot().Overall);
 
         // 失敗 → もう一度（同じ準備の続き）。
@@ -436,63 +440,195 @@ public sealed class PreparationTests : IDisposable
             last = meter.Read().DoneBytes;
         }
 
-        // c は前に落としてあった檔＝検めは 0 で来て、在ったと分かれば全部。
+        // c は前に落としてあった檔＝この回は落とさないので、分母からも外れる。
         Step(false, P("c", DownloadPhase.Verifying, 0), 0);
-        Step(true, P("c", DownloadPhase.CacheHit, 500, 500), 500);
-        Assert.Null(meter.Read().BytesPerSecond); // 落としてはいない
+        Step(true, P("c", DownloadPhase.CacheHit, 500, 500), 0);
+        Assert.Equal(4000, meter.Read().TotalBytes);
+        Assert.Null(meter.Read().BytesPerSecond);
 
-        Step(false, P("a", DownloadPhase.Connecting, 0, 1000), 500);
-        Step(false, P("a", DownloadPhase.Downloading, 0, 1000), 500);
-        Step(false, P("b", DownloadPhase.Connecting, 600, 3000), 1100); // 途中の檔の続きから
-        Step(false, P("b", DownloadPhase.Downloading, 600, 3000), 1100);
+        Step(false, P("a", DownloadPhase.Connecting, 0, 1000), 0);
+        Step(false, P("a", DownloadPhase.Downloading, 0, 1000), 0);
+        Step(false, P("b", DownloadPhase.Connecting, 600, 3000), 600); // 途中の檔の続きから
+        Step(false, P("b", DownloadPhase.Downloading, 600, 3000), 600);
         Pass(1);
-        Step(true, P("a", DownloadPhase.Downloading, 900, 1000), 2000);
-        Pass(1);
-        Step(true, P("b", DownloadPhase.Downloading, 1600, 3000), 3000);
+        Step(true, P("a", DownloadPhase.Downloading, 500, 1000), 1100);
+        Pass(1.5);
+        Step(true, P("a", DownloadPhase.Downloading, 900, 1000), 1500);
+        Assert.Null(meter.Read().BytesPerSecond); // まだ 5 秒見ていない
+        Pass(2.5);
+        Step(true, P("b", DownloadPhase.Downloading, 1600, 3000), 2500);
 
-        // 速さ＝落ちてきた 1,900 だけ（続きの 600 と、在った 500 は数えない）／2 秒。
-        Assert.Equal(950, meter.Read().BytesPerSecond);
-        Assert.Equal((int)Math.Ceiling(1500 / 950.0), meter.Read().EtaSeconds);
+        // 速さ＝落ちてきた 1,900 だけ（続きの 600 は数えない）／5 秒。
+        Assert.Equal(380, meter.Read().BytesPerSecond);
+        Assert.Equal((int)Math.Ceiling(1500 / 380.0), meter.Read().EtaSeconds);
 
         // a が合わず 0 から＝合計は据え置き・落ちてくる間は「進んだ」。
-        Step(true, P("a", DownloadPhase.Verifying, 1000, 1000), 3100);
-        Step(false, P("a", DownloadPhase.Connecting, 0, 1000), 3100);
-        Step(false, P("a", DownloadPhase.Downloading, 0, 1000), 3100);
+        Step(true, P("a", DownloadPhase.Verifying, 1000, 1000), 2600);
+        Step(false, P("a", DownloadPhase.Connecting, 0, 1000), 2600);
+        Step(false, P("a", DownloadPhase.Downloading, 0, 1000), 2600);
         Pass(1);
-        Step(true, P("a", DownloadPhase.Downloading, 700, 1000), 3100);
-        Step(true, P("a", DownloadPhase.Verifying, 1000, 1000), 3100);
-        Step(false, P("a", DownloadPhase.Committing, 1000, 1000), 3100);
-        Step(true, P("a", DownloadPhase.Done, 1000, 1000), 3100);
-        Step(false, P("b", DownloadPhase.Failed, 0, 3000), 3100);
-        Step(true, P("b", DownloadPhase.Connecting, 1650, 3000), 3150); // 報せの来なかった終わりの 50
-        Step(false, P("b", DownloadPhase.Downloading, 1650, 3000), 3150);
+        Step(true, P("a", DownloadPhase.Downloading, 700, 1000), 2600);
+        Step(true, P("a", DownloadPhase.Verifying, 1000, 1000), 2600);
+        Step(false, P("a", DownloadPhase.Committing, 1000, 1000), 2600);
+        Step(true, P("a", DownloadPhase.Done, 1000, 1000), 2600);
+        Step(false, P("b", DownloadPhase.Failed, 0, 3000), 2600);
+        Step(true, P("b", DownloadPhase.Connecting, 1650, 3000), 2650); // 報せの来なかった終わりの 50
+        Step(false, P("b", DownloadPhase.Downloading, 1650, 3000), 2650);
+        Assert.Null(meter.SinceCompleted);
         Pass(1);
-        Step(true, P("b", DownloadPhase.Done, 3000, 3000), 4500);
+        Step(true, P("b", DownloadPhase.Done, 3000, 3000), 4000);
         Assert.Equal(1.0, meter.Read().Fraction);
         Assert.Equal(0, meter.Read().EtaSeconds);
+        Pass(1.5);
+        Assert.Equal(TimeSpan.FromSeconds(1.5), meter.SinceCompleted);
     }
 
     [Fact]
-    public void 止まれば速さは0で残りは言わず_長さの分からない檔が在れば分母も言わない()
+    public void もう在る檔は分母に入れず_壊れていて落とし直す回だけ足す()
     {
-        var meter = NewMeter(("a", 100_000));
+        var here = Path.Combine(_root, "here.bin");
+        File.WriteAllBytes(here, new byte[700]);
+        var shorter = Path.Combine(_root, "short.bin");
+        File.WriteAllBytes(shorter, new byte[10]); // 長さが違う＝落とす
+        var meter = new TransferMeter(() => _now);
+        var request = new DownloadRequest("u", null, here, null, 700, "h");
+        var key = DownloadProgress.KeyFor(request);
+        Assert.False(meter.HasWork);
+        meter.Expect([request]);
+        Assert.False(meter.HasWork);
+        Assert.Equal(new TransferReading(0, null, null, null), meter.Read());
+        meter.CompleteAll();
+        Assert.Null(meter.SinceCompleted); // 落とす物が無かった＝見せて待つ物も無い
+
+        meter.Expect([new DownloadRequest("u", null, shorter, null, 300, "s")]);
+        Assert.True(meter.HasWork);
+        Assert.Equal(300, meter.Read().TotalBytes);
+
+        // 在ると思った檔の中身が違った。
+        meter.Report(P(key, DownloadPhase.Verifying, 0));
+        Assert.Equal(300, meter.Read().TotalBytes);
+        meter.Report(P(key, DownloadPhase.Connecting, 0, 700));
+        Assert.Equal(1000, meter.Read().TotalBytes);
+        meter.CompleteAll();
+        Assert.Equal((1000L, (long?)1000), (meter.Read().DoneBytes, meter.Read().TotalBytes));
+    }
+
+    [Fact]
+    public void 止まっている間は速さも残りも言わず_長さの分からない檔が在れば分母も言わない()
+    {
+        var meter = NewMeter(("a", 200_000));
         meter.Report(P("a", DownloadPhase.Downloading, 0));
-        Pass(1);
-        meter.Report(P("a", DownloadPhase.Downloading, 10_000));
+        for (var i = 1; i <= 5; i++)
+        {
+            Assert.Null(meter.Read().BytesPerSecond);
+            Assert.Null(meter.Read().EtaSeconds);
+            Pass(1);
+            meter.Report(P("a", DownloadPhase.Downloading, 10_000 * i));
+        }
+
         Assert.Equal(10_000, meter.Read().BytesPerSecond);
-        Assert.Equal(9, meter.Read().EtaSeconds);
-        Pass(20);
-        Assert.Equal(0, meter.Read().BytesPerSecond);
+        Assert.Equal(15, meter.Read().EtaSeconds);
+        Pass(3);
+        Assert.Equal(10_000, meter.Read().BytesPerSecond); // 3 秒までは待つ
+        Pass(0.5);
+        Assert.Null(meter.Read().BytesPerSecond);
         Assert.Null(meter.Read().EtaSeconds);
 
-        // 動き出せば、止まっていた間で薄めない。
-        meter.Report(P("a", DownloadPhase.Downloading, 60_000));
-        Assert.Equal(10_000, meter.Read().BytesPerSecond);
+        // 動き出せば測り直す＝止まっていた間で薄めず、まとめて来た 1 通で跳ねもしない。
+        Pass(20);
+        meter.Report(P("a", DownloadPhase.Downloading, 100_000));
+        for (var i = 1; i <= 5; i++)
+        {
+            Assert.Null(meter.Read().BytesPerSecond);
+            Pass(1);
+            meter.Report(P("a", DownloadPhase.Downloading, 100_000 + (5_000 * i)));
+        }
+
+        Assert.Equal(5_000, meter.Read().BytesPerSecond);
+        Assert.Equal(15, meter.Read().EtaSeconds);
 
         meter.Report(P("x", DownloadPhase.Downloading, 5));
         Assert.Null(meter.Read().TotalBytes);
         Assert.Null(meter.Read().Fraction);
         Assert.Null(meter.Read().EtaSeconds);
+    }
+
+    /// <summary>
+    /// 一定の速さで落ちているのに、報せがまとめて届く取り手（v4＝置き場の檔を覗く）でも、言った残りは
+    /// 本当の残りから大きく外れない。<paramref name="every"/>＝何秒ごとにまとめて届くか。
+    /// </summary>
+    [Theory]
+    [InlineData(0.2)]
+    [InlineData(0.5)]
+    [InlineData(1.7)]
+    [InlineData(2.9)]
+    [InlineData(6)]
+    public void まとめて届いても_言った残りは本当の残りの3倍を超えない(double every)
+    {
+        const long Total = 3_500_653_343;
+        const double Rate = 54_000_000; // 65 秒で済む速さ
+        var meter = new TransferMeter(() => _now);
+        var began = _now;
+        meter.Report("声のデータ", 0, Total);
+        var said = 0;
+        var next = every;
+        for (var t = 0.1; t < Total / Rate; t += 0.1)
+        {
+            Pass(0.1);
+            var elapsed = (_now - began).TotalSeconds;
+            if (elapsed >= next)
+            {
+                next += every;
+                meter.Report("声のデータ", (long)(Rate * elapsed), Total);
+            }
+
+            if (meter.Read() is not { EtaSeconds: int eta } reading)
+            {
+                continue;
+            }
+
+            said++;
+            var left = (Total / Rate) - elapsed;
+            Assert.True(elapsed >= 5, elapsed + " 秒で言った");
+            Assert.True(eta <= (3 * left) + every + 1, eta + " 秒と言った（本当は " + left + " 秒）");
+            Assert.InRange(reading.BytesPerSecond!.Value, Rate / 3, Rate * 3);
+        }
+
+        // 3 秒より間が空く届き方では、ずっと言わない（本体は棒だけを見せる）。
+        Assert.Equal(every < 3, said > 100);
+    }
+
+    /// <summary>実機の記録（2026-12-30・T4＝v4 を 65 秒で落とした回）の届き方をそのまま流す。</summary>
+    [Fact]
+    public void 実機の届き方でも_何時間とは言わない()
+    {
+        const long Total = 3_500_653_343;
+        (double At, long Done)[] seen =
+        [
+            (0, 0), (1.0, 11_872), (3.0, 101_226), (8.0, 67_078_458), (11.0, 79_995_823), (21.0, 134_132_889),
+            (29.0, 469_415_183), (39.0, 1_810_769_347), (40.0, 2_280_345_355), (45.0, 2_347_362_522),
+            (46.0, 3_064_282_299), (48.0, 3_064_307_468), (49.0, 3_071_033_278), (51.0, 3_071_041_955),
+            (64.0, Total),
+        ];
+        var meter = new TransferMeter(() => _now);
+        var at = 0;
+        var readings = new List<(double At, TransferReading Reading)>();
+        for (var t = 0.0; t <= 64; t += 0.5)
+        {
+            while (at < seen.Length && seen[at].At <= t)
+            {
+                meter.Report("声のデータ", seen[at].Done, Total);
+                at++;
+            }
+
+            readings.Add((t, meter.Read()));
+            Pass(0.5);
+        }
+
+        Assert.All(readings.Where(static r => r.At < 45), static r => Assert.Null(r.Reading.EtaSeconds));
+        Assert.All(readings, static r => Assert.True(
+            r.Reading.EtaSeconds is null || r.Reading.EtaSeconds <= Math.Max(3 * (64 - r.At), 1), r.ToString()));
+        Assert.Equal((Total, (int?)0), (readings[^1].Reading.DoneBytes, readings[^1].Reading.EtaSeconds));
     }
 
     [Fact]
@@ -528,14 +664,14 @@ public sealed class PreparationTests : IDisposable
 
         Assert.All(results, static r => Assert.True(r.Ok, r.FailureReason));
         Assert.Equal(2, _http.Hits("a.bin"));
-        Assert.All(seen, static s => Assert.Equal(550_000, s.Download!.TotalBytes));
+        Assert.All(seen, static s => Assert.Equal(500_000, s.Download!.TotalBytes)); // 前から在る c は数えない
         Assert.All(seen.Zip(seen.Skip(1)), static pair =>
         {
             Assert.True(pair.Second.Download!.DoneBytes >= pair.First.Download!.DoneBytes);
             Assert.True(pair.Second.Overall >= pair.First.Overall);
             Assert.True(pair.Second.ProgressSeq >= pair.First.ProgressSeq);
         });
-        Assert.Equal(550_000, seen[^1].Download!.DoneBytes);
+        Assert.Equal(500_000, seen[^1].Download!.DoneBytes);
     }
 
     [Fact]
@@ -554,6 +690,162 @@ public sealed class PreparationTests : IDisposable
         bytes.Observe(E("""{"event":"file_done","path":"b","bytes":600}"""));
         bytes.Observe(E("""{"event":"progress","path":"c","overall_downloaded":901,"overall_bytes":1000}"""));
         Assert.Equal(901, bytes.Done);
+    }
+
+    [Fact]
+    public void v4の全体は_この回に落とす分だけで_最後は全体に届く()
+    {
+        ModelFetchEvent E(string line) => ModelFetchEvent.Parse(line)!;
+        var bytes = new ModelFetchBytes(
+        [
+            new ModelFileState("r", "a", 300, Present: true),
+            new ModelFileState("r", "b", 600, Present: false),
+            new ModelFileState("s", "a", 100, Present: false),
+            new ModelFileState("s", "c", 50, Present: true),
+        ]);
+        Assert.Null(bytes.Total);
+
+        // 台本の全体（1,050）は、もう在る檔も含んでいる。
+        bytes.Observe(E("""{"event":"plan","total_files":4,"total_bytes":1050}"""));
+        Assert.Equal((0L, (long?)700), (bytes.Done, bytes.Total));
+        bytes.Observe(E("""{"event":"file_done","repo":"r","path":"a","bytes":300}"""));
+        Assert.Equal(0, bytes.Done);
+        bytes.Observe(E("""{"event":"progress","repo":"r","path":"b","downloaded":200,"overall_downloaded":500,"overall_bytes":1050}"""));
+        Assert.Equal(200, bytes.Done);
+        bytes.Observe(E("""{"event":"file_done","repo":"r","path":"b","bytes":600}"""));
+        bytes.Observe(E("""{"event":"file_done","repo":"s","path":"a","bytes":100}"""));
+        Assert.Equal((700L, (long?)700, (double?)1), (bytes.Done, bytes.Total, bytes.Fraction));
+
+        // 在ると思った檔を落とし始めた。
+        bytes.Observe(E("""{"event":"progress","repo":"s","path":"c","downloaded":10}"""));
+        bytes.Observe(E("""{"event":"file_done","repo":"s","path":"c","bytes":50}"""));
+        bytes.Observe(E("""{"event":"done","ok":true,"files":4,"bytes":1050}"""));
+        Assert.Equal((750L, (long?)750), (bytes.Done, bytes.Total));
+    }
+
+    // ---- 棒の取り分 -----------------------------------------------------------
+
+    [Theory]
+    [InlineData("cu130")]
+    [InlineData("cpu-fast")]
+    public void 飛ばす段は棒の取り分を持たず_0から1まで途切れない(string variant)
+    {
+        FirstRunStep[] steps =
+        [
+            FirstRunStep.Download, FirstRunStep.Install, FirstRunStep.Models, FirstRunStep.Warmup, FirstRunStep.Start,
+        ];
+        foreach (var (download, install, models) in new[]
+                 {
+                     (true, true, true), (false, false, true), (false, true, true), (true, true, false), (false, false, false),
+                 })
+        {
+            var shares = FirstRunProgress.Shares.For(variant, download, install, models);
+            var last = 0.0;
+            foreach (var step in steps)
+            {
+                Assert.Equal(last, shares.Overall(step, 0), 10);
+                last = shares.Overall(step, 1);
+            }
+
+            Assert.Equal(1, last, 10);
+            Assert.Equal(download, shares.Download > 0);
+            Assert.Equal(install, shares.Install > 0);
+            Assert.Equal(models, shares.Models > 0);
+        }
+
+        var all = FirstRunProgress.Shares.For(variant);
+        Assert.Equal(
+            FirstRunProgress.Overall(FirstRunStep.Models, 0.3, variant), all.Overall(FirstRunStep.Models, 0.3));
+    }
+
+    // ---- 前へ出るか・控えるか ----------------------------------------------------
+
+    [Fact]
+    public void 引数は読み分けちゃん2が付けた回だけ()
+    {
+        Assert.True(QuietLaunch.Requested(["--from-host"]));
+        Assert.True(QuietLaunch.Requested(["x", " --FROM-HOST "]));
+        Assert.False(QuietLaunch.Requested([]));
+        Assert.False(QuietLaunch.Requested(null));
+        Assert.False(QuietLaunch.Requested(["--from-hosts", "from-host"]));
+
+        // 2 個目として起きた回＝利用者がアイコンを押した時だけ、1 個目を前に出す。
+        Assert.True(QuietLaunch.RaisesExisting(fromHost: false));
+        Assert.False(QuietLaunch.RaisesExisting(fromHost: true));
+    }
+
+    [Fact]
+    public void 控えている回は_手が要る時と失敗した時だけ_1度ずつ前へ出る()
+    {
+        var tracker = NewTracker();
+        var quiet = new QuietLaunch(fromHost: true);
+        var raised = 0;
+        tracker.AttentionChanged += (_, _) => raised += quiet.ShouldComeForward(tracker.Snapshot()) ? 1 : 0;
+
+        // 押さずに始まる回＝確かめている間も、落としている間も、閉じた後も、ずっと後ろ。
+        tracker.CheckNeeds();
+        tracker.WizardOpened();
+        Assert.True(quiet.OpensBehind(tracker.Snapshot()));
+        tracker.BeginStage(PreparationStages.DownloadingModel);
+        tracker.BeginStage(PreparationStages.StartingServer);
+        tracker.Complete();
+        tracker.WizardClosed();
+        tracker.Observe(new PreparationServerView(ServerState.Ready));
+        Assert.True(quiet.OpensBehind(tracker.Snapshot()));
+        Assert.Equal(0, raised);
+
+        // 手が要る・別の手が要る・失敗。同じ用件のままなら 1 度だけ。
+        tracker.Observe(new PreparationServerView(ServerState.Stopped));
+        tracker.WaitForUser(PreparationNeeds.Consent);
+        Assert.False(quiet.OpensBehind(tracker.Snapshot()));
+        tracker.WizardOpened();
+        tracker.WaitForUser(PreparationNeeds.Consent);
+        Assert.Equal(1, raised);
+        tracker.WaitForUser(PreparationNeeds.ConfirmStart);
+        Assert.Equal(2, raised);
+        tracker.BeginStage(PreparationStages.DownloadingRuntime);
+        using (tracker.Prompt(PreparationNeeds.WindowsPermission))
+        {
+            Assert.Equal(3, raised);
+        }
+
+        tracker.Fail(PreparationFailures.Of("notices_missing"), null); // 押す物の無い失敗
+        Assert.Equal(4, raised);
+        tracker.BeginStage(PreparationStages.DownloadingRuntime);
+        tracker.Fail(PreparationFailures.Of("notices_missing"), null); // やり直して、また同じ失敗
+        Assert.Equal(5, raised);
+        Assert.True(quiet.Active);
+
+        // 引数の無い回は、出し方も前への出方も変えない。
+        var usual = new QuietLaunch(fromHost: false);
+        Assert.False(usual.ShouldComeForward(tracker.Snapshot()));
+        Assert.False(usual.OpensBehind(NewTracker().Snapshot()));
+    }
+
+    [Fact]
+    public void 控えるのは_利用者が窓に触ったら終わり_戻らない()
+    {
+        var idle = NewTracker().Snapshot();
+        var quiet = new QuietLaunch(fromHost: true);
+
+        // 自分で前へ出た時・後ろに居るまま内輪の印だけが移った時は、利用者の手ではない。
+        quiet.BeginOwnActivation();
+        quiet.WindowActivated(foreground: true);
+        Assert.True(quiet.Active);
+        quiet.EndOwnActivation();
+        quiet.WindowActivated(foreground: false);
+        Assert.True(quiet.OpensBehind(idle));
+
+        quiet.WindowActivated(foreground: true);
+        Assert.False(quiet.Active);
+        Assert.False(quiet.OpensBehind(idle));
+        var tracker = NewTracker();
+        tracker.WaitForUser(PreparationNeeds.Consent);
+        Assert.False(quiet.ShouldComeForward(tracker.Snapshot()));
+
+        var touched = new QuietLaunch(fromHost: true);
+        touched.UserCame();
+        Assert.False(touched.Active);
     }
 
     // ---- 失敗の種類 ----------------------------------------------------------
