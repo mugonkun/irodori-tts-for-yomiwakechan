@@ -143,9 +143,10 @@ public sealed class StatusViewModel : ObservableObject
     /// </param>
     /// <param name="CpuFastThreads">起こしたときのスレッド数（CPU（高速）の回だけ、設定と突き合わせる）。</param>
     /// <param name="CpuFastDecoder">同・復号器。</param>
+    /// <param name="CpuFastFixCaptionVoice">同・人物像の声を固定するか。</param>
     private sealed record RunningSettings(
         string Variant, int Port, string? GpuName, string? GpuUuid, bool PrecomputeOnStart,
-        int CpuFastThreads, string CpuFastDecoder);
+        int CpuFastThreads, string CpuFastDecoder, bool CpuFastFixCaptionVoice);
 
     /// <summary>
     /// CPU で動かしているか（走っている個体、無ければ設定）＝GPU の話しか当てはまらない字と欄を替える。
@@ -888,7 +889,8 @@ public sealed class StatusViewModel : ObservableObject
             settings.GpuUuid,
             settings.EffectivePrecomputeOnStart(),
             settings.CpuFastThreads,
-            settings.CpuFastDecoder);
+            settings.CpuFastDecoder,
+            settings.CpuFastFixCaptionVoice);
         Repaint();
     }
 
@@ -974,6 +976,7 @@ public sealed class StatusViewModel : ObservableObject
                 StringComparison.OrdinalIgnoreCase)
             || (RuntimeVariants.IsCpuFast(running.Variant)
                 && (running.CpuFastThreads != settings.CpuFastThreads
+                    || running.CpuFastFixCaptionVoice != settings.CpuFastFixCaptionVoice
                     || !string.Equals(running.CpuFastDecoder, settings.CpuFastDecoder, StringComparison.Ordinal)));
 
         // 走っている個体の綴り（動かし方・つなぎ口・グラフィックス）は**画面に出さない**＝

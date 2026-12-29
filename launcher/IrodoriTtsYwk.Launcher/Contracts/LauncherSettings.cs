@@ -114,6 +114,13 @@ public sealed class LauncherSettings
     [JsonPropertyName("cpuFastDecoder")]
     public string CpuFastDecoder { get; set; } = CpuFastOptions.DefaultDecoder;
 
+    /// <summary>
+    /// CPU（高速）で、人物像（言葉）と seed だけで作る声を 1 度作って使い続けるか（<b>既定は切</b>）。
+    /// 入れると、同じ人物像・同じ seed でも今までとは別の声になる＝だから黙って入れない。
+    /// </summary>
+    [JsonPropertyName("cpuFastFixCaptionVoice")]
+    public bool CpuFastFixCaptionVoice { get; set; }
+
     /// <summary>UI の拡大率。</summary>
     [JsonPropertyName("uiScale")]
     public double UiScale { get; set; } = 1.0;
@@ -445,6 +452,7 @@ public sealed class LauncherSettings
         GpuMemoryLimitGiB = GpuMemoryLimitGiB,
         CpuFastThreads = CpuFastThreads,
         CpuFastDecoder = CpuFastDecoder,
+        CpuFastFixCaptionVoice = CpuFastFixCaptionVoice,
         UiScale = UiScale,
         VoiceOrder = [.. VoiceOrder],
         ReadyTimeoutSeconds = ReadyTimeoutSeconds,

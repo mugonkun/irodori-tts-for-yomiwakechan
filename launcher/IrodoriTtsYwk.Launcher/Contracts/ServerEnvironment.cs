@@ -52,6 +52,9 @@ public static class ServerEnvironment
     /// <summary>同・復号器（<see cref="CpuFastOptions"/>）。</summary>
     public const string CpuFastDecoder = "YWK_CPU_FAST_DECODER";
 
+    /// <summary>同・人物像（言葉）と seed だけの声を 1 度作って使い続けるか（<c>1</c>／<c>0</c>）。</summary>
+    public const string CpuFastFixCaptionVoice = "YWK_CPU_FAST_FIX_CAPTION_VOICE";
+
     /// <summary>Radeon 用の実行系に、見せる板を絞る（HIP の番号）。</summary>
     public const string HipVisibleDevices = "HIP_VISIBLE_DEVICES";
 
@@ -406,6 +409,9 @@ public static class ServerEnvironment
             env[CpuFastExe] = paths.CpuFastExePath;
             env[CpuFastModel] = paths.CpuFastModelPath;
             env[CpuFastDecoder] = CpuFastOptions.NormalizeDecoder(settings.CpuFastDecoder);
+
+            // 切の回も 0 を書く＝親の環境に残っている値を引き継がせない（画面の印と動きを食い違わせない）。
+            env[CpuFastFixCaptionVoice] = settings.CpuFastFixCaptionVoice ? "1" : "0";
 
             var threads = CpuFastOptions.NormalizeThreads(settings.CpuFastThreads);
             if (threads > 0)

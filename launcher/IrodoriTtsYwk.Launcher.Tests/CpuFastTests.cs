@@ -202,13 +202,23 @@ public sealed class CpuFastTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, "0")]
+    [InlineData(true, "1")]
+    public void 人物像の声の固定は入切のどちらも載せる(bool on, string expected)
+    {
+        var env = ServerEnvironment.Build(
+            new LauncherSettings { Variant = Fast, CpuFastFixCaptionVoice = on }, Paths(), null);
+        Assert.Equal(expected, env["YWK_CPU_FAST_FIX_CAPTION_VOICE"]);
+    }
+
+    [Theory]
     [InlineData("cpu")]
     [InlineData("cu130")]
     [InlineData("rocm-gfx1151")]
     public void ほかの動かし方には1つも載せない(string variant)
     {
         var env = ServerEnvironment.Build(
-            new LauncherSettings { Variant = variant, CpuFastThreads = 4 }, Paths(), 0);
+            new LauncherSettings { Variant = variant, CpuFastThreads = 4, CpuFastFixCaptionVoice = true }, Paths(), 0);
         Assert.DoesNotContain(env.Keys, static key => key.StartsWith("YWK_CPU_FAST_", StringComparison.Ordinal));
     }
 
@@ -217,23 +227,34 @@ public sealed class CpuFastTests : IDisposable
     [Fact]
     public void 設定は檔を往復しても写しでも残る()
     {
-        var store = new JsonSettingsStore(Path.Combine(_root, "settings.json"));
-        var settings = new LauncherSettings { Variant = Fast, CpuFastThreads = 12, CpuFastDecoder = "original" };
+        var path = Path.Combine(_root, "settings.json");
+        var store = new JsonSettingsStore(path);
+        var settings = new LauncherSettings
+        {
+            Variant = Fast, CpuFastThreads = 12, CpuFastDecoder = "original", CpuFastFixCaptionVoice = true,
+        };
         store.Save(settings);
+        using (var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path)))
+        {
+            Assert.True(saved.RootElement.GetProperty("cpuFastFixCaptionVoice").GetBoolean());
+        }
 
         var back = store.Load();
         Assert.Equal(12, back.CpuFastThreads);
         Assert.Equal("original", back.CpuFastDecoder);
+        Assert.True(back.CpuFastFixCaptionVoice);
         Assert.Equal(1, back.Schema);
 
         var clone = back.Clone();
         Assert.Equal(12, clone.CpuFastThreads);
         Assert.Equal("original", clone.CpuFastDecoder);
+        Assert.True(clone.CpuFastFixCaptionVoice);
 
         var target = new LauncherSettings();
         SettingsViewModel.CopyInto(clone, target);
         Assert.Equal(12, target.CpuFastThreads);
         Assert.Equal("original", target.CpuFastDecoder);
+        Assert.True(target.CpuFastFixCaptionVoice);
     }
 
     [Fact]
@@ -244,6 +265,8 @@ public sealed class CpuFastTests : IDisposable
         var old = new JsonSettingsStore(path).Load();
         Assert.Equal(0, old.CpuFastThreads);
         Assert.Equal("w768-48k", old.CpuFastDecoder);
+        Assert.False(old.CpuFastFixCaptionVoice);
+        Assert.False(new LauncherSettings().CpuFastFixCaptionVoice);
 
         File.WriteAllText(path, """{ "schema": 1, "cpuFastThreads": -3, "cpuFastDecoder": null }""");
         var broken = new JsonSettingsStore(path).Load();
@@ -326,6 +349,45 @@ public sealed class CpuFastTests : IDisposable
         Assert.True(vm.IsDirty);
         Assert.Equal(4, vm.Draft.CpuFastThreads);
         Assert.Equal("original", vm.Draft.CpuFastDecoder);
+    }
+
+    [Fact]
+    public void 人物像の声の固定は適用で檔へ書かれ_取り消しで戻る()
+    {
+        var live = new LauncherSettings { Variant = Fast };
+        var store = new JsonSettingsStore(Path.Combine(_root, "s.json"));
+        var vm = new SettingsViewModel(live, store, FullTree(), null, new DriverRequirement()); // 一式が揃った樹でないと適用が断る
+        Assert.False(vm.CpuFastFixCaptionVoice);
+
+        vm.CpuFastFixCaptionVoice = true;
+        Assert.True(vm.IsDirty);
+        Assert.False(live.CpuFastFixCaptionVoice); // 適用するまで本物は動かない
+        vm.Apply();
+        Assert.True(live.CpuFastFixCaptionVoice);
+        Assert.True(vm.CpuFastFixCaptionVoice);
+        Assert.True(store.Load().CpuFastFixCaptionVoice);
+
+        vm.CpuFastFixCaptionVoice = false;
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        vm.Revert();
+        Assert.True(vm.CpuFastFixCaptionVoice);
+        Assert.Contains(nameof(vm.CpuFastFixCaptionVoice), raised);
+    }
+
+    [Theory]
+    [InlineData(Fast, true)]
+    [InlineData("cu130", false)] // 読まれない動かし方では「次に開いたときから」を出さない
+    public void 人物像の声の固定を走行中に替えると次から効くと告げる(string variant, bool pending)
+    {
+        var vm = new StatusViewModel(NoOp, NoOp);
+        var running = new LauncherSettings { Variant = variant };
+        vm.ApplySettings(running);
+        vm.BeginRun(running);
+        Assert.Null(vm.SettingsPendingText);
+
+        vm.ApplySettings(new LauncherSettings { Variant = variant, CpuFastFixCaptionVoice = true });
+        Assert.Equal(pending ? UiStrings.SettingsPending : null, vm.SettingsPendingText);
     }
 
     private sealed class ThrowingEnumerator : IGpuEnumerator

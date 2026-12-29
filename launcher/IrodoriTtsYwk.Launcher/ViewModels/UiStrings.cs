@@ -617,6 +617,15 @@ public static class UiStrings
     public const string SettingsCpuFastQualityNote =
         "音質優先にすると、読み始めるまでの時間がのびます。";
 
+    /// <summary>CPU（高速）だけ＝人物像（言葉）で作る声を固定するか。</summary>
+    public const string SettingsCpuFastFixCaptionVoiceCheck = "人物像の声を固定する";
+
+    /// <summary>その註（代金＝初回の数秒と、声が今までと変わる事を、押す前に告げる）。</summary>
+    public const string SettingsCpuFastFixCaptionVoiceNote =
+        "「人物像」の言葉だけで作る声を、はじめに 1 度作って使い続けます。文ごとに別の人の声になったり、"
+        + "こもったりしにくくなります。声ごとに、最初の 1 回だけ数秒長くかかります。"
+        + "入れると、今までとは別の声になります。音声ファイルから作った声は変わりません。";
+
     /// <summary>詳細 3 行目＝音質と速さ（旧「精度（上級者）」）。</summary>
     public const string SettingsPrecisionLabel = "音質と速さ";
 
