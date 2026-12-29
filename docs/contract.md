@@ -670,13 +670,13 @@ Content-Type: application/json
 ```json
 {"schema": 1, "engine": "irodori-ywk", "model": {"family":"v4","name":"Aratako/Irodori-TTS-v4.1-Small"}, "model_loaded": false,
  "checkpoint": {"hf": "Aratako/Irodori-TTS-v4.1-Small", "max_text_len": null, "max_caption_len": null, "ref_max_seconds": null},
- "request": {"input": {"type":"string","max_length":4096}, "speed": {"type":"number","default":1.0,"min":0.25,"max":4.0,"step":0.05},
-             "voice": {"type":"string","default":"デフォルト","default_source":"ywk","required":false,"nullable":false,"description":"話者名（/ywk/voices の id）。「デフォルト」= 参照なし","note":"voice を省くと IRODORI_DEFAULT_VOICE が使われる…（decisions.md 45）"},
+ "request": {"input": {"type":"string","max_length":4096}, "speed": {"type":"number","default":1.0,"min":0.25,"max":4.0,"step":0.05,"description":"読む速さです。大きいほど速く、小さいほどゆっくりになります（1.0 がふつう）。","note":"duration_scale を speed で割って尺に効かせる…"},
+             "voice": {"type":"string","default":"デフォルト","default_source":"ywk","required":false,"nullable":false,"description":"読み上げる声を選びます。「デフォルト」は、音声ファイルを使わない Irodori-TTS 自身の声です。","note":"話者名（GET /v1/audio/voices の id）。…voice を省くと IRODORI_DEFAULT_VOICE が使われる…（decisions.md 45）"},
              "response_format": {"type":"enum","default":"wav","enum":["wav"]}},
  "irodori": [
    {"key":"caption","type":"string","default":"","nullable":true,"exposed_to_ywk":true,"group":"emotion","label":"演技指示（キャプション）","description":"…","max_length":2048,"note":"空文字・空白のみ＝未指定（wrapper が欄ごと畳む）"},
    {"key":"num_steps","type":"integer","default":40,"min":1,"max":120,"step":1,"nullable":false,"exposed_to_ywk":true,"effective":true,"presets":[10,40],"group":"quality","label":"サンプリング歩数","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:481・minimum=1 maximum=120 step=1）"},
-   {"key":"cfg_scale_text","type":"number","default":3.0,"min":0.0,"max":10.0,"step":0.1,"nullable":false,"exposed_to_ywk":true,"group":"emotion","label":"感情表現の強さ","description":"本文条件（本文の文字列そのもの＝挿した絵文字を含む）への追従の強さ。上げるほど本文どおりに読み、絵文字で指定した表情も強く出るが、上げすぎると不自然になる。発音・滑舌が弱いときに少し上げる。0 は本文条件の誘導を切る（実用下限は 1.0 付近）。","note":"本体はこの欄を「感情表現の強さ」の表示名で出し、IsEmotion を立てて「感情」の帯に置く（decisions.md 100・表示名は AivisSpeech の intonationScale と同じだが帯は違う＝Aivis は基本帯・目盛りは互換でない＝Aivis 0〜2 中立 1.0／Irodori 0〜10 中立 3.0）。0 は本文 CFG の枝そのものを外す（上流 rf.py:264 has_text_cfg = cfg_scale_text > 0）＝表情が薄くなるのではなく本文への追従が弱る。caption／cfg_scale_caption は演技指示の欄（caption を使うときだけ意味がある）。decisions.md 99","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:520-526）"},
+   {"key":"cfg_scale_text","type":"number","default":3.0,"min":0.0,"max":10.0,"step":0.1,"nullable":false,"exposed_to_ywk":true,"group":"emotion","label":"感情表現の強さ","description":"大きいほど本文どおりに読み、絵文字の表情も強く出ます。上げすぎると不自然に、1 より下げると本文どおりに読みにくくなります。","note":"本文条件（本文の文字列そのもの＝挿した絵文字を含む）への追従の強さ。発音・滑舌が弱いときに少し上げる。0 は本文条件の誘導を切る（実用下限は 1.0 付近）。本体はこの欄を「感情表現の強さ」の表示名で出し、IsEmotion を立てて「感情」の帯に置く（decisions.md 100・表示名は AivisSpeech の intonationScale と同じだが帯は違う＝Aivis は基本帯・目盛りは互換でない＝Aivis 0〜2 中立 1.0／Irodori 0〜10 中立 3.0）。0 は本文 CFG の枝そのものを外す（上流 rf.py:264 has_text_cfg = cfg_scale_text > 0）＝表情が薄くなるのではなく本文への追従が弱る。caption／cfg_scale_caption は演技指示の欄（caption を使うときだけ意味がある）。decisions.md 99","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:520-526）"},
    {"key":"t_schedule_mode","type":"enum","default":"…","enum":["linear","sway"], …},
    …（`IrodoriOptions` 44 欄を全部載せ、末尾に配布版の 2 欄 `voice_caption`・`instructions` を足す＝46 行。既定は **env 反映後の実効値**＝`settings.default_*` があればそれ、無ければ `SamplingRequest` の dataclass 既定。`cfg_scale_caption` は Server 実効値 3.0 を採り、gradio 4.0 は `note` に残す。`speaker_kv_min_t` は「`speaker_kv_scale` 指定時のみ 0.9 に解決」を `note` に書く）
  ],
@@ -718,6 +718,10 @@ Content-Type: application/json
   `group` は配布版自身の UI 用＝本体は帯の判断に使わない（`caption`・`cfg_scale_text`・`cfg_scale_caption` の 3 欄が `group:"emotion"`・
   `max_caption_len` も同じ群に居る＝群は本体の帯ではない）。
   **`description` は `NoteToolTip` に写してよい・`note` は写さない**（実装席向けの注記＝裁定番号や上流の行番号を含む）。
+  **`exposed_to_ywk: true` の欄（`request` の `voice`・`speed` も）の `description` は、利用者がそのまま読む文**＝
+  何が変わるか・どちらに動かすとどうなるかを 1〜2 文で書く。ほかの設定は `label` の名で呼び、欄名・檔名・行番号・状態コードは
+  `note` に置く（v2.2.1 から。それより前の版の `description` には実装の説明が混じる）。`exposed_to_ywk: false` の行の
+  `description` は開発者向けのまま。
   ただし本体の Number の帯は現状 `Note`／`NoteToolTip` を出さない（出るのは Text だけ＝`TextParamViewModel.cs:82-83`）＝出したいなら本体側の 1 手が要る。
 - **`exposed_to_ywk: true` の欄に `default: null` は 0 件**（「既定が決まっていない」を返さない）。
   `caption`・`seed` のように「未指定」が意味を持つ欄は `default: ""`＋`nullable: true` で表す
@@ -740,7 +744,7 @@ Content-Type: application/json
 
 ### 5-4 モデルの系統で変わる所（v2.2.0・`docs/design/cpu-fast.md` §4）
 
-**行も、本体に見せる 10 個（`rules.exposed_to_ywk`）も、`default` も、系統で変わらない。変わるのは次の 5 つだけ。**
+**行も、本体に見せる 10 個（`rules.exposed_to_ywk`）も、`default` も、系統で変わらない。変わるのは次の 6 つだけ。**
 
 | 欄 | v4 | v5 |
 |---|---|---|
@@ -748,10 +752,11 @@ Content-Type: application/json
 | `irodori[].effective` | 全行 `true` | 使わない行と断る行は `false`（⑶ 3-6 ⑵） |
 | `rules.emoji` | `passthrough` に 45 種 | `passthrough: []`・**`mapped_to_tags`** に 45 種（タグへ置き換える絵文字） |
 | `checkpoint.hf`・長さの上限 | 実効のチェックポイント | v5 の配布元の名・読込後は `max_text_len` 1024／`max_caption_len` 256 |
-| `input`・`caption` の `description` | 今までどおり | v5 での効き方の文 |
+| `input`・`caption`・`speed` の `description` | v4 での効き方の文 | v5 での効き方の文 |
+| 本体に見せる欄のうち `effective: false` の 6 欄の `description` | v4 での効き方の文 | 6 欄とも「「CPU（高速）」では使わない設定です。動かしても声は変わりません。」（v2.2.1 から） |
 
 - **`effective`**（`bool`・`irodori` の全行）＝**いまのモデルでその欄が効くか**。**欄が無い（v2.1.4 以前）＝`true`**。`false` の行も受けて
-  検査する（⑶ 3-2）。**本体は、効かない欄のつまみを灰色にしてもよいし、今までどおり出したままでもよい**。
+  検査する（⑶ 3-2）。`description` は系統で変わるので、**系統が変わったら読み直す**。**本体は、効かない欄のつまみを灰色にしてもよいし、今までどおり出したままでもよい**。
 - **`num_steps` の `default` は v5 でも 40 のまま**＝実際は 4 ステップで動くが、4 とは名乗らない（本体が 4 を覚えて送り返し、
   v4 に戻ったときに 4 ステップで読んでしまうため）。「`default` は実効値」（⑸ の冒頭）の**ただ 1 つの例外**は、この
   「`effective: false` の行」である。
@@ -1304,6 +1309,10 @@ Content-Type: application/json
   （古い版からの移し替えが走る回は、もっと延びうる。**何秒かは測っていない**）。⇒ **起こした直後の「つながらない」は「まだ」と読む**。
   開いた後は、はじめの準備の画面が出ている間も、ダウンロードの間も答える。もう動いているランチャの exe を起こした回は、
   いまの窓が前に出るだけで、2 つ目は終わる。
+- **本体が起こす時は、引数 `--from-host` を付ける**（v2.2.1 から・古い版は引数を読まないので付けても害は無い）＝アプリの窓は、
+  **利用者の手が要る時（`needs_user` が立った時）と失敗した時（`failure`）まで、いま前に在る窓の後ろに居る**。準備が自分で最後まで進む回は、
+  1 度も前に出ない。もう動いている回は、いまの窓を前に出さずに 2 つ目が終わる。利用者が自分でアプリの窓に触った後は、ふだんどおり。
+  引数が無ければ、今までどおり前に出る。
 - **18089 を掴めなかったとき、ランチャは別の番号へ逃げない**（裁定 52 と同じ流儀）＝ランチャの画面に
   理由を出し、制御の口は無しで動く（合成は今までどおり）。そのとき `/ywk/status.control.port` は
   **`null`**（⑹）。本体の見方＝固定の 18089 を先に見て、駄目なら `/ywk/status.control` を見る。
@@ -1456,12 +1465,12 @@ Content-Type: application/json
 |---|---|---|
 | `active` | bool | 進んでいる・利用者を待っている・止まっている間 `true`。`idle` と `ready` だけ `false` |
 | `stage` | string | 下の表。**知らない値は「進行中」と読む** |
-| `label` | string | 利用者にそのまま見せられる短い文（秒・件数は入らない） |
+| `label` | string | 利用者にそのまま見せられる短い文（秒・件数は入らない）。同じ `stage` でも字が違うことが在る |
 | `started_at` | 時刻\|null | この準備が始まった時刻（1 度も無ければ `null`） |
 | `stage_since` | 時刻 | いまの段階に入った時刻 |
-| `overall` | 0〜1\|null | 全体の進み（アプリの画面の棒と同じ重みつき＝時間の割合ではない）。**戻らない**（利用者が前の画面へ戻って〔準備を始める〕を押し直した回だけ、`started_at` ごと数え直す）。**はじめの準備を通らない回（ふだんの起動・一式の入れ直し）は `null`**（その起動は `started_at` も新しくなる） |
-| `download` | object\|null | ダウンロードの 2 段階だけ。バイト数は**その段階の合計**（ファイル 1 つぶんではない）。`label`＝`動かすための一式`／`声のデータ`／`Microsoft の部品`。`total_bytes`・`bytes_per_second`・`eta_seconds` は分からなければ `null`（段階の始めは `null` が普通）。〔もう一度〕の後は `done_bytes` が数え直しになる |
-| `items` | object\|null | バイトの無い段階の件数 `{"done":int,"total":int}`（`installing`・`checking_files`・`preparing_voices`。分からない間は `null`） |
+| `overall` | 0〜1\|null | 全体の進み（アプリの画面の棒と同じ重みつき＝時間の割合ではない）。**この回にする仕事だけの中での割合**＝もう在って飛ばす段は数えない（声のデータだけの回も 0 の近くから始まる）。始めの確かめている間は `null`。**戻らない**（利用者が前の画面へ戻って〔準備を始める〕を押し直した回だけ、`started_at` ごと数え直す）。**はじめの準備を通らない回（ふだんの起動・一式の入れ直し）は `null`**（その起動は `started_at` も新しくなる） |
+| `download` | object\|null | ダウンロードの 2 段階だけ。バイト数は**その段階で、この回に本当に落とす分の合計**（ファイル 1 つぶんではない・もう在るファイルは入らない）。`label`＝`動かすための一式`／`声のデータ`／`Microsoft の部品`。`total_bytes` は分からなければ `null`。**段階が替わる前に `done_bytes` は `total_bytes` に届く**。`bytes_per_second` と `eta_seconds` は、**測りが落ち着くまで（落ち始めから 5 秒以上）と、3 秒より長く止まっている間は `null`**（`0` とは言わない）＝`null` の間は残りの時間を見せない。**v4 の声のデータはまとめて届くので、最後まで `null` のことが在る**。〔もう一度〕の後は `done_bytes` が数え直しになる |
+| `items` | object\|null | バイトの無い段階の件数 `{"done":int,"total":int,"label":string}`（`installing`・`checking_files`・`preparing_voices`。分からない間は `null`）。`label`＝何を数えているかの短い名（`部品`／`ファイル`／`声`／`試し読み`） |
 | `progress_seq` | int | **本当に進んだ時だけ**増える（バイト・件数・段階・利用者待ちや失敗の変化）。時計では増えない。ランチャを開き直すと最初から数える＝**大小ではなく「前と違うか」で見る** |
 | `last_progress_at` | 時刻\|null | 最後に `progress_seq` が増えた時刻 |
 | `stall_after_seconds` | int\|null | この段階で、これだけ進みが無ければ「止まっているかもしれない」と見てよい秒数。`null`＝時間では判断しない |
@@ -1475,7 +1484,7 @@ Content-Type: application/json
 | `downloading_runtime` | 動かすための一式と、要る機体では Microsoft の部品を落としている | 90 |
 | `installing` | 落とした物を使えるようにしている | 180 |
 | `downloading_model` | 声のデータを落としている | 90（v4 は 150＝落とした後の確かめで、数が止まって見える） |
-| `checking_files` | 新しいファイルを確認している | 60 |
+| `checking_files` | 始めに、何が要るかを確かめている（`label`＝「必要な物を確かめています」）／落とした後に、新しいファイルを確認している | 60（もう在る v4 の声のデータを確かめている間は 150） |
 | `starting_server` | 読み上げ側を起こしている | 60 |
 | `loading_model` | 声を読み込んでいる | 180 |
 | `preparing_voices` | 声の準備（`state` の `warming`）＝**もう合成できる** | 120 |
@@ -1499,7 +1508,7 @@ Content-Type: application/json
 
 | `needs_user.kind` | いつ | `action_label` |
 |---|---|---|
-| `consent` | お知らせへの同意の画面 | `次へ`（先に「同意します」へチェックが要る＝`message` は「お知らせに同意して」と言う） |
+| `consent` | お知らせへの同意の画面 | `次へ`（先に✓を入れないと押せない＝`message` もそう言う） |
 | `confirm_start` | 「これからすること」の画面 | `準備を始める` |
 | `choose_other_runtime` | 選んである動かし方が、この PC で使えない（ドライバが古い） | `null` |
 | `retry` | 失敗の後（`retryable: true`）・中断の後 | `もう一度`（準備の画面の外では `もう一度動かす`・`動かすための一式を入れ直す` など、その場の釦の字） |
@@ -1511,7 +1520,7 @@ Content-Type: application/json
 実物の `message`（`control-samples.json` から）：
 
 ```json
-"needs_user":{"kind":"consent","message":"irodori-TTS の画面で、お知らせに同意して〔次へ〕を押してください。","action_label":"次へ"}
+"needs_user":{"kind":"consent","message":"irodori-TTS の画面で、お知らせを読んで✓を入れ、〔次へ〕を押してください。","action_label":"次へ"}
 "needs_user":{"kind":"windows_permission","message":"irodori-TTS の準備のため、Windows の確認で「はい」を押してください。","action_label":"はい"}
 "failure":{"code":"model_download_failed","message":"irodori-TTS の声のデータをダウンロードできませんでした。","retryable":true},
 "needs_user":{"kind":"retry","message":"irodori-TTS の画面で、〔もう一度〕を押してください。","action_label":"もう一度"}
@@ -1526,7 +1535,8 @@ Content-Type: application/json
   起動の段でいまの読み上げ側を止めて起こし直す＝読み上げている途中の分は切れる。
 - **`state` の 8 値は動かない**＝準備中は `stopped` のまま、失敗の後のやり直し中は `failed` のままが在りうる。
   ⇒ **`preparation.active` が `true` の間は、`state` より `preparation` を先に見せる**。
-- **準備が要ると決まった回は、準備の画面を出す前から `waiting_user`**＝本体の最初の 1 回の GET から分かる。自動で起こす回は、最初から `starting_server`。
+- **準備が要ると決まった回は、準備の画面を出す前から `waiting_user`**＝本体の最初の 1 回の GET から分かる
+  （押さずに始まるかもしれない回だけは、決まるまで `checking_files`・`needs_user` は `null`）。自動で起こす回は、最初から `starting_server`。
 - **最後の画面（「使えます。」）は利用者待ちにならない**＝読み上げ側はもう使える（`preparing_voices` か `ready`）。
 - **走っている物を時間で見切らない**。**待ち方**＝
   1. `active` が `false` になる・`preparing_voices` に着く・18088 の `runtime.loaded` が `true` になる、のどれかまで待つ。
@@ -1546,7 +1556,8 @@ Content-Type: application/json
 - **声のデータだけが足りない回は、〔準備を始める〕を待たずに始まる**（`settings.json` の `autoContinuePreparation`・**既定は入**・画面には出さない・
   `decisions.md` 175）。条件は全部＝同じ文面に同意済み・保存してある動かし方が選ばれている物と同じで、この PC で使える・一式が揃っている。
   **一式が無い・壊れている・古い回は、押されるのを待つ。まったく新しい PC では、同意も〔準備を始める〕も要る。**
-  自動で始まる回も、始まる前の短い間は `confirm_start` が見える。本体は設定を当てにせず、`needs_user` が在るかで見る。
+  **自動で始まる回に `confirm_start` は出ない**＝始めるかを決めるまでは `checking_files`（「必要な物を確かめています」）で、押してもらう必要が
+  在ると決まった時に初めて `confirm_start` になる。本体は設定を当てにせず、`needs_user` が在るかで見る。
   押さずに始めて最後まで通った回は、準備の窓も自分で閉じる（途中で止まった回は開いたまま＝理由が読める）。
 
 ### 10-3 `GET /ywk/gpus`＝一覧（使えない GPU も理由つき）

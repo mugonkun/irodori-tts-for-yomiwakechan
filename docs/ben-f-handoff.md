@@ -1149,24 +1149,37 @@ GET /params      → {"schema":1, … "model":{"family":"v5", …},
 - 起動の途中でモデルの読込に失敗した個体を、ランチャが落とす＝**18088 は閉じる**（v2.2.0 までは開いたまま残っていた）。
 - v5 で、読む字の在る本文に音が 1 つも返らなかった回は、無音の 200 ではなく 500。
 
+**2026-12-30 の直し（本体席の実機の通し T4 の後の要求・全部入れた）**：
+
+- **起こす時に引数 `--from-host` を付けてほしい**（本体の改修 1 か所）＝付けると、アプリの窓は**利用者の手が要る時と失敗した時まで、本体の窓の
+  後ろに居る**。もう動いている回も、いまの窓を前に出さない。古い版は引数を読まないので、版を見分けずに付けてよい。細かい決まり＝設計 §6。
+- `download.bytes_per_second` と `eta_seconds` は、**落ち着くまで（5 秒以上）と、止まっている間は `null`**（`0` は出さない）。`null` の間は残りの時間を
+  見せないこと。**v4 の声のデータは最後まで `null` のことが在る**（64 MB ほどずつまとめて届く）。
+- `overall` は**この回にする仕事だけ**で 0〜1＝声のデータだけの回も 0 の近くから始まる。
+- `download.total_bytes` は**この回に本当に落とす量**（もう在るファイルは入らない）。段階が替わる前に `done_bytes` が届き、2 秒はその姿で居る。
+- **自動で始まる回に `confirm_start` は出ない**。始めるかを決めるまでは `checking_files`「必要な物を確かめています」（`needs_user` は `null`）。
+  〔準備を始める〕を押した直後の短い間も、同じ姿になる。
+- `items` に **`label`**（何を数えているか＝`部品`／`ファイル`／`声`／`試し読み`）。
+- 字＝`consent` の `message`（✓を入れる事を言う）・`starting_server` の `label`（「起動しています」→「読み上げの準備をしています」）。
+
 ### 17-2 実物の例
 
 `tests/contract/control-samples.json` の `preparation` の写し 3 通（同意待ち・声のデータのダウンロード中・声のデータの失敗）。**字はいまの実物・時刻と速さは試験用の値**。
 
 ```json
-{"active":true,"stage":"waiting_user","label":"操作を待っています","started_at":"2026-12-24T09:00:00Z","stage_since":"2026-12-24T09:00:00Z","overall":null,"download":null,"items":null,"progress_seq":1,"last_progress_at":"2026-12-24T09:00:00Z","stall_after_seconds":null,"failure":null,"needs_user":{"kind":"consent","message":"irodori-TTS の画面で、お知らせに同意して〔次へ〕を押してください。","action_label":"次へ"}}
-{"active":true,"stage":"downloading_model","label":"声のデータをダウンロードしています","started_at":"2026-12-24T09:00:00Z","stage_since":"2026-12-24T09:00:40Z","overall":0.569,"download":{"label":"声のデータ","done_bytes":1100000000,"total_bytes":1759757216,"bytes_per_second":11000000,"eta_seconds":60},"items":null,"progress_seq":111,"last_progress_at":"2026-12-24T09:02:21Z","stall_after_seconds":90,"failure":null,"needs_user":null}
-{"active":true,"stage":"failed","label":"準備が止まりました","started_at":"2026-12-24T09:00:00Z","stage_since":"2026-12-24T09:03:21Z","overall":0.569,"download":null,"items":null,"progress_seq":112,"last_progress_at":"2026-12-24T09:03:21Z","stall_after_seconds":null,"failure":{"code":"model_download_failed","message":"irodori-TTS の声のデータをダウンロードできませんでした。","retryable":true},"needs_user":{"kind":"retry","message":"irodori-TTS の画面で、〔もう一度〕を押してください。","action_label":"もう一度"}}
+{"active":true,"stage":"waiting_user","label":"操作を待っています","started_at":"2026-12-24T09:00:00Z","stage_since":"2026-12-24T09:00:00Z","overall":null,"download":null,"items":null,"progress_seq":1,"last_progress_at":"2026-12-24T09:00:00Z","stall_after_seconds":null,"failure":null,"needs_user":{"kind":"consent","message":"irodori-TTS の画面で、お知らせを読んで✓を入れ、〔次へ〕を押してください。","action_label":"次へ"}}
+{"active":true,"stage":"downloading_model","label":"声のデータをダウンロードしています","started_at":"2026-12-24T09:00:00Z","stage_since":"2026-12-24T09:00:41Z","overall":0.569,"download":{"label":"声のデータ","done_bytes":1100000000,"total_bytes":1759757216,"bytes_per_second":11000000,"eta_seconds":60},"items":null,"progress_seq":112,"last_progress_at":"2026-12-24T09:02:22Z","stall_after_seconds":90,"failure":null,"needs_user":null}
+{"active":true,"stage":"failed","label":"準備が止まりました","started_at":"2026-12-24T09:00:00Z","stage_since":"2026-12-24T09:03:22Z","overall":0.569,"download":null,"items":null,"progress_seq":113,"last_progress_at":"2026-12-24T09:03:22Z","stall_after_seconds":null,"failure":{"code":"model_download_failed","message":"irodori-TTS の声のデータをダウンロードできませんでした。","retryable":true},"needs_user":{"kind":"retry","message":"irodori-TTS の画面で、〔もう一度〕を押してください。","action_label":"もう一度"}}
 ```
 
-段階ごとの写しは `tests/contract/control-samples.json` の `control.prep_*`（18 通）と `error.ywk_preparing`・`error.ywk_preparing_running`。
+段階ごとの写しは `tests/contract/control-samples.json` の `control.prep_*`（19 通）と `error.ywk_preparing`・`error.ywk_preparing_running`。
 
 - **`needs_user.message` と `failure.message` は、本体の窓にそのまま 1 行で出してよい**（設計 §2-2 の注文どおりに直した）＝どれも
   「irodori-TTS …」で始まり、45 字まで。**判定は字ではなく `kind`・`code`・`stage` で**（字は後の版で直しうる）。いまの字の全部：
 
 | `needs_user.kind` | `message` |
 |---|---|
-| `consent` | irodori-TTS の画面で、お知らせに同意して〔次へ〕を押してください。 |
+| `consent` | irodori-TTS の画面で、お知らせを読んで✓を入れ、〔次へ〕を押してください。 |
 | `confirm_start`・`retry`・`open_preparation`・`start_manually` | irodori-TTS の画面で、〔（`action_label` の字）〕を押してください。 |
 | `start_manually`（試作の Radeon で前回起こせなかった回） | irodori-TTS の画面で、〔もう一度試す〕か、別の GPU を選んでください。 |
 | `choose_other_runtime` | irodori-TTS の画面で、別の動かし方を選んでください（ドライバが古いため）。 |
@@ -1193,7 +1206,7 @@ GET /params      → {"schema":1, … "model":{"family":"v5", …},
 
 ### 17-3 待ち方（本体の wizard）
 
-1. exe を起こす。18089 が**つながらない間は「まだ」**（窓が見える前に開くが、何秒かは測っていない）。別のソフトが 18089 を掴んでいる PC では
+1. exe を `--from-host` つきで起こす。18089 が**つながらない間は「まだ」**（窓が見える前に開くが、何秒かは測っていない）。別のソフトが 18089 を掴んでいる PC では
    **ずっと開かない**＝本体側に「ここまでつながらなければ、今までどおり 18088 だけで見る」上限を 1 つ持つ。
 2. `preparation` が無い＝古い版。今までの待ち方のまま。
 3. `active` が `false`・`stage` が `preparing_voices`・18088 の `runtime.loaded` が `true`、のどれか＝**待ちは終わり**。使えるかは `runtime.loaded` で決める
@@ -1223,7 +1236,7 @@ GET /params      → {"schema":1, … "model":{"family":"v5", …},
 
 ### 17-5 試し方
 
-**どちらも、この PC の持ち主の了解を取ってから。**動いているランチャは先に閉じる（18089 は 1 つしか無く、2 つ目の exe はいまの窓を前に出して終わる）。
+**どちらも、この PC の持ち主の了解を取ってから。**動いているランチャは先に閉じる（18089 は 1 つしか無く、2 つ目の exe はいまの窓を前に出して終わる。`--from-host` つきなら、前にも出さずに終わる）。
 
 **⒜ 声のデータだけ無い状態**＝ランチャを閉じて、いま選んである動かし方の方だけ名前を替える。`<データ>` は既定で
 `%LOCALAPPDATA%\irodori-tts-ywk-cuda` か `…-radeon`（入れた版による。`settings.json` に `dataDir` が在ればそちら）。
@@ -1233,7 +1246,7 @@ GET /params      → {"schema":1, … "model":{"family":"v5", …},
 | GPU・従来の CPU（v4） | `<データ>\models\hub` → `hub.ywktest-off` | ランチャを閉じ、新しく出来た `hub` をよけて、名前を戻す |
 | CPU（高速）（v5） | `<データ>\models\v5` → `v5.ywktest-off` | 同じ |
 
-- 一式が揃っていて、同じ文面に同意済みなら、`confirm_start` が短い間見えて、押さずに `downloading_model` へ進む（17-8・既定）。押す所を見たい時は、ランチャを
+- 一式が揃っていて、同じ文面に同意済みなら、`checking_files`（「必要な物を確かめています」）から、押さずに `downloading_model` へ進む（17-8・既定）。押す所を見たい時は、ランチャを
   閉じてから `settings.json` に `"autoContinuePreparation": false` を書く（見終えたら戻す）。そのほかの `settings.json`・`runtime\`・`voices\` には触らない。
 - 新しい物と古い物を混ぜない。もう 1 つぶんの空きが要る。
 
@@ -1294,7 +1307,7 @@ $env:YWK_LAUNCHER_TEST_MAX_BYTES_PER_SEC = '5865857'
 - **当たるのは、次の全部が揃った回だけ**＝同じ文面に同意済み・保存してある動かし方が選ばれている物と同じで、この PC で使える・一式が揃っている・
   足りないのは**声のデータだけ**。前に準備を最後まで通したかは問わない（声のデータの途中で途切れた初回も、開き直せば自分で続ける）。
 - **一式が無い・壊れている・古い回は、今までどおり〔準備を始める〕を待つ。まったく新しい PC では、同意と〔準備を始める〕の両方が要る。**
-- 自動で始まる回も、準備の画面が開いてすぐの短い間は `needs_user.kind` が `confirm_start` になる（押さなくても次へ進む）。
+- **自動で始まる回に `confirm_start` は出ない**（2026-12-30 から）＝始めるかを決めるまでは `checking_files`・`needs_user` は `null`。
 - **押さずに始めて最後まで通った回は、準備の窓も自分で閉じる**（2026-12-30・本体席の実機での気づき＝最後の画面「使えます。」で窓が開いたままだと、
   主窓を閉じる手が効かなかった）。途中で止まった回は開いたまま。自分で押して始めた回は、今までどおり最後の画面で待つ。
 - **本体はどちらでも同じ書き方でよい**＝`needs_user` が在れば見せる、無ければ進みを見せる。
@@ -1304,5 +1317,8 @@ $env:YWK_LAUNCHER_TEST_MAX_BYTES_PER_SEC = '5865857'
 - 実際の窓での通し（窓を出す前からの `waiting_user`・閉じた時・自動で続ける回）。試験は画面の中身（ViewModel）と口までで、窓は開いていない。
 - 本物の Windows の確認の窓・本当に空きが無くなったディスク・本物の v4 の取得・本物の GPU。絞りの環境変数を、本物の exe に渡した回。
 - 503 のヘッダを、本物の切り替えの途中で受けた回。本体と中継がそのヘッダをどう扱うか。
+- `--from-host` の前後ろを、本物の本体の窓で見た回（決まりは試験つき・窓を後ろへ置く手は、小さい別のプログラムで、前に在る窓が替わらない事と
+  重なりの順だけを見た）。前へ出ようとして Windows に断られた回の見え方。
+- v4 の最後の 1 檔（429,620,065 B）は、落ちている間 `done_bytes` が動かないことがある（T4 で 13 秒）＝取り手がまとめて書くため。直していない。
 - コードを読んで分かっている弱い所＝v4 の声のデータを途中でやめた後の 2 度目は、残ったファイルのせいで `done_bytes` が高い所から始まり、
   しばらく動かないことがある（再現はしていない・直していない）。
