@@ -973,9 +973,11 @@ def ywk_error(
     code: str,
     param: str | None = None,
     error_type: str = "invalid_request_error",
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
+        headers=headers,
         content={
             "error": {
                 "message": scrub_text(message),
@@ -1742,6 +1744,7 @@ async def ywk_create_speech(request: Request):  # noqa: ANN201
             status_code=503,
             code="ywk_runtime_unavailable",
             error_type="server_error",
+            headers=QUIESCED_HEADERS,
         )
 
     tracker = _real_request_in_flight()
@@ -3169,6 +3172,18 @@ def pending_real_requests() -> int:
 _quiesced = False
 
 QUIESCED_MESSAGE = "休止か GPU の切り替えの準備をしています。新しい読み上げは受け付けていません。"
+
+#: Seconds.  The launcher waits for the running synthesis up to 5 s when its own
+#: window asked and up to 15 s by default when the control port did, and then
+#: takes this process down.  So 5 s is the shortest wait that is not simply the
+#: same answer again after a switch made in the window, and it comes back three
+#: times at most in the other case.  It is no promise: by then the port may be
+#: closed, and 18089 ``/ywk/control`` is what says when to send again.
+QUIESCED_RETRY_AFTER_S = 5
+
+#: ``X-Ywk-Quiesced`` tells this 503 from the others with the same ``code``
+#: (the queue is full, the model took too long to load), which do not carry it.
+QUIESCED_HEADERS = {"Retry-After": str(QUIESCED_RETRY_AFTER_S), "X-Ywk-Quiesced": "1"}
 
 
 def is_quiesced() -> bool:

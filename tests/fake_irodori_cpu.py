@@ -10,6 +10,8 @@ traps.  Words in the text switch on the failures:
 ``HANG``    never answer
 ``LATE``    ``internal`` error after a piece of audio
 ``GAP``     a missing ``seq``
+``ZERO1``   ``end`` with zero samples and no audio, the first time only
+``ZERO``    the same, every time
 
 ``FAKE_LOG`` names a file that gets every command line and every request.
 ``FAKE_ADD_VOICE=1`` makes it our own build, which takes ``add_voice``
@@ -124,9 +126,13 @@ def answer(request: dict, voices: dict[str, str]) -> None:
     sent = seq = 0
     # A sample value that tells the requests apart when they are joined.
     level = 1000 + sum(text.encode("utf-8")) % 1000
+    marker = Path("zero-once")
+    zero = "ZERO" in text and not ("ZERO1" in text and marker.exists())
+    if zero:
+        marker.touch()
     for size in (
         min(RATE, total - at)
-        for total in (int(length * RATE) for length in lengths(request))
+        for total in (int(length * RATE) for length in ([] if zero else lengths(request)))
         for at in range(0, total, RATE)
     ):
         pcm = level.to_bytes(2, "little") * size

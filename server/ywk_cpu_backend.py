@@ -685,6 +685,10 @@ class Client:
             elif kind == "end":
                 if int(message.get("samples") or 0) * 2 != len(pcm):
                     raise ChildGone("irodori-cpu sent less audio than it announced")
+                if not pcm:
+                    # Only text with words is sent here (``CpuRuntime._speak``),
+                    # so this is a failure and must not pass for silence.
+                    raise ChildGone("irodori-cpu sent no audio")
                 worked = sum(
                     float(message.get(key) or 0.0)
                     for key in ("text_seconds", "sampling_seconds", "codec_seconds")

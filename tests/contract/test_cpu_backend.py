@@ -217,6 +217,21 @@ def test_a_gap_in_the_audio_is_noticed(world):
         world.speak("GAP" + "あ" * 30)
 
 
+def test_an_answer_without_audio_is_retried_once(world):
+    result = world.speak("ZERO1です")
+    assert len(world.requests()) == 2
+    assert world.client.starts == 2, "the child is replaced, as after a crash"
+    assert result.audio.shape[1] == int(len("ZERO1です") * 0.1 * 48000)
+    assert result.audio.any()
+
+
+def test_no_audio_twice_is_a_failure_and_not_silence(world):
+    with pytest.raises(RuntimeError, match="sent no audio.*twice"):
+        world.speak("ZEROです")
+    assert len(world.requests()) == 2
+    assert world.speak().audio.any()
+
+
 def test_only_listed_options_can_leave(world):
     with pytest.raises(RuntimeError, match="num_steps"):
         world.client.synthesize("x", voice=None, options={"num_steps": 40})
@@ -1014,6 +1029,12 @@ with TestClient(ywk.app, raise_server_exceptions=False) as c:
     out["crash"] = [speech(input="CRASHです")["status"] for _ in range(3)]
     out["after"] = c.get("/ywk/status").json()
     out["recovered"] = speech()["status"]
+    out["zero"] = speech(input="ZEROです")
+    out["zero_after"] = c.get("/ywk/status").json()
+    out["zero_once"] = speech(input="ZERO1です")
+    out["zero_sse"] = speech(input="ZEROです", stream_format="sse")
+    out["zero_sse_after"] = c.get("/ywk/status").json()
+    out["recovered_again"] = speech()["status"]
     out["warmup"] = c.post("/ywk/warmup", json={}).json()
     time.sleep(1)
     out["precompute"] = c.post("/ywk/voices/precompute", json={"all": True}).status_code
@@ -1208,6 +1229,25 @@ def test_whole_a_dead_child_is_a_synthesis_failure_not_a_load_failure(whole):
     assert whole["after"]["synthesis"]["broken"] is True
     assert whole["recovered"] == 200
     assert whole["end"]["synthesis"]["consecutive_failures"] == 0
+
+
+def test_whole_no_audio_for_real_text_is_a_500_and_not_a_silent_200(whole):
+    zero = whole["zero"]
+    assert zero["status"] == 500
+    error = json.loads(zero["text"])["error"]
+    assert "sent no audio" in error["message"] and error["code"] == "ywk_server_error"
+    assert whole["zero_after"]["synthesis"]["consecutive_failures"] == 1
+    assert whole["zero_after"]["runtime"] == {"loaded": True, "loading": False, "error": None}
+    # In a stream the 200 is already out; the failure is a frame, and counted.
+    assert "sent no audio" in whole["zero_sse"]["text"] and "audio_chunk" not in whole["zero_sse"]["text"]
+    assert whole["zero_sse_after"]["synthesis"]["consecutive_failures"] == 1
+    assert whole["recovered_again"] == 200
+
+
+def test_whole_no_audio_once_is_repaired_without_a_word(whole):
+    once = whole["zero_once"]
+    assert once["status"] == 200 and "x-ywk-silent" not in once["headers"]
+    assert once["size"] == 44 + int(len("ZERO1です") * 0.1 * 48000) * 2
 
 
 def test_whole_warmup_and_precompute_end_well(whole):
