@@ -696,10 +696,15 @@ public sealed partial class CpuFastModelTests
         await using var watcher = new Watcher(control);
         var wizard = OpenWizard(main);
         await wizard.RefreshDriverAsync();
+        var closeSignals = 0;
+        wizard.Completed += (_, _) => closeSignals++;
 
         Assert.Equal(auto, await wizard.TryAutoContinueAsync());
         Assert.Equal(auto ? FirstRunStep.Done : FirstRunStep.Variant, wizard.Step);
         Assert.Equal(auto, File.Exists(_paths.CpuFastModelPath));
+
+        // 押さずに始めて通った回は、窓を閉じる合図も押さずに出る（1 回だけ）。
+        Assert.Equal(auto ? 1 : 0, closeSignals);
         var seen = await watcher.StopAsync();
         Assert.Equal(auto, Stages(seen).Contains("downloading_model"));
 

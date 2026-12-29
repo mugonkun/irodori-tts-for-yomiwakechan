@@ -392,6 +392,17 @@ public sealed class FirstRunViewModel : ObservableObject
 
         Record("声のデータの取得を、自動で始めます。");
         await NextCommand.ExecuteAsync().ConfigureAwait(true);
+
+        // **押さずに始めた回は、押さずに終える**（本体の席の実機での気づき・2026-12-30）＝最後の画面
+        // 「使えます。」で窓が開いたままだと、主窓は使えないままで（この窓は主窓の上に重なる）、
+        // 誰も押していないのに、押すまで主窓を閉じることもできない。通った回だけ自分で閉じる＝
+        // 〔読み上げてみる〕を押したのと同じ道。途中で止まった回は、理由を見せたまま残す。
+        if (Step is FirstRunStep.Done && !_closed)
+        {
+            Record("声のデータが揃ったので、この窓を閉じます。");
+            Completed?.Invoke(this, EventArgs.Empty);
+        }
+
         return true;
     }
 
