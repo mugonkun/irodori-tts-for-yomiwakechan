@@ -12,7 +12,7 @@
 | `favicon.ico` | タブの絵（2 つのページが読む） |
 | `app.json` | **アプリ内更新の配布 manifest**（裁定 160・下の §app.json）。人が手で書かない＝`build/make-app-manifest.ps1` が書く |
 | `README.md` | この檔（公開の仕方の記帳・**頁には出ない**） |
-| `img/` | 画面写真 4 枚の置き場＝使い方の 3 枚と `voices-add.jpg`（下の §画像） |
+| `img/` | 画面写真 4 枚の置き場＝使い方の 3 枚と `voices-add.png`（下の §画像） |
 
 - 組み立て（build）はありません。`index.html` をそのまま置けば動きます。
 - 明／暗は `prefers-color-scheme` で切り替わります。折り返しと押下域は 400 px 幅（携帯）で確かめる寸法にしてあります。
@@ -125,7 +125,7 @@ JS が `tag_name` を拾えた回にだけ「最新版 v…」へ書き換わり
 | 使い方 1 | `site/img/step1-setup.png` | インストーラーの最初の画面 |
 | 使い方 2 | `site/img/step2-setup.png` | はじめの準備の「お知らせ」の画面 |
 | 使い方 3 | `site/img/step3-talk.png` | 「発話テスト」のタブで〔読み上げ〕を押した直後 |
-| 声を増やす | `site/img/voices-add.jpg` | 「話者と参照ファイル」のタブ（`docs/guide.md` §5 も同じ檔を読む） |
+| 声を増やす | `site/img/voices-add.png` | 「話者と参照ファイル」のタブ（`docs/guide.md` §5 も同じ檔を読む） |
 
 - 差し替え方＝同じ檔名で置き換え、`index.html` の `<img>` の `width`／`height` を撮った画像の実寸に合わせてください。
   写す画面が変わったら `alt` も直します。
