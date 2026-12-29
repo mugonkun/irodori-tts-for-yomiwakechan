@@ -1,20 +1,20 @@
 {
   "v": 1,
   "name": "irodori-tts-ywk",
-  "version": "v2.2.0",
-  "builtAt": "2026-12-29T10:09:27Z",
+  "version": "v2.2.1",
+  "builtAt": "2026-12-29T20:57:12Z",
   "pageUrl": "https://mugonkun.github.io/irodori-tts-for-yomiwakechan/",
-  "note": "v2.2.0: adds 'CPU (fast)', a way to read without a GPU (for PCs with no GPU or with GPU trouble; needs a CPU with AVX2); the GPU ways of running are unchanged",
+  "note": "v2.2.1: works with the yomiwakechan2 first-run setup (reports preparation progress, stays behind until a click is needed); main-memory gauge and GPU/CPU picker on the main window; optional 'fix the described voice' setting for CPU (fast), off by default",
   "installers": {
     "cuda": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.2.0/irodori-tts-ywk-setup-v2.2.0-cuda.exe",
-      "sha256": "aca3dbb8242bd211a04a10f7e956bc29f398426d74c42eda26e64068ecbfb734",
-      "sizeBytes": 58172592
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.2.1/irodori-tts-ywk-setup-v2.2.1-cuda.exe",
+      "sha256": "f301458517d0e4b4816f0607973e8fd47ea37409c5b1383dced1836919b7e3ee",
+      "sizeBytes": 58234077
     },
     "radeon": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.2.0/irodori-tts-ywk-setup-v2.2.0-radeon.exe",
-      "sha256": "3cff8259bddbd00ab96763350c56bba54f0cdd6fc7d12f0d0b8c3857450140be",
-      "sizeBytes": 58172604
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.2.1/irodori-tts-ywk-setup-v2.2.1-radeon.exe",
+      "sha256": "f7e7a5be97bdcd9e63a08053f6c380ca2e8390d02546c43ab0a16747bfd417ca",
+      "sizeBytes": 58234106
     }
   }
 }

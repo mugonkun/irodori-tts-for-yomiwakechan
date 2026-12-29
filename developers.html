@@ -287,6 +287,9 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
   </div>
   <p>各項目の <code>effective</code>（v2.2.0 から）は、<strong>いまのモデルでその項目が効くか</strong>です。<code>false</code> でも送ってかまいません（型と範囲だけ確かめて、使いません）。
     この欄が無い版では、すべて効くと読んでください。</p>
+  <p><code>exposed_to_ywk</code> が <code>true</code> の項目の <code>description</code> は、<strong>そのまま利用者の画面に出せる文</strong>です（v2.2.1 から）。
+    「CPU（高速）」で効かない項目は、その旨の文に替わります。GPU と CPU を切り替えたあとは、<code>/params</code> を読み直してください。
+    開発者向けの細かい説明は <code>note</code> にあります（画面には出さない前提の文です）。</p>
   <p class="aside">応答の <code>schema</code>（いまは 1）は、項目を消したり意味を変えたりするときにだけ上げます。項目が増えるだけなら上げません。知らない項目は無視してください。
     このアプリの版は <code>GET /ywk/status</code> の <code>version</code> で分かります。</p>
 
@@ -300,6 +303,11 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
   <ul class="plain">
     <li><strong><code>model</code> が無ければ v4</strong> です（v2.1.4 までの版）。<strong>知らない値が来たときも v4 と同じに</strong>扱ってください。</li>
     <li>モデルを読み込む前でも、正しい値が入っています。</li>
+    <li><strong><code>model.sound_key</code>（v2.2.1 から）</strong>は、<strong>同じ文・同じ声・同じ <code>seed</code> でも音が変わる設定</strong>を 1 本にまとめた綴りです
+      （例：<code>"v5-pdd4-q8_0/w768-48k/int8"</code>）。作った音声をためておくアプリは、<strong>中身を読まずに、そのまま取り置きの鍵に混ぜて</strong>ください。
+      アプリの設定を変えて開き直したあとや、GPU と CPU を切り替えたあとに読み直します。この欄が無い版では、今までどおりにしてください。
+      アプリの版・声の録音・辞書は入っていません。<code>model.render</code> は、同じ中身を人が読める形にした物です（判定には使わないでください）。
+      <code>model.variant_label</code> は、いまの動かし方の、画面に出せる名です（<code>"CPU（高速）"</code>・<code>"RTX（CUDA）"</code>・<code>"Radeon（ROCm）"</code>・<code>"CPU"</code>）。</li>
     <li>利用者が動かし方や GPU を替えると変わります。<strong>つながり直したら読み直して</strong>ください。</li>
   </ul>
 
@@ -336,6 +344,11 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
       v5 の指示を本文に直接書くことはできません。</li>
     <li><strong>声</strong>＝同じ名前の声・同じ <code>seed</code> でも、v4 と v5 では違う声に聞こえます。作った音声をためておくアプリは、系統が変わったら作り直してください。</li>
     <li><strong>速さ</strong>＝<code>speed</code> を 1.2 より上げると、文の終わりが落ちることがあります。エラーにはなりません。</li>
+    <li><strong>音声ファイルを使わない声（「デフォルト」）</strong>＝言葉（<code>voice_caption</code>）と <code>seed</code> だけで作る声は、文によって、高い音が出ない、こもった音になることがあります。
+      同じ言葉と <code>seed</code> でも、文が変わると声の高さも少し変わります。v5 のモデルの性質です。
+      v2.2.1 から、アプリの「設定」→「詳細（上級者向け）」に<strong>「人物像の声を固定する」</strong>があります（はじめは切）。入れると、言葉と <code>seed</code> の組ごとに声を 1 度作って使い続けます。
+      その声で読んだ応答には <code>X-Ywk-Voice-Fixed: 1</code> が付きます。はじめて使う組は、1 度だけ数秒から十数秒長くかかります。<code>seed</code> の無い要求と、音声ファイルから作った声は変わりません。
+      入れると、同じ言葉と <code>seed</code> でも今までとは別の声になります（<code>model.sound_key</code> が変わります）。まだ少ししか聴き比べていない機能です。入れると、ささやき声の指示（<code>instructions</code>）が効かなくなる声がありました。</li>
   </ul>
   <p class="aside">※ の付いた所は、いまの仮の決めです。聞き比べて、あとの版で変えることがあります（項目の名前と形は変えません）。</p>
 
@@ -415,6 +428,53 @@ Content-Type: application/json
   </ul>
   <p>細かい決まり（応答の形・エラーの一覧・待ち時間の目安）は
     <a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/docs/contract.md">API の仕様書</a>の ⑽ にあります。</p>
+
+  <h3 id="preparation">はじめの準備の進み（v2.2.1 から）</h3>
+  <p>はじめて使うときは、数 GB のダウンロードと、声の読み込みがあります。<code>GET /ywk/control</code> の <code>preparation</code> を読むと、
+    <strong>いま何をしているか・どこまで進んだか・人の操作を待っているか</strong>が分かります。この欄が無ければ、v2.2.0 以前です。</p>
+<pre><code>"preparation": {
+  "active": true, "stage": "downloading_model", "label": "声のデータをダウンロードしています",
+  "started_at": "2026-12-24T09:00:00Z", "stage_since": "2026-12-24T09:00:40Z", "overall": 0.569,
+  "download": {"label": "声のデータ", "done_bytes": 1100000000, "total_bytes": 1759757216,
+               "bytes_per_second": 11000000, "eta_seconds": 60},
+  "items": null, "progress_seq": 111, "last_progress_at": "2026-12-24T09:02:21Z",
+  "stall_after_seconds": 90, "failure": null, "needs_user": null}</code></pre>
+  <p>人の操作を待っているときと、失敗して止まったときは、こうなります（<code>message</code> は、いまの版の実際の文です）。</p>
+<pre><code>"needs_user": {"kind": "consent", "message": "irodori-TTS の画面で、お知らせを読んで✓を入れ、〔次へ〕を押してください。", "action_label": "次へ"}
+
+"failure": {"code": "model_download_failed", "message": "irodori-TTS の声のデータをダウンロードできませんでした。", "retryable": true},
+"needs_user": {"kind": "retry", "message": "irodori-TTS の画面で、〔もう一度〕を押してください。", "action_label": "もう一度"}</code></pre>
+  <ul>
+    <li><code>stage</code> は <code>idle</code>・<code>waiting_user</code>・<code>downloading_runtime</code>・<code>installing</code>・<code>downloading_model</code>・<code>checking_files</code>・<code>starting_server</code>・<code>loading_model</code>・<code>preparing_voices</code>・<code>ready</code>・<code>failed</code>・<code>cancelled</code> のどれかです。知らない値は「進行中」と読んでください。</li>
+    <li><strong><code>needs_user</code> があるときは、人がこのアプリの画面で操作するまで進みません。</strong><code>message</code>（何をすればよいか）と <code>action_label</code>（押すボタンの名前）を見せて、待ち時間は数えないでください。お知らせへの同意を、外から代わりに済ませることはできません。同意済みで、足りないのが声のデータだけのときは、押さなくても始まります（始まるまでの短い間だけ <code>confirm_start</code> が見えます）。</li>
+    <li><code>failure</code> があるときは止まっています。</li>
+    <li><code>overall</code>（0〜1）は、<strong>その回にやる仕事のうち、どこまで進んだか</strong>です。声のデータだけを取り直す回も、0 の近くから始まります。
+      <code>download.total_bytes</code> は、その回に実際に落とす量です（もうあるファイルは数えません）。</li>
+    <li><code>download.eta_seconds</code>（残りの見込み）と <code>download.bytes_per_second</code>（速さ）は、<strong>測りが落ち着くまでの数秒と、進みが止まっている間は <code>null</code></strong> です。
+      大きな声のデータ（GPU 用・3.5 GB）は、まとまった量が間をあけて届くので、<code>null</code> の間が長く続きます。その間は <code>overall</code> と量を見せてください。</li>
+    <li><code>items</code>（<code>done</code>・<code>total</code>・<code>label</code>）は、ファイルや部品を 1 つずつ数えている段で出ます。<code>label</code> が、何を数えているかです。</li>
+    <li><code>message</code> は、どちらも「irodori-TTS …」で始まる 1 行の文で、自分のアプリの画面にそのまま出せます。文は後の版で変わることがあるので、判定には <code>kind</code> と <code>code</code> を使ってください。</li>
+    <li><strong>全体の秒数で打ち切らないでください。</strong><code>last_progress_at</code> から <code>stall_after_seconds</code> 秒を過ぎても動かないときに、はじめて「止まっているかもしれない」と見ます。<code>progress_seq</code> は、本当に進んだときだけ変わります。</li>
+    <li>読み上げてよいかどうかは、これまでどおり <code>GET /ywk/status</code>（<code>18088</code>）の <code>runtime.loaded</code> で決めてください。</li>
+    <li>準備の間の <code>POST /ywk/sleep</code>・<code>/ywk/wake</code>・<code>/ywk/gpu/select</code> は 409（<code>ywk_preparing</code>）です。断るのは、準備の画面が開いている間と、準備が進んでいる間だけです（準備が失敗しても、画面を閉じたあとは、これまでどおり答えます）。</li>
+  </ul>
+
+  <h3 id="from-host">自分のアプリからこのアプリを起こすとき（v2.2.1 から）</h3>
+  <p>このアプリの実行ファイルを <code>--from-host</code> を付けて起こすと、<strong>人の操作が要るまで、このアプリの窓が前に出ません</strong>。
+    窓は、いま手前にある窓の後ろに開きます。お知らせへの同意など、押してもらう物ができたとき（<code>needs_user</code>）と、うまくいかなかったとき（<code>failure</code>）にだけ前に出ます。
+    利用者がこのアプリの窓にさわったあとは、ふつうの動きに戻ります。</p>
+  <ul>
+    <li>もう動いているところへ <code>--from-host</code> を付けて起こすと、動いている窓を前に出さずに、すぐ終わります（付けずに起こすと、動いている窓が前に出ます）。</li>
+    <li>v2.2.0 以前は、この指定を読まずに、ふつうに開きます。版を見分けずに、いつも付けてかまいません。</li>
+    <li>Windows が前に出ることを断ったときは、タスクバーのアイコンが光ります。</li>
+  </ul>
+
+  <h3 id="retry">休止・切り替えで断られた読み上げを、送り直すとき（v2.2.1 から）</h3>
+  <p>休止や GPU の切り替えのために断った 503 には、<code>Retry-After: 5</code> と <code>X-Ywk-Quiesced: 1</code> が付きます（混み合っているときなどの、ほかの 503 には付きません）。
+    そのあと読み上げの口はいったん閉じるので、つながらないこともあります。どちらのときも <code>GET /ywk/control</code> を読み、
+    <code>state</code> が <code>switching</code>・<code>suspending</code>・<code>loading</code> の間は文を取っておいて、<code>GET /ywk/status</code> の
+    <code>runtime.loaded</code> が <code>true</code> で <code>requests.quiesced</code> が <code>true</code> でなくなったら送り直してください。
+    <code>sleeping</code>・<code>stopped</code>・<code>failed</code> になったら、待っても戻りません。</p>
 
   <h3 id="gpu-pressure">グラフィックスのメモリの取り合いで遅くなったとき（v2.1.4 から）</h3>
   <p>ゲームや配信ソフトがグラフィックスのメモリをほとんど使い切ると、読み上げは失敗せずに、とても遅くなります（手元の GeForce RTX 3090 でわざと埋めたとき、0.8 秒の短い文が 3〜12 秒）。このアプリは、その読み上げを数えて、次の 3 か所で知らせます。</p>
