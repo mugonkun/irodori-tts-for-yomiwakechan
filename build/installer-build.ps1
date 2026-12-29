@@ -164,7 +164,9 @@ $ExpectedAppFiles = 122
 # (* text=auto); the ledgers are now pinned byte for byte (ledger/*.json -text), so they no longer move.
 # v2.2.1, second measurement (2026-12-29, decisions.md 175): 6,395,765 -> 6,396,879 B. ywk_server.py and
 # ywk_cpu_backend.py grew (headers on the quiesced 503, the zero-sample guard). Ledgers and notices unchanged.
-$ExpectedAppBytes = @([int64]6396879)
+# v2.2.1, third measurement (2026-12-30, decisions.md 175-2): 6,396,879 -> 6,399,875 B. ywk_params.py grew by 2,996 B
+# (end-user descriptions on the exposed rows, the developer text moved to note). Ledgers and notices unchanged.
+$ExpectedAppBytes = @([int64]6399875)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --
