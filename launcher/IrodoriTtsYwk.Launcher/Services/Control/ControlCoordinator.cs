@@ -25,6 +25,12 @@ public interface IControlHost
     /// <summary>選んだ GPU を設定の 1 か所へ書く（次に起こすときに使う）。</summary>
     Task ApplySelectionAsync(GpuEntry gpu);
 
+    /// <summary>動かし方を CPU（高速）に書き換える（<b>ランチャの画面からだけ</b>・次に起こすときに使う）。</summary>
+    Task ApplyCpuFastAsync();
+
+    /// <summary>CPU（高速）で動かしているか（止まっている回は、設定がそうか）。</summary>
+    bool RunsOnCpuFast { get; }
+
     /// <summary>
     /// 子に「もう新しい合成は受けない」と伝える（契約 ⑽ 10-4）。伝えられなくても投げない
     /// （古い子・もう居ない子）。
@@ -221,7 +227,57 @@ public sealed class ControlCoordinator
             return Busy(operation);
         }
 
-        LastRun = Task.Run(() => RunSwitchAsync(gpu, drainSeconds), CancellationToken.None);
+        LastRun = Task.Run(
+            () => RunSwitchAsync(
+                () => _host.ApplySelectionAsync(gpu), gpu.Id, "新しい GPU で起動できませんでした。", drainSeconds),
+            CancellationToken.None);
+        return ControlReply.Accepted(new ControlAccepted(ControlContract.StateSwitching, null, operation));
+    }
+
+    /// <summary>
+    /// CPU（高速）へ切り替える（設定の「使う GPU」の終わりの行・司令官の裁定 2026-12-29）。
+    /// <para>
+    /// <b>制御の口には出さない</b>＝<see cref="ControlHttpServer"/> はこの手を呼ばず、一覧にも載らない。
+    /// 走りは板の切り替えと同じ 1 本（待つ → 止める → 書く → 起こす）で、口から見えるのは
+    /// <c>switch</c> の頼み事（<c>target</c> は null＝行き先の板が無い）だけである。
+    /// </para>
+    /// </summary>
+    public async Task<ControlReply> SelectCpuFastAsync(int drainSeconds)
+    {
+        if (Tracker.Operation is { } running)
+        {
+            return Busy(running);
+        }
+
+        var state = Tracker.State;
+        var already = _host.RunsOnCpuFast;
+
+        if (state is ControlContract.StateSleeping or ControlContract.StateStopped)
+        {
+            if (!already)
+            {
+                await _host.ApplyCpuFastAsync().ConfigureAwait(false);
+                Tracker.SetSelected(null);
+            }
+
+            return ControlReply.Ok(new ControlAccepted(state, !already, null));
+        }
+
+        if (state != ControlContract.StateFailed && already)
+        {
+            return ControlReply.Ok(new ControlAccepted(state, false, null));
+        }
+
+        if (!Tracker.TryBegin(
+                ControlContract.KindSwitch, null, ControlContract.PhaseDraining, out var operation,
+                ControlContract.ByLauncherUi))
+        {
+            return Busy(operation);
+        }
+
+        LastRun = Task.Run(
+            () => RunSwitchAsync(_host.ApplyCpuFastAsync, null, "CPU で起動できませんでした。", drainSeconds),
+            CancellationToken.None);
         return ControlReply.Accepted(new ControlAccepted(ControlContract.StateSwitching, null, operation));
     }
 
@@ -285,7 +341,11 @@ public sealed class ControlCoordinator
 
     // ---- 走り ---------------------------------------------------------------
 
-    private async Task RunSwitchAsync(GpuEntry gpu, int drainSeconds)
+    /// <param name="apply">行き先を設定に書く手。</param>
+    /// <param name="selectedId">書いた後の「次に使う板」（CPU へ替える回は null）。</param>
+    /// <param name="startFailed">起こせず、理由も無かった回の 1 行。</param>
+    /// <param name="drainSeconds">走っている合成を待つ上限（秒）。</param>
+    private async Task RunSwitchAsync(Func<Task> apply, string? selectedId, string startFailed, int drainSeconds)
     {
         string? error = null;
         try
@@ -298,15 +358,15 @@ public sealed class ControlCoordinator
                 Tracker.SetPhase(ControlContract.PhaseStopping);
                 await _host.StopServerAsync().ConfigureAwait(false);
 
-                await _host.ApplySelectionAsync(gpu).ConfigureAwait(false);
-                Tracker.SetSelected(gpu.Id);
+                await apply().ConfigureAwait(false);
+                Tracker.SetSelected(selectedId);
 
                 Tracker.SetPhase(ControlContract.PhaseStarting);
                 var ok = await _host.StartServerAsync(CancellationToken.None).ConfigureAwait(false);
                 if (!ok)
                 {
                     // **前の GPU へは戻さない**（黙って戻ると、空けたつもりの GPU をまた掴む）。
-                    error = _server.FailureReason ?? "新しい GPU で起動できませんでした。";
+                    error = _server.FailureReason ?? startFailed;
                 }
             }
 
@@ -467,8 +527,9 @@ public sealed class ControlCoordinator
     /// <summary>
     /// 選んである GPU は<b>設定の 1 か所が正</b>（利用者がランチャの画面で選んでも、口で頼まれても同じ所）。
     /// 読むたびに写す＝画面で選び直された回も、次の問い合わせから合う。
+    /// 設定を適用した直後に画面へ配る回は、主窓が先に呼ぶ。
     /// </summary>
-    private void SyncSelected()
+    public void SyncSelected()
     {
         var uuid = _selectedUuid();
         Tracker.SetSelected(string.IsNullOrWhiteSpace(uuid) ? null : GpuCatalog.IdForUuid(uuid));

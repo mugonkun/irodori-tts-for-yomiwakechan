@@ -398,6 +398,21 @@ public sealed class AutomationIdsTests
     }
 
     /// <summary>
+    /// 「使う GPU」の終わりの行「CPU（高速）」（司令官の裁定 2026-12-29）。一覧の行の形の中で付ける id なので
+    /// 要素の属性ではなく <c>Setter</c> に綴る＝上の数え方には入らない。
+    /// </summary>
+    [Fact]
+    public void 使うGPUのCPU高速の行にidが在る()
+    {
+        var xaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Views", "SettingsView.xaml"));
+        var at = xaml.IndexOf("Value=\"SettingsGpuPickerCpuFastItem\"", StringComparison.Ordinal);
+        Assert.True(at > 0);
+        var trigger = xaml.LastIndexOf("<DataTrigger", at, StringComparison.Ordinal);
+        Assert.Contains("{Binding RunsOnCpuFast}", xaml[trigger..at], StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.AutomationId", xaml[trigger..at], StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// <b>退役させた id は本当に画面から消えているか</b>（段 C）＝
     /// 「消した」と帳面に書いておいて XAML に残っている、を止める錠である。
     /// </summary>

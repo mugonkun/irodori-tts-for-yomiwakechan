@@ -148,6 +148,9 @@ public sealed class StatusViewModel : ObservableObject
     /// </summary>
     public bool RunsOnCpu => RuntimeVariants.IsCpu(_running?.Variant ?? _desired?.Variant);
 
+    /// <summary>そのうち CPU（高速）か（走っている個体、無ければ設定）＝「使う GPU」の欄の「いまの行」。</summary>
+    public bool RunsOnCpuFast => RuntimeVariants.IsCpuFast(_running?.Variant ?? _desired?.Variant);
+
     /// <summary>GPU メモリのメーターを出すか（CPU で動かす回は、ずっと空の棒になるので出さない）。</summary>
     public bool GpuMeterVisible => !RunsOnCpu;
 
@@ -499,7 +502,8 @@ public sealed class StatusViewModel : ObservableObject
     public string StateText => _controlState switch
     {
         Services.Control.ControlContract.StateSuspending => BandText.Suspending,
-        Services.Control.ControlContract.StateSwitching => BandText.Switching,
+        Services.Control.ControlContract.StateSwitching =>
+            _switchingWithCpu ? BandText.SwitchingWithCpu : BandText.Switching,
         Services.Control.ControlContract.StateSleeping when State is ServerState.Stopped => BandText.Sleeping,
         Services.Control.ControlContract.StateLoading when State is ServerState.Stopped =>
             _resuming ? BandText.Resuming : BandText.Preparing,
@@ -814,7 +818,8 @@ public sealed class StatusViewModel : ObservableObject
             SmartAppControl: _smartAppControl,
             ControlState: _controlState,
             Resuming: _resuming,
-            AudioBroken: _audioBroken);
+            AudioBroken: _audioBroken,
+            SwitchingWithCpu: _switchingWithCpu);
 
         var next = BandText.For(State, Reason, context);
         if (!Equals(_band, next))
@@ -1053,6 +1058,7 @@ public sealed class StatusViewModel : ObservableObject
     // ---- 休止と再開（両対応版・司令官の裁定 2026-12-24） ----------------------
 
     private string? _controlState;
+    private bool _switchingWithCpu;
     private bool _sleepConfirmOpen;
     private bool _resuming;
     private bool _wakeHintVisible;
@@ -1121,11 +1127,19 @@ public sealed class StatusViewModel : ObservableObject
     /// 制御の口の状態（<c>sleeping</c>・<c>suspending</c>・<c>switching</c> …）を受ける。
     /// 帯はこれを子の状態より先に名乗る（<see cref="BandText.For"/>）。
     /// </summary>
-    public void ApplyControl(string? controlState)
+    /// <param name="controlState">口の状態。</param>
+    /// <param name="switchingToCpu">進んでいる切り替えの行き先が CPU か（帯が「GPU を…」と言わない）。</param>
+    public void ApplyControl(string? controlState, bool switchingToCpu = false)
     {
         if (_controlState == controlState)
         {
             return;
+        }
+
+        if (controlState == Services.Control.ControlContract.StateSwitching)
+        {
+            // 途中で設定が書き換わるので、始まりの姿で決めて、終わるまで動かさない。
+            _switchingWithCpu = switchingToCpu || RunsOnCpu;
         }
 
         // 休止中から読み込みへ移った回＝再開。使えるようになるか、止まる・落ちるまで続く。

@@ -689,6 +689,35 @@ public sealed class CpuFastTests : IDisposable
         Assert.Equal("板", settings.GpuName);
     }
 
+    [Theory]
+    [InlineData("rocm-gfx1151")]
+    [InlineData("cu130")]
+    [InlineData("cpu")]
+    [InlineData(Fast)]
+    public void 使うGPUの欄からCPU高速へ替えると既定を敷き_板の綴りを1つも残さない(string from)
+    {
+        var settings = new LauncherSettings
+        {
+            Variant = from, WarmupOnStart = true, PrecomputeOnStart = true, Precision = "FP32", GpuUuid = "GPU-1", GpuName = "板",
+        };
+        WindowControlHost.ApplyCpuFast(settings);
+        Assert.Equal(Fast, settings.Variant);
+        Assert.Null(settings.GpuUuid);
+        Assert.Null(settings.GpuName);
+        Assert.True(settings.VariantChosenByUser);
+        if (from != Fast)
+        {
+            Assert.False(settings.WarmupOnStart);
+            Assert.Null(settings.PrecomputeOnStart);
+            Assert.Null(settings.Precision);
+        }
+
+        // そこから板へ戻る。
+        WindowControlHost.ApplySelection(settings, Board("nvidia", "cu130"), static _ => true);
+        Assert.Equal("cu130", settings.Variant);
+        Assert.Equal("GPU-1", settings.GpuUuid);
+    }
+
     [Fact]
     public void 同じ一式の中の選び直しと_一式の無い板では動かし方も既定も動かさない()
     {

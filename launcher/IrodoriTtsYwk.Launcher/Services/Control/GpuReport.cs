@@ -26,7 +26,7 @@ public static partial class GpuReport
         ArgumentNullException.ThrowIfNull(logLines);
         var text = new StringBuilder();
         text.Append("irodori-TTS ").Append(version).Append(" 結果\n");
-        text.Append("GPU: ").Append(entry?.Name ?? "（不明）");
+        text.Append("GPU: ").Append(entry?.Name ?? (Contracts.RuntimeVariants.IsCpu(variant) ? "（使いません）" : "（不明）"));
         var arch = entry?.Arch?.Split(':')[0];
         if (!string.IsNullOrWhiteSpace(arch))
         {

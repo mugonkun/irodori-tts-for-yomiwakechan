@@ -138,6 +138,30 @@ public sealed class WindowControlHost : IControlHost
         settings.GpuName = gpu.Name;
     }
 
+    public bool RunsOnCpuFast => _model.Status.RunsOnCpuFast;
+
+    public Task ApplyCpuFastAsync() =>
+        _dispatcher.InvokeAsync(() =>
+        {
+            ApplyCpuFast(AppServices.Settings);
+            AppServices.SaveSettings();
+            _model.ReapplySettings();
+            _model.AppendLog("動かし方を「" + BandText.VariantName(RuntimeVariants.CpuFast) + "」にしました。");
+        }).Task;
+
+    /// <summary>
+    /// 動かし方を CPU（高速）にして、その既定を敷く（<b>窓も檔も触らない</b>）。GPU の覚えは残さない
+    /// ＝板の綴りはどこにも書かない。利用者が自分で選んだ印も付ける（はじめの準備が GPU へ決め直さない）。
+    /// </summary>
+    public static void ApplyCpuFast(LauncherSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        Settings.SettingsDefaults.ApplyVariant(settings, RuntimeVariants.CpuFast);
+        settings.VariantChosenByUser = true;
+        settings.GpuUuid = null;
+        settings.GpuName = null;
+    }
+
     public async Task QuiesceAsync(CancellationToken cancellationToken)
     {
         if (AppServices.Server.ProcessId is null || AppServices.Server.BaseAddress is not Uri baseAddress)

@@ -705,6 +705,76 @@ public sealed class CpuFastModelTests : IDisposable
         Assert.True(main.Try.QualityEnabled);
     }
 
+    /// <summary>「使う GPU」の終わりの行の材料＝<c>CanOfferCpuFast</c> と、一式・声のデータの在否（実物の檔で見る）。</summary>
+    [Fact]
+    public void 使うGPUの行は出せる回だけで_一式か声のデータが欠ければ準備から()
+    {
+        var settings = new LauncherSettings { Variant = "cu130" };
+        WriteV5Ledger([1, 2, 3]);
+        File.WriteAllText(_paths.LedgerPath(RuntimeVariants.LedgerName(Fast)), "{}");
+        Assert.Null(CpuFastPick.From(_paths, settings)); // 実行ファイルが無い
+
+        PlaceExe();
+        Assert.Equal(new CpuFastPick(NeedsAcquisition: true, Selected: false), CpuFastPick.From(_paths, settings));
+        PlaceRuntime();
+        Assert.True(CpuFastPick.From(_paths, settings)!.NeedsAcquisition); // 声のデータがまだ
+        PlaceModel([1, 2, 3]);
+        settings.Variant = Fast;
+        Assert.Equal(new CpuFastPick(NeedsAcquisition: false, Selected: true), CpuFastPick.From(_paths, settings));
+
+        var old = new AppPaths(
+            _paths.InstallDir, _paths.AppDir, _paths.RuntimeRoot, _paths.DataDir, developerMode: true)
+        {
+            HasAvx2 = false,
+        };
+        Assert.Null(CpuFastPick.From(old, settings));
+    }
+
+    /// <summary>
+    /// 欄から進んだ取得（設定を書き換えて はじめの準備を開く）＝板の在る機体でも、検分の後に GPU へ決め直されず、
+    /// 最後まで通って、板の綴りを書かない。
+    /// </summary>
+    [Fact]
+    public async Task 使うGPUの欄から開いたはじめの準備はCPU高速のまま通り_板を書かない()
+    {
+        MakeWizardTree();
+        foreach (var name in new[] { "runtime-cu130", "runtime-cu126", "runtime-cpu" })
+        {
+            File.WriteAllText(_paths.LedgerPath(name), "{}");
+        }
+
+        var settings = new LauncherSettings
+        {
+            Variant = "cu130", Port = 18197, FirstRunCompleted = true, VariantChosenByUser = false, GpuUuid = "GPU-1", GpuName = "RTX",
+        };
+        var server = new FakeServer { Ok = true };
+        var main = NewMain(settings, server);
+        WindowControlHost.ApplyCpuFast(settings);
+        main.ReapplySettings();
+
+        var wizard = main.CreateFirstRun(openedForAcquisition: true);
+        wizard.Preselect(Fast, null);
+        wizard.DriverProbeAsync = _ => Task.FromResult(new DriverProbe("610.88", 1, true));
+        wizard.GpuEntriesAsync = _ => Task.FromResult<IReadOnlyList<GpuEntry>>(
+        [
+            new GpuEntry(
+                "gpu-a", "NVIDIA GeForce RTX 3090", "nvidia", "cuda", 24L << 30, SharedMemory: false, Usable: true,
+                Verified: true, Reason: null, ReasonCode: null, Current: false, Selected: false, DriverVersion: "610.88",
+                Arch: null) { Uuid = "GPU-1", Variant = "cu130" },
+        ]);
+        await wizard.RefreshDriverAsync();
+        Assert.Equal(Fast, wizard.Variant);
+
+        wizard.Accepted = true;
+        await wizard.NextAsync();
+        await wizard.NextAsync();
+        Assert.True(wizard.Step is FirstRunStep.Done, wizard.Step + "：" + wizard.Message);
+        Assert.Equal(Fast, settings.Variant);
+        Assert.Null(settings.GpuUuid);
+        Assert.Null(settings.GpuName);
+        Assert.Equal("cpu", server.Request!.Environment[ServerEnvironment.ModelDevice]);
+    }
+
     /// <summary>注文を覚えるだけの繋ぎ（何も起こさない）。</summary>
     private sealed class FakeServer : IServerProcess
     {

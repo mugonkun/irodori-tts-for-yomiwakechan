@@ -122,6 +122,7 @@ public enum BandActionKind
 /// 標識で見分けられない。有効／評価中の機体に限り
 /// 「<c>DLL load failed</c>」を含む 1 行も畳む（<see cref="SmartAppControlNotice.Blocked"/>）。
 /// </param>
+/// <param name="SwitchingWithCpu">進んでいる切り替えの元か行き先が CPU か（「GPU を切り替えています」と言わない）。</param>
 public sealed record BandContext(
     bool RuntimeLoaded = false,
     bool UserStopped = false,
@@ -140,7 +141,8 @@ public sealed record BandContext(
     SmartAppControlState SmartAppControl = SmartAppControlState.Off,
     string? ControlState = null,
     bool Resuming = false,
-    bool AudioBroken = false);
+    bool AudioBroken = false,
+    bool SwitchingWithCpu = false);
 
 /// <summary>帯の 1 行（丸・ひとこと・理由 1 行・1 手）。</summary>
 /// <param name="Severity">丸の色。</param>
@@ -256,6 +258,9 @@ public static class BandText
 
     /// <summary>GPU を切り替えている間。</summary>
     public const string Switching = "GPU を切り替えています…";
+
+    /// <summary>同じく、行き先か元が CPU の回（GPU どうしの切り替えではない）。</summary>
+    public const string SwitchingWithCpu = "動かし方を切り替えています…";
 
     /// <summary>準備の読み上げで出た音が、音ではなかった回の名乗り。</summary>
     public const string AudioBrokenHeadline = "この GPU では、声を正しく作れていません。";
@@ -439,7 +444,8 @@ public static class BandText
 
             case Services.Control.ControlContract.StateSwitching:
                 return new BandLine(
-                    BandSeverity.Neutral, WithSeconds(Switching, facts.ElapsedSeconds), null, null,
+                    BandSeverity.Neutral,
+                    WithSeconds(facts.SwitchingWithCpu ? SwitchingWithCpu : Switching, facts.ElapsedSeconds), null, null,
                     BandActionKind.None);
 
             // 再開を押した直後＝子をまだ起こしていない数秒（GPU を数えている間）。ここが無いと、

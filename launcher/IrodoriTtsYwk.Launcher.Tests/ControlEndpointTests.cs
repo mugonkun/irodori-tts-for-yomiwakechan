@@ -102,6 +102,11 @@ public sealed class ControlEndpointTests
         public async Task<bool> StartServerAsync(CancellationToken cancellationToken)
         {
             tracker.NoteLocalStart(SelectedUuid is null ? null : GpuCatalog.IdForUuid(SelectedUuid));
+            if (RunsOnCpuFast)
+            {
+                tracker.NoteGpu(null, runsOnCpu: true);
+            }
+
             server.Move(ServerState.Starting);
 
             // **記すのは起こし始めた後**＝試験はこの 1 行を合図に「起こしている最中」の姿を読む
@@ -140,6 +145,17 @@ public sealed class ControlEndpointTests
         {
             Calls.Enqueue("select:" + gpu.Id);
             SelectedUuid = gpu.Uuid;
+            RunsOnCpuFast = false;
+            return Task.CompletedTask;
+        }
+
+        public bool RunsOnCpuFast { get; set; }
+
+        public Task ApplyCpuFastAsync()
+        {
+            Calls.Enqueue("cpu-fast");
+            SelectedUuid = null;
+            RunsOnCpuFast = true;
             return Task.CompletedTask;
         }
 
@@ -495,6 +511,144 @@ public sealed class ControlEndpointTests
         Assert.Equal("stopped", snapshot.State);
         Assert.Equal("launcher_ui", snapshot.ChangedBy);
         Assert.Null(snapshot.Gpu.Current);
+    }
+
+    // ---- 「使う GPU」の欄の「CPU（高速）」（画面だけの行・司令官の裁定 2026-12-29） ----
+
+    [Fact]
+    public async Task CPU高速の行は一覧にもselectにも出ない()
+    {
+        var rig = new Rig().Running();
+        async Task NotListed()
+        {
+            var reply = await rig.Send("GET", "/ywk/gpus");
+            var gpus = Json(reply).GetProperty("gpus");
+            Assert.Equal(3, gpus.GetArrayLength());
+            Assert.DoesNotContain("cpu", gpus.GetRawText(), StringComparison.OrdinalIgnoreCase);
+            Assert.All(await rig.Coordinator.EntriesAsync(false, CancellationToken.None), static g => Assert.Contains(g.Vendor, new[] { "nvidia", "amd" }));
+        }
+
+        await NotListed();
+        rig.Host.Calls.Clear();
+        foreach (var id in new[] { IrodoriTtsYwk.Launcher.ViewModels.GpuPickRow.CpuFastId, "cpu-fast", "cpu", "CPU（高速）" })
+        {
+            var reply = await rig.Send("POST", "/ywk/gpu/select", "{\"id\":\"" + id + "\"}");
+            Assert.Equal(400, reply.Status);
+            Assert.Equal("ywk_gpu_unknown", Code(reply));
+        }
+
+        Assert.DoesNotContain("cpu-fast", rig.Host.Calls);
+        Assert.Equal("ready", rig.Coordinator.Snapshot().State);
+
+        await rig.Coordinator.SelectCpuFastAsync(0);
+        await rig.Coordinator.LastRun;
+        await NotListed();
+    }
+
+    [Fact]
+    public async Task 画面からCPU高速へ替えると板と同じ順で進み_controlのcurrentはnull()
+    {
+        var rig = new Rig().Running();
+        rig.Host.StartGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = await rig.Coordinator.SelectCpuFastAsync(0);
+        Assert.Equal(202, reply.Status);
+
+        var during = Json(await rig.Send("GET", "/ywk/control"));
+        Assert.Equal("switching", during.GetProperty("state").GetString());
+        Assert.Equal("switch", during.GetProperty("operation").GetProperty("kind").GetString());
+        Assert.Equal(JsonValueKind.Null, during.GetProperty("operation").GetProperty("target").ValueKind);
+
+        // 進んでいる間の重ねは、画面からも口からも断る。
+        Assert.Equal("ywk_control_busy", Code(await rig.Coordinator.SelectCpuFastAsync(0)));
+        Assert.Equal(
+            "ywk_control_busy",
+            Code(await rig.Send("POST", "/ywk/gpu/select", "{\"id\":\"" + GpuCatalog.IdForUuid(Radeon) + "\"}")));
+
+        rig.Host.StartGate.SetResult();
+        await rig.Coordinator.LastRun;
+        Assert.Equal(["quiesce", "stop", "cpu-fast", "start:"], rig.Host.Calls);
+
+        var after = Json(await rig.Send("GET", "/ywk/control"));
+        Assert.Equal("ready", after.GetProperty("state").GetString());
+        Assert.Equal("launcher_ui", after.GetProperty("changed_by").GetString());
+        Assert.Equal("done", after.GetProperty("last_operation").GetProperty("result").GetString());
+        Assert.Equal(JsonValueKind.Null, after.GetProperty("gpu").GetProperty("current").ValueKind);
+        Assert.Equal(JsonValueKind.Null, after.GetProperty("gpu").GetProperty("selected").ValueKind);
+        Assert.DoesNotContain("cpu", after.GetRawText(), StringComparison.OrdinalIgnoreCase);
+
+        // もうそれで動いている回は何もしない。
+        rig.Host.Calls.Clear();
+        var again = Assert.IsType<ControlAccepted>((await rig.Coordinator.SelectCpuFastAsync(0)).Body);
+        Assert.False(again.Changed);
+        Assert.Empty(rig.Host.Calls);
+
+        // 板へ戻る＝今までの口の路のまま。
+        await rig.Send("POST", "/ywk/gpu/select", "{\"id\":\"" + GpuCatalog.IdForUuid(Rtx) + "\",\"drain_seconds\":0}");
+        await rig.Coordinator.LastRun;
+        Assert.Equal(GpuCatalog.IdForUuid(Rtx), rig.Coordinator.Snapshot().Gpu.Current);
+    }
+
+    [Fact]
+    public async Task 休止中のCPU高速は起こさずに書き換えるだけ()
+    {
+        var rig = new Rig().Running();
+        await rig.Send("POST", "/ywk/sleep");
+        await rig.Coordinator.LastRun;
+        rig.Host.Calls.Clear();
+
+        var accepted = Assert.IsType<ControlAccepted>((await rig.Coordinator.SelectCpuFastAsync(5)).Body);
+        Assert.True(accepted.Changed);
+        Assert.Null(accepted.Operation);
+        Assert.Equal(["cpu-fast"], rig.Host.Calls);
+        Assert.Equal("sleeping", rig.Coordinator.Snapshot().State);
+        Assert.Null(rig.Coordinator.Snapshot().Gpu.Selected);
+    }
+
+    [Fact]
+    public async Task 設定の適用でCPU高速からGPUへ替えた回は_使うGPUの欄がすぐ付いていく()
+    {
+        var rig = new Rig().Running();
+        await rig.Send("POST", "/ywk/sleep");
+        await rig.Coordinator.LastRun;
+        await rig.Coordinator.SelectCpuFastAsync(5);
+
+        var vm = new IrodoriTtsYwk.Launcher.ViewModels.GpuPickerViewModel();
+        vm.Attach(
+            rig.Coordinator.EntriesAsync, static _ => Task.FromResult<string?>(null),
+            static () => new IrodoriTtsYwk.Launcher.ViewModels.CpuFastPick(NeedsAcquisition: false, Selected: false));
+        await vm.RefreshAsync();
+        var tracker = rig.Coordinator.Tracker;
+        vm.ApplyControl(tracker.State, tracker.CurrentGpu, tracker.SelectedGpu, runsOnCpu: true, runsOnCpuFast: true);
+        Assert.True(vm.Selected!.RunsOnCpuFast);
+
+        // 設定 › 詳細 の〔適用〕が書いた板＝口の状態は動かない。主窓は、写してから配る。
+        rig.Host.SelectedUuid = Rtx;
+        rig.Coordinator.SyncSelected();
+        Assert.Equal(GpuCatalog.IdForUuid(Rtx), tracker.SelectedGpu);
+        vm.ApplyControl(tracker.State, tracker.CurrentGpu, tracker.SelectedGpu);
+        Assert.Equal(GpuCatalog.IdForUuid(Rtx), vm.Selected!.Id);
+
+        vm.Selected = vm.Rows[^1];
+        Assert.True(vm.CanSwitch);
+    }
+
+    [Fact]
+    public async Task CPU高速で起こせなかった回は黙って前のGPUへ戻さず_もう一度頼める()
+    {
+        var rig = new Rig().Running();
+        rig.Host.StartSucceeds = false;
+        await rig.Coordinator.SelectCpuFastAsync(0);
+        await rig.Coordinator.LastRun;
+        var failed = rig.Coordinator.Snapshot();
+        Assert.Equal("failed", failed.State);
+        Assert.Equal("failed", failed.LastOperation!.Result);
+        Assert.Null(failed.Gpu.Current);
+        Assert.Equal(GpuCatalog.IdForUuid(Rtx), failed.Gpu.Previous);
+
+        rig.Host.StartSucceeds = true;
+        Assert.Equal(202, (await rig.Coordinator.SelectCpuFastAsync(0)).Status);
+        await rig.Coordinator.LastRun;
+        Assert.Equal("ready", rig.Coordinator.Snapshot().State);
     }
 
     // ---- 休止と復帰 ---------------------------------------------------------

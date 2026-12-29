@@ -369,7 +369,7 @@ public sealed class GpuPickerTests
         Assert.True(vm.ReportVisible);
 
         // 元の板を選んで〔切り替える〕で戻せる。
-        vm.Selected = vm.Rows.Single(r => r.Entry.Name == "A");
+        vm.Selected = vm.Rows.Single(r => r.Name == "A");
         Assert.True(vm.CanSwitch);
     }
 
@@ -389,11 +389,11 @@ public sealed class GpuPickerTests
         Assert.False(vm.SelectedIsExperimental);
         Assert.False(vm.ReportVisible);
 
-        vm.Selected = vm.Rows.Single(r => r.Entry.Name == "RTX 3090");
+        vm.Selected = vm.Rows.Single(r => r.Name == "RTX 3090");
         Assert.Equal(UiStrings.GpuPickerAcquireNote, vm.SelectedNote);
         Assert.False(vm.SelectedIsExperimental);
 
-        vm.Selected = vm.Rows.Single(r => r.Entry.Name == "RX 7900 XT");
+        vm.Selected = vm.Rows.Single(r => r.Name == "RX 7900 XT");
         Assert.True(vm.SelectedIsExperimental);
         Assert.True(vm.ReportVisible);
         Assert.Contains("動作を確認できていません", vm.SelectedNote, StringComparison.Ordinal);
@@ -420,7 +420,7 @@ public sealed class GpuPickerTests
         Assert.Equal("id-Radeon 8060S", vm.Selected!.Id);
         Assert.False(vm.CanSwitch); // いまの板を選んでいる間は押せない
 
-        vm.Selected = vm.Rows.Single(r => r.Entry.Name == "RTX 3090");
+        vm.Selected = vm.Rows.Single(r => r.Name == "RTX 3090");
         Assert.Empty(switched);
         Assert.True(vm.CanSwitch);
         Assert.Equal(UiStrings.GpuPickerSwitchButton, vm.SwitchText);
@@ -430,7 +430,7 @@ public sealed class GpuPickerTests
         Assert.Equal("切り替えています", vm.Message);
 
         // 使えない板は並ぶが、選べない。
-        var old = vm.Rows.Single(r => r.Entry.Name == "古い板");
+        var old = vm.Rows.Single(r => r.Name == "古い板");
         Assert.False(old.Selectable);
         vm.Selected = old;
         Assert.False(vm.CanSwitch);
@@ -441,7 +441,7 @@ public sealed class GpuPickerTests
     {
         var vm = Picker([Board("A", 8 * GiB, current: true), Board("B", 12 * GiB)], []);
         await vm.RefreshAsync();
-        vm.Selected = vm.Rows.Single(r => r.Entry.Name == "B");
+        vm.Selected = vm.Rows.Single(r => r.Name == "B");
         Assert.True(vm.CanSwitch);
 
         vm.ApplyControl(ControlContract.StateSwitching, null, "id-B");
@@ -454,7 +454,7 @@ public sealed class GpuPickerTests
         Assert.Equal(UiStrings.GpuPickerSwitched, vm.Message);
         Assert.Equal("いま使っている GPU：B", vm.CurrentText);
         Assert.False(vm.CanSwitch);
-        vm.Selected = vm.Rows.Single(r => r.Entry.Name == "A");
+        vm.Selected = vm.Rows.Single(r => r.Name == "A");
         Assert.True(vm.CanSwitch);
     }
 
@@ -469,7 +469,7 @@ public sealed class GpuPickerTests
         await vm.RefreshAsync();
 
         Assert.True(vm.HasChoice);
-        vm.Selected = vm.Rows.Single(r => r.Entry.Name == "RTX 3090");
+        vm.Selected = vm.Rows.Single(r => r.Name == "RTX 3090");
         Assert.True(vm.Selected.NeedsAcquisition);
         Assert.True(vm.CanSwitch);
         Assert.Equal(UiStrings.GpuPickerAcquireButton, vm.SwitchText);
@@ -482,6 +482,291 @@ public sealed class GpuPickerTests
         await vm.RefreshAsync();
         vm.ApplyControl(ControlContract.StateSleeping, null, "id-B");
         Assert.Equal("いま使っている GPU：B", vm.CurrentText);
+    }
+
+    // ---- 終わりの行「CPU（高速）」（司令官の裁定 2026-12-29「足してください」） ----------------
+
+    private static GpuPickerViewModel PickerWithCpu(
+        IReadOnlyList<GpuEntry> entries, Func<CpuFastPick?> cpuFast, List<GpuPickRow>? switched = null)
+    {
+        var vm = new GpuPickerViewModel();
+        vm.Attach(
+            (_, _) => Task.FromResult(entries),
+            row =>
+            {
+                switched?.Add(row);
+                return Task.FromResult<string?>(null);
+            },
+            cpuFast);
+        return vm;
+    }
+
+    private static readonly CpuFastPick Ready = new(NeedsAcquisition: false, Selected: false);
+
+    [Fact]
+    public async Task CPU高速は出せる回だけ終わりに1行()
+    {
+        CpuFastPick? pick = Ready;
+        var vm = PickerWithCpu(
+            [Board("A", 8 * GiB, current: true), Board("古い板", 4 * GiB, usable: false, reasonCode: ControlContract.GpuUnsupportedGeneration)],
+            () => pick);
+        await vm.RefreshAsync();
+        Assert.Equal(["A", "古い板", "CPU（高速）"], vm.Rows.Select(static r => r.Name));
+        var cpu = vm.Rows[^1];
+        Assert.True(cpu is { RunsOnCpuFast: true, Entry: null, Selectable: true, NeedsAcquisition: false });
+        Assert.Equal("CPU（高速）　— GPU は使いません", cpu.Label);
+        Assert.DoesNotContain(vm.Rows.SkipLast(1), static r => r.RunsOnCpuFast);
+
+        // 出せなくなったら消える。
+        pick = null;
+        await vm.RefreshAsync();
+        Assert.Equal(["A", "古い板"], vm.Rows.Select(static r => r.Name));
+        Assert.False(vm.HasChoice);
+    }
+
+    [Fact]
+    public async Task 板が1枚の人もCPU高速が出せるなら選ぶ欄が出て_選んだだけでは切り替えない()
+    {
+        var switched = new List<GpuPickRow>();
+        var vm = PickerWithCpu([Board("A", 8 * GiB, current: true)], static () => Ready, switched);
+        await vm.RefreshAsync();
+        Assert.True(vm.HasChoice);
+        Assert.True(vm.HasList);
+        Assert.Equal("A", vm.Selected!.Name);
+        Assert.False(vm.CanSwitch);
+
+        vm.Selected = vm.Rows[^1];
+        Assert.Empty(switched);
+        Assert.True(vm.CanSwitch);
+        Assert.Equal(UiStrings.GpuPickerSwitchButton, vm.SwitchText);
+        Assert.Equal(UiStrings.GpuPickerCpuNote, vm.SelectedNote);
+        Assert.False(vm.SelectedIsExperimental);
+
+        await vm.SwitchCommand.ExecuteAsync();
+        Assert.True(Assert.Single(switched).RunsOnCpuFast);
+
+        // 進んでいる間は、板と同じく触れない・押せない。
+        vm.ApplyControl(ControlContract.StateSwitching, "id-A", "id-A", null, switchingToCpuFast: true);
+        Assert.False(vm.CanPick);
+        Assert.False(vm.CanSwitch);
+    }
+
+    [Fact]
+    public async Task 板が無い機体では_CPU高速で動いていない間だけ選ぶ欄を出す()
+    {
+        var vm = PickerWithCpu([], static () => Ready);
+        await vm.RefreshAsync();
+        vm.ApplyControl(ControlContract.StateReady, null, null, runsOnCpu: true); // 従来の CPU
+        Assert.True(vm.HasList);
+        Assert.True(vm.CanSwitch);
+        Assert.Equal(UiStrings.GpuPickerOnCpu, vm.CurrentText);
+
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        vm.ApplyControl(ControlContract.StateReady, null, null, runsOnCpu: true, runsOnCpuFast: true);
+        Assert.False(vm.HasList);
+        Assert.False(vm.CanSwitch);
+        Assert.Contains(nameof(vm.HasList), raised);
+    }
+
+    [Fact]
+    public async Task 一式か声のデータが無い回は準備から()
+    {
+        var pick = new CpuFastPick(NeedsAcquisition: true, Selected: false);
+        var switched = new List<GpuPickRow>();
+        var vm = PickerWithCpu([Board("A", 8 * GiB)], () => pick, switched);
+        await vm.RefreshAsync();
+        vm.ApplyControl(ControlContract.StateReady, "id-A", "id-A");
+        vm.Selected = vm.Rows[^1];
+        Assert.Contains("取得が要ります", vm.Selected.Label, StringComparison.Ordinal);
+        Assert.Equal(UiStrings.GpuPickerAcquireButton, vm.SwitchText);
+        Assert.Contains(UiStrings.GpuPickerAcquireNote, vm.SelectedNote, StringComparison.Ordinal);
+        await vm.SwitchCommand.ExecuteAsync();
+        Assert.True(Assert.Single(switched).NeedsAcquisition);
+
+        // 準備の途中で閉じた回＝設定はもう CPU（高速）だが、同じ釦でやり直せる。
+        pick = new CpuFastPick(NeedsAcquisition: true, Selected: true);
+        await vm.RefreshAsync();
+        vm.ApplyControl(ControlContract.StateStopped, null, null, runsOnCpu: true, runsOnCpuFast: true);
+        Assert.True(vm.Selected!.RunsOnCpuFast);
+        Assert.True(vm.CanSwitch);
+
+        // 準備が済めば、いまの行＝押せない。
+        pick = new CpuFastPick(NeedsAcquisition: false, Selected: true);
+        await vm.RefreshAsync();
+        Assert.False(vm.CanSwitch);
+    }
+
+    [Fact]
+    public async Task CPU高速で動いている回はその行が選ばれていて_板へ戻れる()
+    {
+        // 開いた時から CPU（高速）。
+        var vm = PickerWithCpu(
+            [Board("A", 8 * GiB), Board("B", 12 * GiB)], static () => new CpuFastPick(false, Selected: true));
+        await vm.RefreshAsync();
+        Assert.True(vm.Selected!.RunsOnCpuFast);
+        Assert.Equal(UiStrings.GpuPickerOnCpu, vm.CurrentText);
+        Assert.False(vm.CanSwitch);
+        vm.ApplyControl(ControlContract.StateReady, null, null, runsOnCpu: true, runsOnCpuFast: true);
+        Assert.Equal(UiStrings.GpuPickerOnCpu, vm.CurrentText);
+        Assert.False(vm.CanSwitch);
+
+        vm.Selected = vm.Rows.Single(static r => r.Name == "B");
+        Assert.True(vm.CanSwitch);
+        vm.ApplyControl(ControlContract.StateSwitching, null, "id-B", "id-B", runsOnCpu: true, runsOnCpuFast: true);
+        Assert.Equal("切り替え中　CPU（高速） → B", vm.CurrentText);
+        vm.ApplyControl(ControlContract.StateReady, "id-B", "id-B");
+        Assert.Equal("いま使っている GPU：B", vm.CurrentText);
+        Assert.Equal(UiStrings.GpuPickerSwitched, vm.Message);
+        Assert.Equal("B", vm.Selected!.Name);
+        Assert.False(vm.CanSwitch);
+    }
+
+    [Fact]
+    public async Task CPU高速への切り替えの間と後の字()
+    {
+        var vm = PickerWithCpu([Board("A", 8 * GiB, current: true)], static () => Ready);
+        await vm.RefreshAsync();
+        vm.Selected = vm.Rows[^1];
+
+        // 口の「次に使う板」はまだ A＝行き先を A と取り違えない。
+        vm.ApplyControl(ControlContract.StateSwitching, "id-A", "id-A", null, switchingToCpuFast: true);
+        Assert.Equal("切り替え中　A → CPU（高速）", vm.CurrentText);
+        vm.ApplyControl(
+            ControlContract.StateSwitching, null, null, null, runsOnCpu: true, runsOnCpuFast: true, switchingToCpuFast: true);
+        Assert.Equal("切り替え中　A → CPU（高速）", vm.CurrentText);
+        vm.ApplyControl(ControlContract.StateReady, null, null, runsOnCpu: true, runsOnCpuFast: true);
+        Assert.Equal(UiStrings.GpuPickerOnCpu, vm.CurrentText);
+        Assert.Equal(UiStrings.GpuPickerSwitched, vm.Message);
+        Assert.True(vm.Selected!.RunsOnCpuFast);
+        Assert.False(vm.CanSwitch);
+
+        // CPU から板へ移れなかった回＝戻り先は「前の GPU」ではない。
+        vm.Selected = vm.Rows[0];
+        vm.ApplyControl(ControlContract.StateSwitching, null, "id-A", "id-A");
+        vm.ApplyControl(ControlContract.StateFailed, null, "id-A");
+        Assert.Equal(UiStrings.GpuPickerSwitchFailedFromCpu, vm.Message);
+        vm.Selected = vm.Rows[^1];
+        Assert.True(vm.CanSwitch);
+    }
+
+    [Fact]
+    public async Task ほかの画面から替えた回も_いまの行が選ばれる()
+    {
+        var vm = PickerWithCpu([Board("A", 8 * GiB, current: true), Board("B", 12 * GiB)], static () => Ready);
+        await vm.RefreshAsync();
+        vm.ApplyControl(ControlContract.StateLoading, null, null, runsOnCpu: true, runsOnCpuFast: true);
+        Assert.True(vm.Selected!.RunsOnCpuFast);
+        vm.ApplyControl(ControlContract.StateReady, "id-A", "id-A");
+        Assert.Equal("A", vm.Selected!.Name);
+
+        // 利用者が選んである別の行は動かさない。
+        vm.Selected = vm.Rows.Single(static r => r.Name == "B");
+        vm.ApplyControl(ControlContract.StateReady, null, null, runsOnCpu: true, runsOnCpuFast: true);
+        Assert.Equal("B", vm.Selected!.Name);
+    }
+
+    [Fact]
+    public async Task はじめの調べが届かなかった回にCPU高速を勝手に選ばない()
+    {
+        // 起動した直後の調べが時間切れ＝板は Windows の一覧だけで載る（id も違い、選べない）。
+        IReadOnlyList<GpuEntry> entries =
+            [Board("RTX 3090", 24 * GiB, usable: false, reasonCode: ControlContract.GpuProbeFailed) with { Id = "adapter-1" }];
+        var vm = new GpuPickerViewModel();
+        vm.Attach((_, _) => Task.FromResult(entries), static _ => Task.FromResult<string?>(null), static () => Ready);
+        await vm.RefreshAsync();
+        Assert.Null(vm.Selected);
+        Assert.False(vm.CanSwitch);
+        Assert.True(vm.HasList); // CPU（高速）へは、自分で選べば移れる
+
+        // 使えるようになって数え直した＝いまの板が選ばれている。
+        entries = [Board("RTX 3090", 24 * GiB, current: true)];
+        vm.ApplyControl(ControlContract.StateReady, "id-RTX 3090", "id-RTX 3090");
+        await vm.RefreshAsync(refresh: true);
+        Assert.Equal("RTX 3090", vm.Selected!.Name);
+        Assert.False(vm.CanSwitch);
+
+        // 利用者が自分で選んだ CPU（高速）は、数え直しても残る。
+        vm.Selected = vm.Rows[^1];
+        await vm.RefreshAsync(refresh: true);
+        Assert.True(vm.Selected!.RunsOnCpuFast);
+    }
+
+    [Fact]
+    public async Task 板が1枚も見えない回に仮に選んだCPU高速は_板が見えたら引きずらない()
+    {
+        IReadOnlyList<GpuEntry> entries = [];
+        var vm = new GpuPickerViewModel();
+        vm.Attach((_, _) => Task.FromResult(entries), static _ => Task.FromResult<string?>(null), static () => Ready);
+        await vm.RefreshAsync();
+        Assert.True(vm.Selected!.RunsOnCpuFast);
+
+        entries = [Board("A", 8 * GiB, current: true)];
+        await vm.RefreshAsync(refresh: true);
+        Assert.Equal("A", vm.Selected!.Name);
+        Assert.False(vm.CanSwitch);
+    }
+
+    [Theory]
+    [InlineData(ControlContract.StateStopped)]
+    [InlineData(ControlContract.StateSleeping)]
+    [InlineData(ControlContract.StateLoading)]
+    [InlineData(ControlContract.StateWarming)]
+    [InlineData(ControlContract.StateReady)]
+    public async Task CPU高速から離れたら_板が判らなくてもCPUの行をいまの行と言わない(string state)
+    {
+        var vm = PickerWithCpu([Board("A", 8 * GiB)], static () => Ready);
+        await vm.RefreshAsync();
+        vm.ApplyControl(ControlContract.StateStopped, null, null, runsOnCpu: true, runsOnCpuFast: true);
+        Assert.True(vm.Selected!.RunsOnCpuFast);
+        Assert.False(vm.CanSwitch);
+
+        // 設定 › 詳細 で GPU へ替えた。どの板で動くかは、まだ（起こした後も）判らない。
+        vm.ApplyControl(state, null, null);
+        Assert.Null(vm.Selected); // 選んでいない CPU の行を、押せる形で残さない
+        Assert.False(vm.CanSwitch);
+
+        vm.Selected = vm.Rows[^1];
+        Assert.True(vm.CanSwitch); // CPU（高速）へ戻れる
+
+        // 「次に使う板」が判る回は、その板が選ばれる。
+        vm.ApplyControl(ControlContract.StateStopped, null, null, runsOnCpu: true, runsOnCpuFast: true);
+        vm.ApplyControl(state, null, "id-A");
+        Assert.Equal("A", vm.Selected!.Name);
+        Assert.False(vm.CanSwitch);
+    }
+
+    [Fact]
+    public void 切り替えの間の帯は_CPUが絡む回にGPUの切り替えと言わない()
+    {
+        static StatusViewModel Vm(string variant)
+        {
+            var vm = new StatusViewModel(static () => Task.CompletedTask, static () => Task.CompletedTask);
+            vm.ApplySettings(new LauncherSettings { Variant = variant });
+            return vm;
+        }
+
+        var toCpu = Vm("cu130");
+        Assert.False(toCpu.RunsOnCpuFast);
+        toCpu.ApplyControl(ControlContract.StateSwitching, switchingToCpu: true);
+        Assert.StartsWith(BandText.SwitchingWithCpu, toCpu.StateText, StringComparison.Ordinal);
+        Assert.Contains(BandText.SwitchingWithCpu.TrimEnd('…'), toCpu.BandStateText, StringComparison.Ordinal);
+
+        var fromCpu = Vm(RuntimeVariants.CpuFast);
+        Assert.True(fromCpu.RunsOnCpuFast);
+        fromCpu.ApplyControl(ControlContract.StateSwitching);
+        Assert.Equal(BandText.SwitchingWithCpu, fromCpu.StateText);
+
+        var gpus = Vm("cu130");
+        gpus.ApplyControl(ControlContract.StateSwitching);
+        Assert.Equal(BandText.Switching, gpus.StateText);
+    }
+
+    [Fact]
+    public void CPU高速を選んで結果を写すと_GPUは使わないと書く()
+    {
+        Assert.Contains("GPU: （使いません）", GpuReport.Short("v2.2.0", null, RuntimeVariants.CpuFast, null, []), StringComparison.Ordinal);
+        Assert.Contains("GPU: （不明）", GpuReport.Short("v2.2.0", null, "cu130", null, []), StringComparison.Ordinal);
     }
 
     [Fact]

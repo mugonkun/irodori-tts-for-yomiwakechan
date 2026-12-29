@@ -167,6 +167,24 @@ public static class UiStrings
     /// <summary>部品を取得すれば使える板の添え書き。</summary>
     public const string GpuPickerNeedsAcquisitionSuffix = "　— はじめに、動かすための一式の取得が要ります";
 
+    /// <summary>終わりの行「CPU（高速）」の添え書き（司令官の裁定 2026-12-29）。</summary>
+    public const string GpuPickerCpuSuffix = "　— GPU は使いません";
+
+    /// <summary>その行を選んでいる間の 1 行（押す前に言う）。</summary>
+    public const string GpuPickerCpuNote =
+        "GPU を使わずに、CPU で読み上げます。切り替えの間、この声での読み上げは止まります。";
+
+    /// <summary>もう CPU（高速）で動かしていた回。</summary>
+    public const string GpuPickerCpuAlready = "もう、CPU（高速）で動かしています。";
+
+    /// <summary>一覧を出した後で、アプリに入っているはずのファイルが無くなっていた回。</summary>
+    public const string GpuPickerCpuUnavailable =
+        "CPU（高速）は、いまは使えません。このアプリを入れ直してから、お試しください。";
+
+    /// <summary>CPU（高速）から GPU へ切り替えられなかった回（戻り先は GPU ではない）。</summary>
+    public const string GpuPickerSwitchFailedFromCpu =
+        "切り替えられませんでした。理由は上の帯に出ています。「CPU（高速）」を選んで「切り替える」を押すと戻せます。";
+
     public const string GpuPickerDriverTooOldFormat =
         "グラフィックスドライバが古いため、この GPU には切り替えられません"
         + "（いまの版 {0}・{1} 以上が必要です）。ドライバを更新してからお試しください。";

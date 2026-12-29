@@ -204,9 +204,13 @@ public partial class MainWindow : Window
         _model.Status.SleepAction = RequestSleepAsync;
         _model.Status.ApplyControl(tracker.State);
 
-        // 設定の「使う GPU」＝一覧も切り替えも、制御の口と同じ 1 本を通る。
-        _model.GpuPicker.Attach(coordinator.EntriesAsync, SwitchGpuAsync);
+        // 設定の「使う GPU」＝一覧も切り替えも、制御の口と同じ 1 本を通る。終わりの「CPU（高速）」の行だけは
+        // この窓が足す＝口の一覧には載らない。
+        _model.GpuPicker.Attach(
+            coordinator.EntriesAsync, SwitchGpuAsync,
+            static () => CpuFastPick.From(AppServices.Paths, AppServices.Settings));
         _model.GpuPicker.ReportAction = CopyGpuReport;
+        _model.Settings.Applied += OnSettingsApplied;
         _ = RefreshGpuPickerAsync(refresh: false);
 
         if (!server.TryStart(Services.Control.ControlContract.DefaultPort, out _))
@@ -239,10 +243,8 @@ public partial class MainWindow : Window
             }
 
             var state = control.Tracker.State;
-            _model.Status.ApplyControl(state);
-            _model.GpuPicker.ApplyControl(
-                state, control.Tracker.CurrentGpu, control.Tracker.SelectedGpu, control.Tracker.Operation?.Target,
-                _model.Status.RunsOnCpu);
+            _model.Status.ApplyControl(state, SwitchingToCpuFast(control.Tracker.Operation));
+            SyncGpuPicker(control.Tracker, state);
 
             // 切り替えが済んだ・落ちた回は、一覧の印（いまの板）を読み直す（数え直しはしない）。
             if (_lastControlState == Services.Control.ControlContract.StateSwitching && state != _lastControlState)
@@ -266,7 +268,7 @@ public partial class MainWindow : Window
             else if (state == Services.Control.ControlContract.StateReady
                      && _lastControlState != state
                      && !_model.Status.RunsOnCpu
-                     && !_model.GpuPicker.Rows.Any(static r => r.Entry.Current))
+                     && !_model.GpuPicker.Rows.Any(static r => r.Entry is { Current: true }))
             {
                 // 使えるようになったのに、一覧に「いま使っている板」が居ない＝はじめの準備が済んだ直後など、
                 // 一式が入る前に数えた一覧のまま（入れた形の通しで見つけた）。1 度だけ数え直す。
@@ -293,6 +295,32 @@ public partial class MainWindow : Window
 
             _lastControlState = state;
         });
+
+    /// <summary>行き先の板の無い切り替え＝CPU（高速）へ向かっている。</summary>
+    private static bool SwitchingToCpuFast(Services.Control.ControlOperation? operation) =>
+        operation is { Kind: Services.Control.ControlContract.KindSwitch, Target: null };
+
+    /// <summary>「使う GPU」の欄に、いまの状態を配る。</summary>
+    private void SyncGpuPicker(Services.Control.ControlStateTracker tracker, string state)
+    {
+        var operation = tracker.Operation;
+        _model.GpuPicker.ApplyControl(
+            state, tracker.CurrentGpu, tracker.SelectedGpu, operation?.Target,
+            _model.Status.RunsOnCpu, _model.Status.RunsOnCpuFast, SwitchingToCpuFast(operation));
+    }
+
+    /// <summary>
+    /// 設定 › 詳細 で〔適用〕した＝止まっている・休止の間は口の状態が動かないので、ここで「使う GPU」の欄へ配る
+    /// （配らないと、CPU（高速）から GPU へ替えた後も「いまの行」が CPU のまま残る）。
+    /// </summary>
+    private void OnSettingsApplied(object? sender, EventArgs e)
+    {
+        if (AppServices.Control is { } control)
+        {
+            control.SyncSelected();
+            SyncGpuPicker(control.Tracker, control.Tracker.State);
+        }
+    }
 
     /// <summary>〔休止する〕＝制御の口と同じ 1 本を、出所を「ランチャの画面」にして頼む。</summary>
     private System.Threading.Tasks.Task RequestSleepAsync()
@@ -353,8 +381,10 @@ public partial class MainWindow : Window
     private string? CopyGpuReport()
     {
         var picker = _model.GpuPicker;
-        var entry = picker.Selected?.Entry
-                    ?? picker.Rows.Select(static r => r.Entry).FirstOrDefault(static e => e.Current);
+        var entry = picker.Selected is { RunsOnCpuFast: true }
+            ? null
+            : picker.Selected?.Entry
+                    ?? picker.Rows.Select(static r => r.Entry).FirstOrDefault(static e => e is { Current: true });
         var snapshot = AppServices.Control?.Snapshot();
         var text = Services.Control.GpuReport.Short(
             AppVersion.Display, entry, AppServices.Settings.Variant, snapshot, _model.Status.FullLogLines);
@@ -385,31 +415,73 @@ public partial class MainWindow : Window
             return null;
         }
 
-        var name = row.Entry.Name;
+        // **板ではない行を先に分ける**＝この先の「板を選ぶ」路には、CPU の行の鍵を 1 度も渡さない。
+        if (row.Entry is not { } entry)
+        {
+            return await SwitchToCpuFastAsync(control, row).ConfigureAwait(true);
+        }
+
         if (row.NeedsAcquisition)
         {
-            return await AcquireForGpuAsync(row).ConfigureAwait(true);
+            return await AcquireForGpuAsync(entry).ConfigureAwait(true);
         }
 
         var reply = await control
             .SelectAsync(
-                row.Id, ScreenDrainSeconds, Services.Control.ControlContract.ByLauncherUi,
+                entry.Id, ScreenDrainSeconds, Services.Control.ControlContract.ByLauncherUi,
                 System.Threading.CancellationToken.None)
             .ConfigureAwait(true);
+        return DescribeSwitch(
+            control, reply, entry.Name, "GPU を切り替えます（" + entry.Name + "）。", UiStrings.GpuPickerAlready);
+    }
 
+    /// <summary>
+    /// 「CPU（高速）」の行の〔切り替える〕（司令官の裁定 2026-12-29）。流れは板と同じ＝一式と声のデータが在れば
+    /// 止めて・書いて・起こす。まだ無ければ、設定を書き換えて はじめの準備を開く。
+    /// </summary>
+    private async System.Threading.Tasks.Task<string?> SwitchToCpuFastAsync(
+        Services.Control.ControlCoordinator control, GpuPickRow row)
+    {
+        // 在否は**押した時に**見直す（一覧は前に読んだ物）。
+        if (CpuFastPick.From(AppServices.Paths, AppServices.Settings) is not { } pick)
+        {
+            return UiStrings.GpuPickerCpuUnavailable;
+        }
+
+        if (pick.NeedsAcquisition)
+        {
+            return control.Tracker.Operation is not null
+                ? UiStrings.GpuPickerBusy
+                : await StopAndAcquireAsync(
+                    row.Name, RuntimeVariants.CpuFast, null, Services.Control.WindowControlHost.ApplyCpuFast)
+                    .ConfigureAwait(true);
+        }
+
+        var reply = await control.SelectCpuFastAsync(ScreenDrainSeconds).ConfigureAwait(true);
+        return DescribeSwitch(
+            control, reply, row.Name, "「" + row.Name + "」へ切り替えます。", UiStrings.GpuPickerCpuAlready);
+    }
+
+    /// <summary>頼んだ切り替えの答えを、画面に出す 1 行にする。</summary>
+    private string? DescribeSwitch(
+        Services.Control.ControlCoordinator control, Services.Control.ControlReply reply, string name,
+        string startedLog, string already)
+    {
         switch (reply.Body)
         {
             case Services.Control.ControlAccepted { Operation: not null }:
                 // 欄の下には何も足さない（帯と、欄の上の「切り替え中　A → B」が同じ事を言っている＝
                 // Astra の 4 回目の検分）。済んだら「切り替えました。」が出る。
-                _model.AppendLog("GPU を切り替えます（" + name + "）。");
+                _model.AppendLog(startedLog);
                 return null;
 
             case Services.Control.ControlAccepted { Changed: true }:
+                // 起こさずに書き換えただけの回は口の状態が動かない＝「いま」の 1 行をここで描き直す。
+                SyncGpuPicker(control.Tracker, control.Tracker.State);
                 return string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerSavedFormat, name);
 
             case Services.Control.ControlAccepted:
-                return UiStrings.GpuPickerAlready;
+                return already;
 
             case Services.Control.ControlErrorResponse { Error.Code: Services.Control.ControlContract.ErrorBusy }:
                 return UiStrings.GpuPickerBusy;
@@ -423,11 +495,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>動かすための一式がまだ無い板へ切り替える＝設定を書き換えて、取得を開く。</summary>
-    private async System.Threading.Tasks.Task<string?> AcquireForGpuAsync(GpuPickRow row)
+    private async System.Threading.Tasks.Task<string?> AcquireForGpuAsync(Services.Control.GpuEntry entry)
     {
-        var entry = row.Entry;
         var paths = AppServices.Paths;
-        var settings = AppServices.Settings;
 
         string variant;
         string? driverVersion = null;
@@ -474,27 +544,50 @@ public partial class MainWindow : Window
             variant = entry.Variant ?? RadeonGenerations.ForArch(entry.Arch)?.Variant ?? RuntimeVariants.RocmGfx1151;
         }
 
+        return await StopAndAcquireAsync(entry.Name, variant, driverVersion, settings =>
+        {
+            Services.Settings.SettingsDefaults.ApplyVariant(settings, variant);
+            settings.VariantChosenByUser = true;
+            settings.GpuUuid = uuid;
+            settings.GpuName = entry.Name;
+        }).ConfigureAwait(true);
+    }
+
+    /// <summary>止めて、行き先を設定に書いて、はじめの準備（取得）を開く＝板と CPU（高速）で同じ 1 本。</summary>
+    private async System.Threading.Tasks.Task<string?> StopAndAcquireAsync(
+        string name, string variant, string? driverVersion, Action<LauncherSettings> apply)
+    {
         // いまの読み上げを止める（画面から止めた扱い＝取得が済めば、はじめの準備が起こす）。
         await _model.StopServerAsync().ConfigureAwait(true);
 
-        Services.Settings.SettingsDefaults.ApplyVariant(settings, variant);
-        settings.VariantChosenByUser = true;
-        settings.GpuUuid = uuid;
-        settings.GpuName = entry.Name;
+        apply(AppServices.Settings);
         AppServices.SaveSettings();
         _model.ReapplySettings();
 
         _acquiringForGpu = true;
-        var line = string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerAcquiringFormat, entry.Name);
+        var line = string.Format(CultureInfo.InvariantCulture, UiStrings.GpuPickerAcquiringFormat, name);
         _model.AppendLog(line);
 
         // その場では開かない（釦の手の途中で ShowDialog を回さない）。
         _ = Dispatcher.BeginInvoke(() =>
         {
             ShowFirstRun(line, variant, driverVersion);
-            _ = RefreshGpuPickerAsync(refresh: true);
+            _ = RefreshAfterAcquireAsync();
         });
         return line;
+    }
+
+    /// <summary>
+    /// はじめの準備を閉じた後＝一覧を数え直し、「いま」の 1 行を描き直す
+    /// （準備の途中で閉じた回は口の状態が動かないので、ここで配る）。
+    /// </summary>
+    private async System.Threading.Tasks.Task RefreshAfterAcquireAsync()
+    {
+        await RefreshGpuPickerAsync(refresh: true).ConfigureAwait(true);
+        if (AppServices.Control is { } control)
+        {
+            SyncGpuPicker(control.Tracker, control.Tracker.State);
+        }
     }
 
     private void OnSleepClick(object sender, RoutedEventArgs e) => _model.Status.OpenSleepConfirm();
@@ -566,6 +659,7 @@ public partial class MainWindow : Window
         AppServices.Server.StatusSampled -= OnStatusSampled;
         _model.Status.PropertyChanged -= OnStatusPropertyChanged;
         _model.WizardRequested -= OnWizardRequested;
+        _model.Settings.Applied -= OnSettingsApplied;
         _player.Dispose();
         _updater.Dispose();
         base.OnClosing(e);

@@ -4,23 +4,75 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using IrodoriTtsYwk.Launcher.Contracts;
 using IrodoriTtsYwk.Launcher.Mvvm;
 using IrodoriTtsYwk.Launcher.Services.Control;
+using IrodoriTtsYwk.Launcher.Services.Models;
 
 namespace IrodoriTtsYwk.Launcher.ViewModels;
 
 /// <summary>一覧の 1 行（設定の「使う GPU」）。</summary>
-/// <param name="Entry">契約 ⑽ 10-3 の 1 枚。</param>
+/// <param name="Entry">契約 ⑽ 10-3 の 1 枚。<b>null＝「CPU（高速）」の行</b>（板ではない・画面だけの行）。</param>
 /// <param name="Label">画面の 1 行（名前・メモリ・添え書き）。</param>
 /// <param name="Selectable">選べるか（使える板・部品を取得すれば使える板）。</param>
-public sealed record GpuPickRow(GpuEntry Entry, string Label, bool Selectable)
+/// <param name="NeedsAcquisition">部品（実行系）を取得してからでないと動かせない行。</param>
+public sealed record GpuPickRow(GpuEntry? Entry, string Label, bool Selectable, bool NeedsAcquisition)
 {
-    public string Id => Entry.Id;
+    /// <summary>
+    /// 「CPU（高速）」の行の鍵。<b>この一覧の中で行を見分けるだけ</b>に使う＝板の id ではないので、
+    /// 制御の口にも設定にも渡さない（渡す側は <see cref="RunsOnCpuFast"/> を先に見る）。
+    /// </summary>
+    public const string CpuFastId = "row:" + RuntimeVariants.CpuFast;
 
-    /// <summary>部品（実行系）を取得してからでないと動かせない板。</summary>
-    public bool NeedsAcquisition => GpuPickerViewModel.NeedsAcquisition(Entry);
+    public static GpuPickRow ForGpu(GpuEntry entry) => new(
+        entry,
+        GpuPickerViewModel.LabelFor(entry),
+        entry.Usable || GpuPickerViewModel.NeedsAcquisition(entry),
+        GpuPickerViewModel.NeedsAcquisition(entry));
+
+    public static GpuPickRow ForCpuFast(CpuFastPick pick)
+    {
+        ArgumentNullException.ThrowIfNull(pick);
+        return new(
+            null,
+            CpuFastName + (pick.NeedsAcquisition
+                ? UiStrings.GpuPickerNeedsAcquisitionSuffix
+                : UiStrings.GpuPickerCpuSuffix),
+            Selectable: true,
+            pick.NeedsAcquisition);
+    }
+
+    private static string CpuFastName => BandText.VariantName(RuntimeVariants.CpuFast);
+
+    /// <summary>「CPU（高速）」の行か＝板ではなく、動かし方を選ぶ行。</summary>
+    public bool RunsOnCpuFast => Entry is null;
+
+    public string Id => Entry?.Id ?? CpuFastId;
+
+    /// <summary>1 行の中で名乗る名前（板の名前・「CPU（高速）」）。</summary>
+    public string Name => Entry?.Name ?? CpuFastName;
 
     public override string ToString() => Label;
+}
+
+/// <summary>
+/// 「使う GPU」の欄の終わりに足す「CPU（高速）」の材料（司令官の裁定 2026-12-29）。
+/// </summary>
+/// <param name="NeedsAcquisition">一式か声のデータがまだ無い（＝はじめの準備から）。</param>
+/// <param name="Selected">いまの設定が CPU（高速）か。</param>
+public sealed record CpuFastPick(bool NeedsAcquisition, bool Selected)
+{
+    /// <summary>出してよい回だけ返す（<see cref="AppPaths.CanOfferCpuFast"/>）。null＝行を出さない。</summary>
+    public static CpuFastPick? From(AppPaths paths, LauncherSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(settings);
+        return paths.CanOfferCpuFast()
+            ? new CpuFastPick(
+                !AcquisitionCheck.Check(paths, RuntimeVariants.CpuFast).Ready,
+                RuntimeVariants.IsCpuFast(settings.Variant))
+            : null;
+    }
 }
 
 /// <summary>
@@ -34,11 +86,16 @@ public sealed record GpuPickRow(GpuEntry Entry, string Label, bool Selectable)
 /// 一覧と切り替えは<b>制御の口と同じ 1 本</b>を通る（<see cref="ControlCoordinator"/>）＝
 /// 読み分けちゃん2 から頼まれた切り替えと、ここで押した切り替えは、同じ路・同じ状態である。
 /// </para>
+/// <para>
+/// <b>終わりの 1 行だけは板ではない</b>＝「CPU（高速）」（司令官の裁定 2026-12-29「足してください」）。
+/// <b>この欄だけの行</b>で、制御の口の一覧（<c>GET /ywk/gpus</c>）にも選ぶ口にも出ない。
+/// </para>
 /// </summary>
 public sealed class GpuPickerViewModel : ObservableObject
 {
     private Func<bool, CancellationToken, Task<IReadOnlyList<GpuEntry>>>? _list;
     private Func<GpuPickRow, Task<string?>>? _switch;
+    private Func<CpuFastPick?>? _cpuFast;
 
     private GpuPickRow? _selected;
     private string _currentText = UiStrings.GpuPickerUnknown;
@@ -72,11 +129,16 @@ public sealed class GpuPickerViewModel : ObservableObject
         }
     }
 
-    /// <summary>主窓が差す 2 つの手（一覧・切り替え）。差さるまでは何も出さない。</summary>
+    /// <summary>主窓が差す手（板の一覧・切り替え）。差さるまでは何も出さない。</summary>
+    /// <param name="list">板の一覧（制御の口と同じ物）。</param>
+    /// <param name="switchTo">〔切り替える〕の手。返りは画面に出す 1 行。</param>
+    /// <param name="cpuFast">「CPU（高速）」の行の材料（一覧を読むたびに見る・null を返す回は行を出さない）。</param>
     public void Attach(
         Func<bool, CancellationToken, Task<IReadOnlyList<GpuEntry>>> list,
-        Func<GpuPickRow, Task<string?>> switchTo)
+        Func<GpuPickRow, Task<string?>> switchTo,
+        Func<CpuFastPick?>? cpuFast = null)
     {
+        _cpuFast = cpuFast;
         _list = list ?? throw new ArgumentNullException(nameof(list));
         _switch = switchTo ?? throw new ArgumentNullException(nameof(switchTo));
     }
@@ -95,11 +157,15 @@ public sealed class GpuPickerViewModel : ObservableObject
         {
             if (SetProperty(ref _selected, value))
             {
+                _cpuFastPresumed = false;
                 RaiseSwitch();
                 RaiseSelectedNote();
             }
         }
     }
+
+    /// <summary>選んである「CPU（高速）」は、板が 1 枚も見えないので仮に選んだ物か（利用者が選んだのではない）。</summary>
+    private bool _cpuFastPresumed;
 
     private bool _runsOnCpu;
 
@@ -120,15 +186,18 @@ public sealed class GpuPickerViewModel : ObservableObject
         private set => SetProperty(ref _message, value);
     }
 
-    /// <summary>選ぶ欄を出すか＝選べる板が 2 枚以上（1 枚だけの人には名前だけ）。</summary>
+    /// <summary>選ぶ欄を出すか＝選べる行が 2 つ以上（板 1 枚だけで CPU（高速）も出せない人には名前だけ）。</summary>
     public bool HasChoice =>
-        Rows.Count(static r => r.Selectable) >= 2 || SelectedBoardMissing || CanLeaveCpu;
+        Rows.Count(static r => r.Selectable) >= 2 || SelectedBoardMissing || CanLeaveCpu || CanMoveToCpuFast;
 
     /// <summary>
     /// CPU で動かしていて、選べる板が在る＝1 枚だけでも、その板へ戻る釦を出す
     /// （無いと、戻る路が 設定 › 詳細 の「動かし方」しか残らない）。
     /// </summary>
-    private bool CanLeaveCpu => _runsOnCpu && Rows.Any(static r => r.Selectable);
+    private bool CanLeaveCpu => _runsOnCpu && Rows.Any(static r => r is { Selectable: true, RunsOnCpuFast: false });
+
+    /// <summary>選べる板が 1 枚も無くても、CPU（高速）へ移れる（もうそれで動いている回は、選ぶ物が無い）。</summary>
+    private bool CanMoveToCpuFast => Rows.Any(r => r.RunsOnCpuFast && CanSwitchTo(r));
 
     /// <summary>
     /// 選んである板が一覧に居ない（外した・差し替えた）＝選べる板が 1 枚でも、選ぶ欄と釦を出す
@@ -140,15 +209,21 @@ public sealed class GpuPickerViewModel : ObservableObject
         && Rows.All(r => r.Id != _selectedIdFromControl);
 
     /// <summary>一覧に在る（選べない物も含む）板の数が 2 枚以上か＝使えない板の理由を見せる値打ちが在る。</summary>
-    public bool HasList => Rows.Count >= 2 || SelectedBoardMissing || CanLeaveCpu;
+    public bool HasList => Rows.Count >= 2 || SelectedBoardMissing || CanLeaveCpu || CanMoveToCpuFast;
 
     /// <summary>〔切り替える〕を押せるか＝選べる行を選んでいて、いまの板と違い、ほかの操作が進んでいない。</summary>
     public bool CanSwitch =>
         _switch is not null
         && !_busy
         && _selected is { Selectable: true } row
-        && row.Id != _currentId
+        && CanSwitchTo(row)
         && _controlState is not (ControlContract.StateSwitching or ControlContract.StateSuspending);
+
+    /// <summary>
+    /// いまの行と違うか。<b>取得が要る行は、いまの行でも押せる</b>＝CPU（高速）へ替えてから
+    /// はじめの準備を閉じた人が、同じ釦でやり直せる（板は一式が入ると id が変わるので、もともと押せた）。
+    /// </summary>
+    private bool CanSwitchTo(GpuPickRow row) => row.Id != _currentId || row.NeedsAcquisition;
 
     /// <summary>選ぶ欄を触れるか＝切り替えの最中・休止へ向かう間・押した直後は触れない。</summary>
     public bool CanPick =>
@@ -158,7 +233,7 @@ public sealed class GpuPickerViewModel : ObservableObject
     public void NoteSwitched() => Message = UiStrings.GpuPickerSwitched;
 
     /// <summary>試作の板（使えるが、実機で確かめていない世代）を選んでいるか。</summary>
-    public bool SelectedIsExperimental => _selected is { Entry: var e } && IsExperimental(e);
+    public bool SelectedIsExperimental => _selected is { Entry: { } e } && IsExperimental(e);
 
     /// <summary>〔結果の知らせ方〕を出すか＝試作の板を選んでいる間と、切り替えられなかった後。</summary>
     public bool ReportVisible => ReportAction is not null && (SelectedIsExperimental || _switchFailed);
@@ -183,10 +258,15 @@ public sealed class GpuPickerViewModel : ObservableObject
                 lines.Add(UiStrings.GpuPickerMissingNote);
             }
 
-            if (IsExperimental(row.Entry))
+            if (row.RunsOnCpuFast)
+            {
+                lines.Add(UiStrings.GpuPickerCpuNote);
+            }
+
+            if (row.Entry is { } entry && IsExperimental(entry))
             {
                 lines.Add(UiStrings.GpuPickerExperimentalNote);
-                if (IsLegacy(row.Entry))
+                if (IsLegacy(entry))
                 {
                     lines.Add(UiStrings.GpuPickerLegacyNote);
                 }
@@ -290,16 +370,41 @@ public sealed class GpuPickerViewModel : ObservableObject
             return;
         }
 
-        var keep = _selected?.Id;
+        // 仮に選んだ CPU（高速）は引き継がない＝板が見えた回に、利用者が選んだ物と取り違えない。
+        var keep = _cpuFastPresumed ? null : _selected?.Id;
         Rows.Clear();
         foreach (var entry in entries)
         {
-            Rows.Add(new GpuPickRow(entry, LabelFor(entry), entry.Usable || NeedsAcquisition(entry)));
+            Rows.Add(GpuPickRow.ForGpu(entry));
+        }
+
+        // CPU（高速）は**いつも終わりに 1 行**（板の並びには混ぜない）。
+        var cpuFast = _cpuFast?.Invoke();
+        if (cpuFast is not null)
+        {
+            Rows.Add(GpuPickRow.ForCpuFast(cpuFast));
         }
 
         _currentId = entries.FirstOrDefault(static e => e.Current)?.Id ?? _currentId;
-        var wanted = keep ?? entries.FirstOrDefault(static e => e.Selected)?.Id ?? _currentId;
-        _selected = Rows.FirstOrDefault(r => r.Id == wanted) ?? Rows.FirstOrDefault(static r => r.Selectable);
+        if (cpuFast is { Selected: true } && _currentId is null && _controlState is null)
+        {
+            // 開いた直後で、口の状態がまだ 1 度も届いていない回＝設定の動かし方を名乗る。
+            _currentId = GpuPickRow.CpuFastId;
+            _runsOnCpu = true;
+        }
+
+        var wanted = keep
+            ?? (cpuFast is { Selected: true } ? GpuPickRow.CpuFastId : null)
+            ?? entries.FirstOrDefault(static e => e.Selected)?.Id
+            ?? _currentId;
+        var found = Rows.FirstOrDefault(r => r.Id == wanted)
+                    ?? Rows.FirstOrDefault(static r => r is { Selectable: true, RunsOnCpuFast: false });
+
+        // **GPU の人に CPU（高速）を勝手に選ばない**＝調べが時間切れの回は、選べる行がこれしか残らない。
+        // 仮に選ぶのは、設定がもう CPU（高速）の回と、板が 1 枚も無い回だけ。
+        var presumed = found is null && cpuFast is not null && (cpuFast.Selected || entries.Count == 0);
+        _selected = presumed ? Rows[^1] : found;
+        _cpuFastPresumed = presumed;
         RaisePropertyChanged(nameof(Selected));
         RaisePropertyChanged(nameof(SelectedBoardMissing));
         RaisePropertyChanged(nameof(HasChoice));
@@ -315,22 +420,24 @@ public sealed class GpuPickerViewModel : ObservableObject
     /// <param name="selectedId">次に使う板。</param>
     /// <param name="targetId">進んでいる切り替えの行き先（切り替えの最中だけ）。</param>
     /// <param name="runsOnCpu">CPU で動かしているか＝どの板も「いま使っている」と言わない（前の板の覚えも消す）。</param>
+    /// <param name="runsOnCpuFast">そのうち CPU（高速）か＝終わりの行を「いまの行」にする（従来の CPU には行が無い）。</param>
+    /// <param name="switchingToCpuFast">進んでいる切り替えの行き先が CPU（高速）か（板ではないので行き先の id が無い）。</param>
     public void ApplyControl(
-        string? controlState, string? currentId, string? selectedId, string? targetId = null, bool runsOnCpu = false)
+        string? controlState, string? currentId, string? selectedId, string? targetId = null, bool runsOnCpu = false,
+        bool runsOnCpuFast = false, bool switchingToCpuFast = false)
     {
+        var before = _currentId;
         if (_runsOnCpu != runsOnCpu)
         {
             _runsOnCpu = runsOnCpu;
-            RaisePropertyChanged(nameof(HasChoice));
-            RaisePropertyChanged(nameof(HasList));
+            RaiseHasChoice();
         }
 
         if (_selectedIdFromControl != selectedId)
         {
             _selectedIdFromControl = selectedId;
             RaisePropertyChanged(nameof(SelectedBoardMissing));
-            RaisePropertyChanged(nameof(HasChoice));
-            RaisePropertyChanged(nameof(HasList));
+            RaiseHasChoice();
             RaiseSelectedNote();
         }
 
@@ -343,7 +450,7 @@ public sealed class GpuPickerViewModel : ObservableObject
         {
             // **途中の板を「いま使っている」と言わない**（Astra の 3 回目の検分 2）＝元の板と行き先を覚える。
             _fromId = _currentId;
-            _toId = targetId ?? selectedId;
+            _toId = switchingToCpuFast ? GpuPickRow.CpuFastId : targetId ?? selectedId;
             _switchFailed = false;
         }
 
@@ -351,7 +458,9 @@ public sealed class GpuPickerViewModel : ObservableObject
         if (leaving)
         {
             _switchFailed = controlState == ControlContract.StateFailed;
-            Message = _switchFailed ? UiStrings.GpuPickerSwitchFailed : UiStrings.GpuPickerSwitched;
+            Message = !_switchFailed ? UiStrings.GpuPickerSwitched
+                : _fromId == GpuPickRow.CpuFastId ? UiStrings.GpuPickerSwitchFailedFromCpu
+                : UiStrings.GpuPickerSwitchFailed;
         }
         else if (controlState is ControlContract.StateReady or ControlContract.StateWarming
                  or ControlContract.StateLoading)
@@ -371,7 +480,7 @@ public sealed class GpuPickerViewModel : ObservableObject
         _controlState = controlState;
         if (runsOnCpu)
         {
-            _currentId = null;
+            _currentId = runsOnCpuFast ? GpuPickRow.CpuFastId : null;
         }
         else if (currentId is not null)
         {
@@ -381,11 +490,47 @@ public sealed class GpuPickerViewModel : ObservableObject
                  or ControlContract.StateFailed)
         {
             // 載っていない間は「次に使う板」を名乗る。
-            _currentId = selectedId ?? _currentId;
+            _currentId = selectedId ?? (_currentId == GpuPickRow.CpuFastId ? null : _currentId);
+        }
+        else if (_currentId == GpuPickRow.CpuFastId)
+        {
+            // GPU で動かしているのに板が判らない回（調べの時間切れ）も、CPU（高速）を「いまの行」に残さない。
+            _currentId = selectedId;
+        }
+
+        if (_currentId != before)
+        {
+            FollowCpuFast(before);
+            RaiseHasChoice();
         }
 
         RepaintCurrent();
         RaiseSwitch();
+    }
+
+    /// <summary>
+    /// CPU（高速）になった・CPU（高速）から離れた回は、選んである行も付いていく
+    /// （設定 › 詳細 や はじめの準備から替えた回にも、いまの行が選ばれているように）。
+    /// 利用者がほかの行を選んである回は動かさない。板どうしの切り替えは今までどおり。
+    /// GPU へ替えたのに行き先の板が判らない回は、選びを空にする＝選んでいない CPU の行を押せる形で残さない。
+    /// </summary>
+    private void FollowCpuFast(string? before)
+    {
+        if (before != GpuPickRow.CpuFastId && _currentId != GpuPickRow.CpuFastId)
+        {
+            return;
+        }
+
+        if (before is not null && _selected is not null && _selected.Id != before)
+        {
+            return;
+        }
+
+        var row = Rows.FirstOrDefault(r => r.Id == _currentId);
+        if (row is not null || !_runsOnCpu)
+        {
+            Selected = row;
+        }
     }
 
     private async Task SwitchAsync()
@@ -409,7 +554,7 @@ public sealed class GpuPickerViewModel : ObservableObject
     }
 
     private string NameOf(string? id) =>
-        Rows.FirstOrDefault(r => r.Id == id)?.Entry.Name ?? UiStrings.GpuPickerNoBoard;
+        Rows.FirstOrDefault(r => r.Id == id)?.Name ?? UiStrings.GpuPickerNoBoard;
 
     private void RepaintCurrent()
     {
@@ -435,10 +580,16 @@ public sealed class GpuPickerViewModel : ObservableObject
         // 「なし」と言う（外付けを外した回の画面で見つけた＝v2.1.0 は「（まだ調べていません）」と出た）。
         var idle = _controlState is ControlContract.StateFailed or ControlContract.StateStopped
             or ControlContract.StateSleeping;
-        CurrentText = row is null
+        CurrentText = row?.Entry is not { } board
             ? _runsOnCpu ? UiStrings.GpuPickerOnCpu : (idle && Rows.Count > 0 ? UiStrings.GpuPickerNone : UiStrings.GpuPickerUnknown)
             : string.Format(
-                System.Globalization.CultureInfo.InvariantCulture, UiStrings.GpuPickerCurrentFormat, row.Entry.Name);
+                System.Globalization.CultureInfo.InvariantCulture, UiStrings.GpuPickerCurrentFormat, board.Name);
+    }
+
+    private void RaiseHasChoice()
+    {
+        RaisePropertyChanged(nameof(HasChoice));
+        RaisePropertyChanged(nameof(HasList));
     }
 
     private void RaiseSwitch()
