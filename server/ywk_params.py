@@ -128,6 +128,25 @@ def model_family(variant: str | None) -> str:
     return FAMILY_V5 if name == VARIANT_CPU_FAST else FAMILY_V4
 
 
+def variant_label(variant: str | None) -> str | None:
+    """The name of the way of running, as the app's own screen says it.
+
+    For the 本体, which tells its user "this setting is not used while you run on
+    …" and should use the word the user saw when choosing (2026-12-30).  ``None``
+    for a name this table does not know: better no name than a wrong one.
+    """
+    name = str(variant or DEFAULT_VARIANT).strip().lower()
+    if name == VARIANT_CPU_FAST:
+        return "CPU（高速）"
+    if name == "cpu":
+        return "CPU"
+    if name.startswith("rocm"):
+        return "Radeon（ROCm）"
+    if name.startswith("cu"):
+        return "RTX（CUDA）"
+    return None
+
+
 def model_info(variant: str | None) -> dict[str, str]:
     """The ``model`` object of ``GET /ywk/status`` and ``GET /params``."""
     family = model_family(variant)

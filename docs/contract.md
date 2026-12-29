@@ -1063,6 +1063,9 @@ Content-Type: application/json
   - **入っていない物**＝配布版の版（`version`）・話者の録音・辞書・使う GPU の個体。
   - **欄が無い＝古い版**（v2.2.0 以前）。
   - **読み上げ側が起き直したら読み直す**（切り替え・休止からの復帰の後。`family` の決まり 4 と同じ）。
+- **`variant_label`**（文字列・v2.2.1）＝**いまの動かし方の、利用者に見せる名**＝`"CPU（高速）"`・`"RTX（CUDA）"`・`"Radeon（ROCm）"`・`"CPU"`。
+  配布版の画面と同じ語なので、本体は「いまは『…』で動いているので、この設定は使われません。」のような文にそのまま差せる。
+  **判定には使わない**（効くかは `effective`・系統は `family`）。知らない動かし方では欄ごと無い。欄が無い版は、名を言わない。
 - **`render`**（v2.2.1）＝同じことを人が読むための欄。**鍵には使わない**。v5＝`decoder`・`precision`・`weights`・`caption_voice`／
   v4＝`variant`・`precision`・`codec_precision`・`caption_voice`。**`caption_voice`** は `"fixed"`（固定が入）か `"per_request"`（文ごと）。
   `"fixed"` は設定の話で、その回が固定した声だったかは `X-Ywk-Voice-Fixed` で判る。

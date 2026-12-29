@@ -2806,6 +2806,10 @@ def model_block() -> dict[str, Any]:
     the load finishes would throw that cache away on every start.
     """
     block: dict[str, Any] = ywk_params.model_info(current_variant())
+    label = ywk_params.variant_label(current_variant())
+    if label is not None:
+        # What to call the way of running in front of the user (the app's own word).
+        block["variant_label"] = label
     if block["family"] == FAMILY_V5:
         # No backend = a test that only borrows the name of the variant.
         return block if CPU_BACKEND is None else {**block, **CPU_BACKEND.describe()}

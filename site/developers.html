@@ -306,7 +306,8 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     <li><strong><code>model.sound_key</code>（v2.2.1 から）</strong>は、<strong>同じ文・同じ声・同じ <code>seed</code> でも音が変わる設定</strong>を 1 本にまとめた綴りです
       （例：<code>"v5-pdd4-q8_0/w768-48k/int8"</code>）。作った音声をためておくアプリは、<strong>中身を読まずに、そのまま取り置きの鍵に混ぜて</strong>ください。
       アプリの設定を変えて開き直したあとや、GPU と CPU を切り替えたあとに読み直します。この欄が無い版では、今までどおりにしてください。
-      アプリの版・声の録音・辞書は入っていません。<code>model.render</code> は、同じ中身を人が読める形にした物です（判定には使わないでください）。</li>
+      アプリの版・声の録音・辞書は入っていません。<code>model.render</code> は、同じ中身を人が読める形にした物です（判定には使わないでください）。
+      <code>model.variant_label</code> は、いまの動かし方の、画面に出せる名です（<code>"CPU（高速）"</code>・<code>"RTX（CUDA）"</code>・<code>"Radeon（ROCm）"</code>・<code>"CPU"</code>）。</li>
     <li>利用者が動かし方や GPU を替えると変わります。<strong>つながり直したら読み直して</strong>ください。</li>
   </ul>
 

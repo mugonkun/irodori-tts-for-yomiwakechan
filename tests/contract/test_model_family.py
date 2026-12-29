@@ -90,6 +90,30 @@ def test_the_family_comes_from_the_variant_name(variant, want):
     assert ywk_params.model_family(variant) == want["family"]
 
 
+@pytest.mark.parametrize(
+    ("variant", "want"),
+    [
+        ("cpu-fast", "CPU（高速）"),
+        ("cpu", "CPU"),
+        ("cuda", "RTX（CUDA）"),
+        ("cu130", "RTX（CUDA）"),
+        ("cu126", "RTX（CUDA）"),
+        ("rocm-gfx1151", "Radeon（ROCm）"),
+        ("rocm-gfx1100", "Radeon（ROCm）"),
+        ("something-new", None),
+    ],
+)
+def test_the_way_of_running_has_the_name_the_screen_uses(variant, want):
+    assert ywk_params.variant_label(variant) == want
+
+
+@pytest.mark.parametrize(("variant", "want"), [("cpu-fast", "CPU（高速）"), ("rocm-gfx1151", "Radeon（ROCm）")])
+def test_both_routes_carry_the_name_of_the_way_of_running(client, unloaded, monkeypatch, variant, want):
+    monkeypatch.setenv("YWK_VARIANT", variant)
+    assert client.get("/ywk/status").json()["model"]["variant_label"] == want
+    assert client.get("/params").json()["model"]["variant_label"] == want
+
+
 def test_the_family_needs_neither_torch_nor_the_upstream():
     code = (
         "import sys; sys.modules['torch'] = None; sys.modules['irodori_tts'] = None\n"
