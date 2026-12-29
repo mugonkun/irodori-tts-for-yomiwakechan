@@ -273,6 +273,8 @@
   （`irodori.` は付けない・カンマ区切り・空白なし）。無ければヘッダごと無い。出るのは⑴ v5 で効かない欄（3-6）
   ⑵ 両方の型のキャプションが来たときの、使わなかった側（**v4 でも出る**＝`voice_caption,instructions`）⑶ v5・参照音声のある話者での
   `voice_caption`。wav・無音の 200・SSE のどれにも載る。400 の応答には載らない。
+- **`X-Ywk-Voice-Fixed: 1`**（v2.2.1・**読まなくてよい**）＝**キャプションの声を固定して読んだ**回だけに載る（v5・3-6 ⑸）。
+  ほかの回にはヘッダごと無い（`0` は出ない）。wav と SSE に載る。
 - **GPU メモリの奪い合いで遅くなった回だけ、応答ヘッダが 2 つ増える**（v2.1.4・`decisions.md` 172・**読まなくてよい**）＝
   `X-Irodori-Gpu-Pressure: 1` と `X-Irodori-Synth-Ratio: 3.8`（いつもの何倍かかったか・小数 1 桁）。
   **非ストリームだけ**＝SSE（3-5）には載らない。ふつうの回には 2 つとも**無い**（`0` は出ない）。判じ方は ⑹ の `gpu_pressure`。
@@ -379,6 +381,21 @@
 - **速さを変えて 0.5 秒未満・60 秒超になる回**＝短い方は 0.5 秒で読み直し、長い方は文を分ける。`seconds` は 0.5〜60 に収める。
 - **速くしすぎると、文末が落ちることがある**（エラーにはならない）＝元のプログラムの文書は、`speed` 1.2 より速くするなら
   一度聴くよう勧めている。
+
+**⑸ キャプションの声の固定**（v2.2.1・**既定は切**・env `YWK_CPU_FAST_FIX_CAPTION_VOICE`＝`1`／`true` で入・設計＝`docs/design/cpu-fast.md` §10）：
+
+- **何のため**＝v5 で参照なし（「デフォルト」）の声は、同じ `seed` でも文ごとに高い音の幅が変わり、8 kHz や 12 kHz で切れてこもる回が在る。
+  良く録れた 1 本を声ファイルにして、以後の文をその声で読む。幅のばらつきは小さくなるが、**どの文も必ず広くなるわけではない**（実測は設計 §10-4）。
+- **効く要求**＝参照なし、かつ **`seed` を明示した**要求。`voice_caption` は空でもよい。`caption` 1 本だけの要求は、今までどおり両方の枠に入れた
+  （⑴）うえで、その文を声の説明として使う。`seed` の無い要求と、参照音声のある話者は、入でも今までどおり。
+- **声は「声の説明の文＋`seed`」で決まる**。`instructions` は鍵に入らない＝同じ声のまま、話し方だけを文ごとに変えられる。
+- **はじめて来た組は、その回だけ遅い**（候補を最大 8 本作って選ぶ）＝この PC の 8 スレッドで約 1〜3.5 秒、2 スレッドでその倍ほど。
+  遅い CPU ではもっと掛かる。2 回目からと、起こし直した後は、探さずに読む。
+- **固定できない組は、切のときと同じ音で読む**（8 本とも幅が足りない声＝とても低い男性の声など）。ヘッダは載らない。途中で失敗した回も同じ
+  （エラーにしない）。
+- **`voice_caption` は `X-Ywk-Ignored` に出ない**（声に使っているため）。`X-Irodori-Seed` は送った `seed` のまま。
+- **入にすると、同じキャプション・同じ `seed` でも v2.2.0（と切のとき）とは違う音になる**。控えてある音声と混ざらないように、
+  `model.sound_key`（⑹ 6-2）が変わる。
 
 題目＝`未知欄は400で拒む`／`Literal3欄はトップレベルにあれば400`／`範囲外は400`／
 `voiceとno_refの同時指定は400`／`voiceと参照5欄の同時指定は400`／`エラーbodyに絶対パスが0件`／
@@ -748,7 +765,7 @@ Content-Type: application/json
 
 | 欄 | v4 | v5 |
 |---|---|---|
-| `model` | `{"family":"v4","name":"Aratako/Irodori-TTS-v4.1-Small"}` | `{"family":"v5","name":"dena-ai/Irodori-TTS-v5-Small-PDD-4step"}` |
+| `model`（`sound_key`・`render` は⑹ 6-2） | `{"family":"v4","name":"Aratako/Irodori-TTS-v4.1-Small", …}` | `{"family":"v5","name":"dena-ai/Irodori-TTS-v5-Small-PDD-4step", …}` |
 | `irodori[].effective` | 全行 `true` | 使わない行と断る行は `false`（⑶ 3-6 ⑵） |
 | `rules.emoji` | `passthrough` に 45 種 | `passthrough: []`・**`mapped_to_tags`** に 45 種（タグへ置き換える絵文字） |
 | `checkpoint.hf`・長さの上限 | 実効のチェックポイント | v5 の配布元の名・読込後は `max_text_len` 1024／`max_caption_len` 256 |
@@ -1017,8 +1034,12 @@ Content-Type: application/json
 ### 6-2 `model`＝モデルの系統（v2.2.0・`docs/design/cpu-fast.md` §4-1）
 
 ```json
-"model": {"family": "v4", "name": "Aratako/Irodori-TTS-v4.1-Small"}
-"model": {"family": "v5", "name": "dena-ai/Irodori-TTS-v5-Small-PDD-4step"}
+"model": {"family": "v4", "name": "Aratako/Irodori-TTS-v4.1-Small",
+          "sound_key": "Irodori-TTS-v4.1-Small/rocm-gfx1151/bf16/bf16",
+          "render": {"variant": "rocm-gfx1151", "precision": "bf16", "codec_precision": "bf16", "caption_voice": "per_request"}}
+"model": {"family": "v5", "name": "dena-ai/Irodori-TTS-v5-Small-PDD-4step",
+          "sound_key": "v5-pdd4-q8_0/w768-48k/int8/capfix1",
+          "render": {"decoder": "w768-48k", "precision": "int8", "weights": "q8_0", "caption_voice": "fixed"}}
 ```
 
 - **同じ物が `/ywk/status.model` と `/params.model` の 2 か所に載る**。どちらを読んでもよい。
@@ -1029,6 +1050,17 @@ Content-Type: application/json
   4. **プロセスが替われば変わりうる**＝利用者が動かし方を替える・GPU を切り替える（⑽ 10-4）と、起き直した後の値が変わる。
      **繋ぎ直したら読み直す**（`pid` が変わった回も同じ）。覚えた値を保存しない。
 - **`name`** は配布元の名前（表示と記録のため）。**綴りから系統を当てない**＝版が上がれば変わりうる。
+- **`sound_key`**（文字列・v2.2.1）＝**同じ要求でも音が変わる「起こすときの設定」が変わると、必ず変わる 1 つの印**。音声を控えておく本体は、
+  これを控えの鍵に混ぜる。**中身を読み解かない**（同じか違うかだけを見る。綴りは版が上がれば変わりうる）。
+  - **変わるとき**＝v5：モデルの檔・復号器・精度・キャプションの声の固定の入切とその決め方の版（⑶ 3-6 ⑸）。v4：モデル・`variant`・
+    モデルの精度・コーデックの精度。
+  - **変わらないとき**＝スレッド数（音のバイト列は同じ）。読込の前と後。`runtime.loaded` が `false` の間も正しい値が載る。
+  - **入っていない物**＝配布版の版（`version`）・話者の録音・辞書・使う GPU の個体。
+  - **欄が無い＝古い版**（v2.2.0 以前）。
+  - **読み上げ側が起き直したら読み直す**（切り替え・休止からの復帰の後。`family` の決まり 4 と同じ）。
+- **`render`**（v2.2.1）＝同じことを人が読むための欄。**鍵には使わない**。v5＝`decoder`・`precision`・`weights`・`caption_voice`／
+  v4＝`variant`・`precision`・`codec_precision`・`caption_voice`。**`caption_voice`** は `"fixed"`（固定が入）か `"per_request"`（文ごと）。
+  `"fixed"` は設定の話で、その回が固定した声だったかは `X-Ywk-Voice-Fixed` で判る。
 - いま v5 になるのは動かし方「CPU（高速）」（`variant:"cpu-fast"`）だけで、ほかは全部 v4。**この対応も当てにしない**（正は `family`）。
 - **本体は読まなくてもよい**＝読まずに今までどおり送っても、両方の型のキャプションを送っても、どちらの系統でも 200 になる（⑶ 3-6）。
 
@@ -1231,6 +1263,7 @@ Content-Type: application/json
   `emoji.mapped_to_tags`・要求の 2 欄（⑶ 3-1）・`code` 1 つ（`ywk_unsupported_on_model`）・任意の応答ヘッダ 1 つ（`X-Ywk-Ignored`）。
   **応答の側は「知らない欄は無視」で足りるが、要求の側は違う**＝古い個体は知らない欄を 400 にするので、新しい 2 欄は
   `rules.captions` が在ると見てから送る。
+- **v2.2.1 の `model.sound_key`・`model.render`（⑹ 6-2）と `X-Ywk-Voice-Fixed`（⑶ 3-4）も `schema` を上げない**＝足しただけ。
 - **配布版の版**＝`/ywk/status.version`。
 - **変更時の告知**＝本書を直し、契約テストの題目を書き換え、本体側（便 F）に知らせる。
   **本書と実装が食い違ったら実装が正で本書が誤り**ではなく、**契約テストが正**である

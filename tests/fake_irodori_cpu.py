@@ -17,13 +17,17 @@ traps.  Words in the text switch on the failures:
 ``FAKE_ADD_VOICE=1`` makes it our own build, which takes ``add_voice``
 (patches/irodori-cpu/0002); without it, it is the original, which does not.
 ``FAKE_VOICE_SAYS`` makes ``voice`` end with exit code 1 and that message.
+``FAKE_WIDE`` = seeds, with commas: without a voice, these seeds sound up to
+24 kHz (noise) and all others stop at 1 kHz (a tone).
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import math
 import os
+import random
 import re
 import sys
 import time
@@ -100,6 +104,18 @@ def lengths(request: dict):
         yield seconds_of({**request, "text": sentence})
 
 
+def piece(request: dict, level: int, size: int) -> bytes:
+    wide = os.environ.get("FAKE_WIDE")
+    if wide is None or request["voice"] != "none":
+        return level.to_bytes(2, "little") * size
+    if str(request.get("seed")) in wide.split(","):
+        return random.Random(size).randbytes(size * 2)
+    tone = b"".join(
+        round(9000 * math.sin(2 * math.pi * i / 48)).to_bytes(2, "little", signed=True) for i in range(48)
+    )
+    return (tone * (size // 48 + 1))[: size * 2]
+
+
 def answer(request: dict, voices: dict[str, str]) -> None:
     for key in request:
         if key not in OPTIONS | {"type", "id", "text"}:
@@ -135,7 +151,7 @@ def answer(request: dict, voices: dict[str, str]) -> None:
         for total in (int(length * RATE) for length in ([] if zero else lengths(request)))
         for at in range(0, total, RATE)
     ):
-        pcm = level.to_bytes(2, "little") * size
+        pcm = piece(request, level, size)
         say({"type": "chunk", "id": request["id"], "seq": seq, "pcm": base64.b64encode(pcm).decode()})
         sent += size
         seq += 2 if "GAP" in text else 1

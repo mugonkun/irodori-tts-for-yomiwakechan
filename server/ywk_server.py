@@ -2059,6 +2059,7 @@ async def _create_speech(request: Request):  # noqa: ANN202
 
     timings: list[_SynthesisTiming] = []
     _synthesis_timings.set(timings)
+    notes = {} if CPU_BACKEND is None else CPU_BACKEND.note_request()
     try:
         response = await _upstream_create_speech(payload)
     except Exception as exc:  # noqa: BLE001 -- record, then re-raise
@@ -2098,7 +2099,45 @@ async def _create_speech(request: Request):  # noqa: ANN202
         elif status < 400:
             note_synthesis_ok()
             await _mark_gpu_pressure(response, timings)
+    elif (
+        CPU_BACKEND is not None
+        and CPU_BACKEND.fixed is not None
+        and prepared.seed is not None
+        and not prepared.has_reference
+    ):
+        # The headers of a stream leave before its first piece is spoken, and
+        # only that piece settles whether the voice could be fixed.
+        await _speak_first_piece(response)
+    if notes.get("voice") is not None:
+        response.headers["X-Ywk-Voice-Fixed"] = "1"
     return _scrub_sse(_mark_ignored(response, ignored))
+
+
+async def _speak_first_piece(response: Any) -> None:
+    """Run a stream up to its first frame, which then goes out as the first one.
+
+    A failure is kept and raised where it would have been: in the stream, where
+    ``_scrub_sse`` counts it.
+    """
+    inner = response.body_iterator
+    first: list[Any] = []
+    failure: Exception | None = None
+    try:
+        first.append(await anext(inner))
+    except StopAsyncIteration:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        failure = exc
+
+    async def frames() -> Any:
+        if failure is not None:
+            raise failure
+        for frame in first:
+            yield frame
+        async for frame in inner:
+            yield frame
+
+    response.body_iterator = frames()
 
 
 def _mark_ignored(response: Any, ignored: list[str]) -> Any:
@@ -2758,12 +2797,37 @@ if _upstream_lifespan is not None:
     app.router.lifespan_context = ywk_lifespan
 
 
+def model_block() -> dict[str, Any]:
+    """The ``model`` object of ``GET /ywk/status`` and ``GET /params``.
+
+    ``sound_key`` changes whenever a start-up setting changes the sound of one
+    and the same request; the 本体 puts it into the key of its audio cache.  Like
+    ``family`` it comes from the configuration alone: a value that moved when
+    the load finishes would throw that cache away on every start.
+    """
+    block: dict[str, Any] = ywk_params.model_info(current_variant())
+    if block["family"] == FAMILY_V5:
+        # No backend = a test that only borrows the name of the variant.
+        return block if CPU_BACKEND is None else {**block, **CPU_BACKEND.describe()}
+    live = upstream.settings
+    render = {
+        "variant": current_variant(),
+        "precision": str(live.model_precision).strip().lower(),
+        "codec_precision": str(live.codec_precision).strip().lower(),
+    }
+    return {
+        **block,
+        "sound_key": "/".join([block["name"].rsplit("/", 1)[-1], *render.values()]),
+        "render": {**render, "caption_voice": "per_request"},
+    }
+
+
 @app.get("/params")
 def ywk_get_params() -> dict[str, Any]:
     """Design §4-2.  200 with no model loaded; checkpoint-dependent欄 are null."""
     live = upstream.settings
     runtime = _live_runtime()
-    model = ywk_params.model_info(current_variant())
+    model = model_block()
     family = model["family"]
     return {
         "schema": ywk_params.SCHEMA,
@@ -2991,7 +3055,7 @@ def ywk_status() -> dict[str, Any]:
         # Which model family answers (docs/design/cpu-fast.md §4-1).  From the
         # configuration, so it is right before the load as well; an absent field
         # means v4.
-        "model": ywk_params.model_info(current_variant()),
+        "model": model_block(),
         "host": live.host,
         "port": live.port,
         # Whose answer this is.  Under decisions.md 105 the port opens in under

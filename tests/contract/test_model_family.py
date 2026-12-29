@@ -110,8 +110,32 @@ def test_both_routes_name_the_model_before_the_load(client, unloaded, monkeypatc
     status = client.get("/ywk/status").json()
     params = client.get("/params").json()
     assert status["runtime"]["loaded"] is False
-    assert status["model"] == params["model"] == want
+    assert status["model"] == params["model"]
+    assert {key: status["model"][key] for key in want} == want
     assert params["schema"] == 1
+
+
+def test_v4_has_a_sound_key_that_the_load_does_not_change(client, unloaded, ywk, monkeypatch):
+    def model():
+        status = client.get("/ywk/status").json()["model"]
+        assert status == client.get("/params").json()["model"]
+        return status
+
+    monkeypatch.setenv("YWK_VARIANT", "rocm-gfx1151")
+    monkeypatch.setattr(ywk.upstream.settings, "model_precision", "bf16")
+    before = model()
+    assert before["sound_key"] == "Irodori-TTS-v4.1-Small/rocm-gfx1151/bf16/fp32"
+    assert before["render"] == {
+        "variant": "rocm-gfx1151", "precision": "bf16", "codec_precision": "fp32", "caption_voice": "per_request",
+    }  # fmt: skip
+    unloaded.is_loaded = True
+    assert model() == before
+    seen = {before["sound_key"]}
+    monkeypatch.setattr(ywk.upstream.settings, "codec_precision", "bf16")
+    seen.add(model()["sound_key"])
+    monkeypatch.setenv("YWK_VARIANT", "cu130")
+    seen.add(model()["sound_key"])
+    assert len(seen) == 3
 
 
 # ------------------------------------------------------------------ /params
