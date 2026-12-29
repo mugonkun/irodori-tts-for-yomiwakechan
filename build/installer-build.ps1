@@ -162,7 +162,9 @@ $ExpectedAppFiles = 122
 # v2.2.1 (2026-12-29, decisions.md 174): 6,393,348 -> 6,395,765 B. No file was added. The server modules added in v2.2.0
 # (ywk_cpu_backend.py, ywk_emoji_tags.py) were LF when v2.2.0 was measured and are CRLF after a fresh checkout
 # (* text=auto); the ledgers are now pinned byte for byte (ledger/*.json -text), so they no longer move.
-$ExpectedAppBytes = @([int64]6395765)
+# v2.2.1, second measurement (2026-12-29, decisions.md 175): 6,395,765 -> 6,396,879 B. ywk_server.py and
+# ywk_cpu_backend.py grew (headers on the quiesced 503, the zero-sample guard). Ledgers and notices unchanged.
+$ExpectedAppBytes = @([int64]6396879)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --
