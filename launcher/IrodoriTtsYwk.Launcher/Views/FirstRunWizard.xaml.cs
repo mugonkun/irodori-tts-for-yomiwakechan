@@ -22,6 +22,9 @@ public partial class FirstRunWizard : Window
         InitializeComponent();
 
         _model = model;
+
+        // 束縛する前に立てる＝見る前の「確かめられませんでした」と、押せる釦を 1 度も描かない。
+        model.BeginChecking();
         DataContext = model;
 
         // 窓題は版で分ける（裁定 109）。版は ViewModel が樹から読んだもの（FirstRunViewModel.Flavor）。
@@ -39,10 +42,13 @@ public partial class FirstRunWizard : Window
         Loaded += OnLoadedProbeDriver;
     }
 
+    /// <summary>確かめの箱を出す直前の 1 手（主窓が差す＝後ろに控えている回は、前へ出てから聞く）。</summary>
+    public Action? BeforeAsking { get; init; }
+
     private void OnLoadedProbeDriver(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoadedProbeDriver;
-        _ = _model.RefreshDriverAsync();
+        _ = _model.CheckAndDecideAsync();
     }
 
     /// <summary>
@@ -66,6 +72,7 @@ public partial class FirstRunWizard : Window
     /// </summary>
     private bool? AskVcRedist(string reason)
     {
+        BeforeAsking?.Invoke();
         var answer = MessageBox.Show(
             this,
             UiStrings.WizardUacBody,
@@ -85,6 +92,7 @@ public partial class FirstRunWizard : Window
     {
         if (_model.IsBusy)
         {
+            BeforeAsking?.Invoke();
             var answer = MessageBox.Show(
                 this,
                 UiStrings.WizardCloseBody,

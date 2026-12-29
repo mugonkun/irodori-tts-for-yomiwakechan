@@ -380,8 +380,8 @@ public sealed class AutomationIdsTests
     }
 
     /// <summary>
-    /// 動かし方「CPU（高速）」（<c>docs/design/cpu-fast.md</c> §7）で足した 5 つ。退役・改名は無い。
-    /// 設定の 2 つは音質と速さ・GPU メモリの上限ほかと<b>入れ替わりに</b>出る＝詳細の行は 12 を超えない。
+    /// 動かし方「CPU（高速）」（<c>docs/design/cpu-fast.md</c> §7）で足した 5 つと、v2.2.1 の人物像の声の固定。
+    /// 退役・改名は無い。設定の 3 つは音質と速さ・GPU メモリの上限ほかと<b>入れ替わりに</b>出る＝詳細の行は 12 を超えない。
     /// </summary>
     [Fact]
     public void CPU高速で新設したidが揃っている()
@@ -390,11 +390,60 @@ public sealed class AutomationIdsTests
         string[] added =
         [
             "SettingsCpuFastQualityCombo", "SettingsCpuFastThreadsCombo", "SettingsGpuNotUsedText", "StatusModelText",
-            "TryQualityNoteText",
+            "TryQualityNoteText", "SettingsCpuFastFixCaptionVoiceCheck",
         ];
 
         var missing = added.Where(id => !found.Contains(id)).ToArray();
         Assert.True(missing.Length == 0, "新設できていない AutomationId：" + string.Join("・", missing));
+    }
+
+    /// <summary>司令官の指示 2026-12-29（v2.2.1）で足した 5 つ。退役・改名は無い（<c>TryCaptionBox</c> は人物像の欄が引き継ぐ）。</summary>
+    [Fact]
+    public void 画面の注文3つで新設したidが揃っている()
+    {
+        var found = AllIds();
+        string[] added =
+        [
+            "MainMemoryMeter", "MainMemoryMeterBar", "MainMemoryMeterText", "TryInstructionsBox", "TryIgnoredText",
+        ];
+
+        var missing = added.Where(id => !found.Contains(id)).ToArray();
+        Assert.True(missing.Length == 0, "新設できていない AutomationId：" + string.Join("・", missing));
+        Assert.Contains("TryCaptionBox", found);
+    }
+
+    /// <summary>
+    /// 「使う GPU」の欄の家（司令官の指示 2026-12-29）＝<b>主窓の、メモリのメーターのすぐ上</b>。
+    /// 設定の画面には 1 つも残っていない（id は 1 字も替えていない）。
+    /// </summary>
+    [Fact]
+    public void 使うGPUの欄は主窓のメーターの上に在り設定の画面には無い()
+    {
+        string[] picker =
+        [
+            "SettingsGpuPickerPanel", "SettingsGpuPickerCurrentText", "SettingsGpuPickerCombo",
+            "SettingsGpuPickerSwitchButton", "SettingsGpuPickerMessageText", "SettingsGpuPickerNoteText",
+            "SettingsGpuReportButton",
+        ];
+        var window = File.ReadAllText(Path.Combine(ViewsDirectory(), "MainWindow.xaml"));
+        var settings = File.ReadAllText(Path.Combine(ViewsDirectory(), "SettingsView.xaml"));
+        var ids = Extract(window).ToList();
+        var meter = ids.IndexOf("MainGpuMeter");
+        Assert.True(meter > 0 && ids.IndexOf("MainMemoryMeter") > meter);
+        foreach (var id in picker)
+        {
+            Assert.InRange(ids.IndexOf(id), 0, meter - 1);
+            Assert.DoesNotContain(id, Extract(settings));
+        }
+
+        // 帯の中＝どのタブを開いていても見える。
+        Assert.True(ids.IndexOf("SettingsGpuPickerPanel") < ids.IndexOf("MainTabs"));
+        Assert.DoesNotContain("SettingsGpuPickerCpuFastItem\"", settings, StringComparison.Ordinal);
+
+        // いちばん小さい窓でもタブの中身を残す＝註の欄は低い窓で 3 行ぶんまで。切れた名前は重ねると読める。
+        var panel = window[window.IndexOf("SettingsGpuPickerPanel", StringComparison.Ordinal)..window.IndexOf("\"MainGpuMeter\"", StringComparison.Ordinal)];
+        Assert.Contains("Converter={StaticResource PickerNotesHeight}", panel, StringComparison.Ordinal);
+        Assert.Contains("ToolTip=\"{Binding Selected.Label, Mode=OneWay}\"", panel, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -404,7 +453,7 @@ public sealed class AutomationIdsTests
     [Fact]
     public void 使うGPUのCPU高速の行にidが在る()
     {
-        var xaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Views", "SettingsView.xaml"));
+        var xaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Views", "MainWindow.xaml"));
         var at = xaml.IndexOf("Value=\"SettingsGpuPickerCpuFastItem\"", StringComparison.Ordinal);
         Assert.True(at > 0);
         var trigger = xaml.LastIndexOf("<DataTrigger", at, StringComparison.Ordinal);

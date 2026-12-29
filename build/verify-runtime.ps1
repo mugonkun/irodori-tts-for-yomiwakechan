@@ -605,17 +605,35 @@ try {
                 # to this run. Matched on parent pid AND image path, so a worker that belongs to
                 # an app the owner is running is never a candidate.
                 $lookupError = ''
-                try {
-                    $workers = @(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId = ' + $proc.Id) -ErrorAction Stop |
-                                 Where-Object { $_.ExecutablePath -eq $CpuFastExe } | ForEach-Object { [int]$_.ProcessId })
-                } catch {
-                    # Whatever WMI says, the server below has to be killed and the environment put back.
-                    $workers = @()
-                    $lookupError = $_.Exception.Message
-                    Write-YwkLog -Level 'WARN' -Message ('the irodori-cpu child could not be looked up: ' + $lookupError)
+                $seen = ''
+                # Two looks, half a second apart. This check failed once (2026-12-29) and passed
+                # on the very next run with nothing changed, and the log of the failing run was
+                # gone by then. So: say what WAS under the server when nothing matched, and look
+                # once more, which tells a child whose image path WMI had not filled in yet from
+                # a child that is really absent.
+                for ($look = 1; $look -le 2; $look++) {
+                    try {
+                        $kids = @(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId = ' + $proc.Id) -ErrorAction Stop)
+                        $workers = @($kids | Where-Object { $_.ExecutablePath -eq $CpuFastExe } | ForEach-Object { [int]$_.ProcessId })
+                        $lookupError = ''
+                    } catch {
+                        # Whatever WMI says, the server below has to be killed and the environment put back.
+                        $kids = @()
+                        $workers = @()
+                        $lookupError = $_.Exception.Message
+                        Write-YwkLog -Level 'WARN' -Message ('the irodori-cpu child could not be looked up: ' + $lookupError)
+                    }
+                    if ($workers.Count -gt 0 -or -not $WithModel) { break }
+                    $seen = (@($kids | ForEach-Object { 'pid ' + $_.ProcessId + ' ' + $_.Name + ' [' + $_.ExecutablePath + ']' }) -join '; ')
+                    if ($seen.Length -eq 0) { $seen = 'no children at all' }
+                    Write-YwkLog -Level 'WARN' -Message ('look ' + $look + ': no irodori-cpu child under pid ' + $proc.Id + '; seen: ' + $seen)
+                    if ($look -lt 2) { Start-Sleep -Milliseconds 500 }
+                }
+                if ($WithModel -and $workers.Count -gt 0 -and $seen.Length -gt 0) {
+                    Write-YwkLog -Level 'WARN' -Message ('the irodori-cpu child was found only on the second look; first look saw: ' + $seen)
                 }
                 if ($WithModel -and $workers.Count -eq 0) {
-                    $why = 'no child of pid ' + $proc.Id + ' runs ' + $CpuFastExe
+                    $why = 'no child of pid ' + $proc.Id + ' runs ' + $CpuFastExe + ' (seen: ' + $seen + ')'
                     if ($lookupError.Length -gt 0) { $why = 'not checked, the lookup failed: ' + $lookupError }
                     Add-YwkResult -Name 'an irodori-cpu child was running' -Ok $false -Detail $why
                 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using IrodoriTtsYwk.Launcher.Services;
 using IrodoriTtsYwk.Launcher.Services.Gpu;
 
 namespace IrodoriTtsYwk.Launcher.ViewModels;
@@ -79,14 +80,30 @@ public sealed record GpuMeter(
                 false);
         }
 
-        app = Math.Min(app, total);
-        var used = pick.AdapterBytes is long adapter ? Math.Clamp(adapter, app, total) : app;
+        return Compose(head, app, pick.AdapterBytes ?? app, total);
+    }
+
+    /// <summary>
+    /// <b>CPU で動かす回のメインメモリのメーター</b>（司令官の指示 2026-12-29・<b>純関数</b>）＝同じ棒・同じ読み方。
+    /// 標本が無い・総量が読めない回は <see cref="Empty"/>。このアプリの分だけが読めない回は「—」と書き、
+    /// 棒は使用中の全部をほかの区画に入れる（<b>読めない数を 0 と名乗らない</b>）。
+    /// </summary>
+    public static GpuMeter DescribeMainMemory(MainMemorySample? sample) =>
+        sample is not { TotalBytes: > 0 }
+            ? Empty
+            : Compose(string.Empty, sample.AppBytes, sample.UsedBytes, sample.TotalBytes);
+
+    /// <summary>3 つの数から棒と 1 行を組む（<paramref name="total"/> は正）。</summary>
+    private static GpuMeter Compose(string head, long? appBytes, long usedBytes, long total)
+    {
+        var app = Math.Clamp(appBytes ?? 0, 0, total);
+        var used = Math.Clamp(usedBytes, app, total);
         var others = used - app;
         var free = total - used;
 
         var percent = (int)Math.Round(100.0 * used / total, MidpointRounding.AwayFromZero);
         var text = head
-            + UiStrings.GpuMeterApp + " " + UiText.Bytes(app)
+            + UiStrings.GpuMeterApp + " " + UiText.Bytes(appBytes is null ? null : app)
             + "／" + UiStrings.GpuMeterUsed + " " + UiText.Bytes(used)
             + "（" + percent.ToString(CultureInfo.InvariantCulture) + "%）"
             + "／" + UiStrings.GpuMeterTotal + " " + UiText.Bytes(total);

@@ -122,7 +122,7 @@ public sealed class ChildProcessJob : IDisposable
     }
 
     /// <summary>
-    /// その子がこの箱に入っているか（<b>試験と検分の口</b>＝配線が外れていないかを実物で見る）。
+    /// その子がこの箱に入っているか（メインメモリの計りと、配線が外れていないかを実物で見る試験が使う）。
     /// 箱がまだ無い・調べられない回は false。
     /// </summary>
     public bool Contains(Process process)

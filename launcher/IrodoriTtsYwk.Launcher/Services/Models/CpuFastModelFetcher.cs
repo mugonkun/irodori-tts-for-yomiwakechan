@@ -124,12 +124,18 @@ public sealed class CpuFastModelFetcher
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // 取り手は通信の失敗を結末で返すが、置き場を作れない・前からの檔を読めない回は投げてくる。
-            return Failed(ModelFetchExitCodes.DownloadFailed, 0, ex.Message);
+            return Failed(ModelFetchExitCodes.DownloadFailed, 0, ex.Message) with
+            {
+                Failure = HttpDownloader.IsDiskFull(ex) ? DownloadFailureKind.DiskFull : DownloadFailureKind.Network,
+            };
         }
 
         if (!result.Ok)
         {
-            return Failed(ModelFetchExitCodes.DownloadFailed, result.Bytes, result.FailureReason);
+            return Failed(ModelFetchExitCodes.DownloadFailed, result.Bytes, result.FailureReason) with
+            {
+                Failure = result.Failure,
+            };
         }
 
         ModelDiff.RecordApplied(_paths, RuntimeVariants.CpuFast);

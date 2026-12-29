@@ -72,6 +72,8 @@
   `{loaded:false, loading:false, error:"<理由 1 行>"}` になり、**プロセスは生き続け・`/health` も
   `/ywk/status` も 200 のまま**である。`error` の 1 行に絶対パスは出ない（⑹ と同じ規則で `<path>` に畳む）
   ＝**裏読込の路も遅延読込の路も同じ整形を通る**。
+  **ただしこれは wrapper の側の約束で、ランチャは読込に失敗した個体を落として 18088 を閉じる**（起動の途中の失敗も含めて v2.2.1 から＝
+  ⑽ 10-4）＝この `error` が読めるのは短い間だけである。**理由は 18089 の `state=failed`・`preparation.failure` で読む**。
 - **`error` は「載らなかった」以外を意味しない**（裁定 105 ⑵・便 G の是正）。出る三つ組は次の 3 つだけ：
   読込中 `{loaded:false, loading:true, error:null}`・成功 `{loaded:true, loading:false, error:null}`・
   失敗 `{loaded:false, loading:false, error:"<理由 1 行>"}`。
@@ -238,6 +240,14 @@
   書けない回も 400 か 500 になるが、覚え込まずに次の要求でやり直す。
   **合成する側のプログラムが落ちた回**は、配布版が起こし直して 1 度だけ撃ち直し、それでも駄目なら 500 `ywk_server_error`
   （`/ywk/status.synthesis` が数える。`runtime.loaded` は `true` のまま・`runtime.error` には出ない＝⑵ の決まりのまま）。
+  〔v2.2.1・v5〕**読む字の在る本文に、そのプログラムが音を 1 つも返さなかった回も同じ扱い**＝1 度だけ撃ち直し、それでも無ければ
+  500 `ywk_server_error`。**200 の無音にはしない**（v2.2.0 では、`X-Ywk-Silent` の付かない 0.1 秒の無音の 200 になり得た）。
+  SSE では 200 を返した後なので `event: error` で届く。200 の無音は、読む字の無い本文のための物である（上の表・3-6）。
+
+- **休止か切り替えの待ちに入った 503 だけ、応答ヘッダが 2 つ増える**（v2.2.1）＝**`Retry-After: 5`** と **`X-Ywk-Quiesced: 1`**。
+  態・body・`code`（`ywk_runtime_unavailable`）は変わらない。**ほかの 503（待ち行列が一杯・読込の時間切れ）には、どちらも付かない**
+  ＝`X-Ywk-Quiesced` が在れば「壊れたのでも混んだのでもなく、わざと止めている」。5 秒は約束ではない（その頃 18088 は閉じていることがある）
+  ＝**いつ送り直すかは 18089 で決める**（3-4）。
 
 - **エラー body に絶対パスを 1 件も出さない**。上流は⒜未知 voice の 400 で `voices` ディレクトリの
   絶対パスを漏らし（`app.py:457-459`）、⒝ 422 で**サーバの絶対パスと行番号**を漏らし、さらに
@@ -263,9 +273,18 @@
   （`irodori.` は付けない・カンマ区切り・空白なし）。無ければヘッダごと無い。出るのは⑴ v5 で効かない欄（3-6）
   ⑵ 両方の型のキャプションが来たときの、使わなかった側（**v4 でも出る**＝`voice_caption,instructions`）⑶ v5・参照音声のある話者での
   `voice_caption`。wav・無音の 200・SSE のどれにも載る。400 の応答には載らない。
+- **`X-Ywk-Voice-Fixed: 1`**（v2.2.1・**読まなくてよい**）＝**キャプションの声を固定して読んだ**回だけに載る（v5・3-6 ⑸）。
+  ほかの回にはヘッダごと無い（`0` は出ない）。wav と SSE に載る。
 - **GPU メモリの奪い合いで遅くなった回だけ、応答ヘッダが 2 つ増える**（v2.1.4・`decisions.md` 172・**読まなくてよい**）＝
   `X-Irodori-Gpu-Pressure: 1` と `X-Irodori-Synth-Ratio: 3.8`（いつもの何倍かかったか・小数 1 桁）。
   **非ストリームだけ**＝SSE（3-5）には載らない。ふつうの回には 2 つとも**無い**（`0` は出ない）。判じ方は ⑹ の `gpu_pressure`。
+- **切り替え・休止のそばで断られた合成の送り直し方**（v2.2.1 で決まりとして書いた・読む欄は前から在る）＝
+  1. **503 か、つながらない・途中で切れた**ら、`GET http://127.0.0.1:18089/ywk/control` を読む。
+  2. `state` が **`switching`／`suspending`／`loading`** なら、**コメントを捨てずに取っておく**（1〜2 秒おきに読み直す・上限の目安は 10-6 の 180 秒）。
+  3. **18088 の `/ywk/status` で `runtime.loaded` が `true`、かつ `requests.quiesced` が `true` でない**なら送り直す。`state` が `ready` に
+     なるのを待たなくてよい。**`quiesced` も見る訳**＝切り替えの待ちの間は、これから落ちる前の個体がまだ `loaded: true` と答える。
+  4. `state` が `sleeping`／`stopped`／`failed` に着いた・18089 もつながらない・上限を過ぎた、なら待つのをやめて代わりの声へ。
+  5. `state` が `ready`／`warming` なのに 503 で `X-Ywk-Quiesced` が無ければ、ただ混んでいる。
 - **参照を当てると予測尺が変わる**（94.3→82.4 フレームの実測）＝同じ本文でも出力長が変わる。
 
 ### 3-5 SSE（`stream_format:"sse"`）＝**受けるが本体は使わない**
@@ -363,6 +382,21 @@
 - **速くしすぎると、文末が落ちることがある**（エラーにはならない）＝元のプログラムの文書は、`speed` 1.2 より速くするなら
   一度聴くよう勧めている。
 
+**⑸ キャプションの声の固定**（v2.2.1・**既定は切**・env `YWK_CPU_FAST_FIX_CAPTION_VOICE`＝`1`／`true` で入・設計＝`docs/design/cpu-fast.md` §10）：
+
+- **何のため**＝v5 で参照なし（「デフォルト」）の声は、同じ `seed` でも文ごとに高い音の幅が変わり、8 kHz や 12 kHz で切れてこもる回が在る。
+  良く録れた 1 本を声ファイルにして、以後の文をその声で読む。幅のばらつきは小さくなるが、**どの文も必ず広くなるわけではない**（実測は設計 §10-4）。
+- **効く要求**＝参照なし、かつ **`seed` を明示した**要求。`voice_caption` は空でもよい。`caption` 1 本だけの要求は、今までどおり両方の枠に入れた
+  （⑴）うえで、その文を声の説明として使う。`seed` の無い要求と、参照音声のある話者は、入でも今までどおり。
+- **声は「声の説明の文＋`seed`」で決まる**。`instructions` は鍵に入らない＝同じ声のまま、話し方だけを文ごとに変えられる。
+- **はじめて来た組は、その回だけ遅い**（候補を 8 本作って、いちばん広い 1 本を選ぶ）＝この PC の 8 スレッドで約 3〜4 秒、2 スレッドで約 7〜10 秒。
+  遅い CPU ではもっと掛かる。2 回目からと、起こし直した後は、探さずに読む。
+- **固定できない組は、切のときと同じ音で読む**（8 本とも幅が足りない声＝とても低い男性の声など）。ヘッダは載らない。途中で失敗した回も同じ
+  （エラーにしない）。
+- **`voice_caption` は `X-Ywk-Ignored` に出ない**（声に使っているため）。`X-Irodori-Seed` は送った `seed` のまま。
+- **入にすると、同じキャプション・同じ `seed` でも v2.2.0（と切のとき）とは違う音になる**。控えてある音声と混ざらないように、
+  `model.sound_key`（⑹ 6-2）が変わる。
+
 題目＝`未知欄は400で拒む`／`Literal3欄はトップレベルにあれば400`／`範囲外は400`／
 `voiceとno_refの同時指定は400`／`voiceと参照5欄の同時指定は400`／`エラーbodyに絶対パスが0件`／
 `上流由来の400にもcodeが載る`／`response_formatはwavのみ`／`3欄の明示nullは未指定として畳まれる`／`SSEのerror枠に絶対パスが0件`／`stream_formatはsse以外400`／
@@ -385,7 +419,7 @@
 {"object": "list",
  "data": [{"id": "デフォルト", "object": "voice", "display_name": "デフォルト",
            "preset": false, "no_ref": true, "latent": false, "latent_stale": false},
-          {"id": "琴葉茜（関西弁）", "object": "voice", "display_name": "琴葉茜（関西弁）",
+          {"id": "シャンパンコール（ホスクラ）", "object": "voice", "display_name": "シャンパンコール（ホスクラ）",
            "preset": true, "no_ref": false, "latent": true, "latent_stale": false}]}
 ```
 
@@ -462,10 +496,10 @@
 - 話者メタ（表示名・caption 既定・既定パラメータ）は**上流に置き場が無い**
   （`VoiceSpec` はパス 5 欄＋`no_ref` の 7 欄だけ・余分な鍵は無警告で捨てられる実射＝
   `research/lab/notes/37` §3-4）＝配布版の独自台帳（`voices/voices.ywk.json`）が持つ。
-- **プリセット話者 13 名**が台帳（`voices/presets.json`）に載り、**うち 12 名を同梱する**
-  （`decisions.md` 17 の 12 名＝便 P の生成 11 名 ＋ 司令官提供待ちの 弦巻マキ 英 1 名〔同 27・`status: skipped`〕、
-  それに **裁定 118** の「シャンパンコール（ホスクラ）」1 名＝司令官が録音を直に渡した
-  `engine: "external"` の行）。一覧では `preset: true` で区別できる。
+- **プリセット話者 13 名**が台帳（`voices/presets.json`）に載り、**同梱するのは「シャンパンコール（ホスクラ）」の 1 名だけ**
+  （裁定 118＝司令官が録音を直に渡した `engine: "external"` の行・`status: done`）。便 P の生成 11 名は**裁定 160** で同梱から外し
+  （`withdrawn`）、弦巻マキ 英 1 名は提供待ち（同 27・`skipped`）。一覧では `preset: true` で区別できる。
+  ⇒ **入れたばかりの PC の一覧は「デフォルト」と「シャンパンコール（ホスクラ）」の 2 件**。利用者は後の方を消せる＝必ず在るのは「デフォルト」だけ。
 
 ### 4-4 参照潜在（`latent`・`latent_stale`）＝**Radeon 版では話者登録時に潜在を焼く**
 
@@ -653,13 +687,13 @@ Content-Type: application/json
 ```json
 {"schema": 1, "engine": "irodori-ywk", "model": {"family":"v4","name":"Aratako/Irodori-TTS-v4.1-Small"}, "model_loaded": false,
  "checkpoint": {"hf": "Aratako/Irodori-TTS-v4.1-Small", "max_text_len": null, "max_caption_len": null, "ref_max_seconds": null},
- "request": {"input": {"type":"string","max_length":4096}, "speed": {"type":"number","default":1.0,"min":0.25,"max":4.0,"step":0.05},
-             "voice": {"type":"string","default":"デフォルト","default_source":"ywk","required":false,"nullable":false,"description":"話者名（/ywk/voices の id）。「デフォルト」= 参照なし","note":"voice を省くと IRODORI_DEFAULT_VOICE が使われる…（decisions.md 45）"},
+ "request": {"input": {"type":"string","max_length":4096}, "speed": {"type":"number","default":1.0,"min":0.25,"max":4.0,"step":0.05,"description":"読む速さです。大きいほど速く、小さいほどゆっくりになります（1.0 がふつう）。","note":"duration_scale を speed で割って尺に効かせる…"},
+             "voice": {"type":"string","default":"デフォルト","default_source":"ywk","required":false,"nullable":false,"description":"読み上げる声を選びます。「デフォルト」は、音声ファイルを使わない Irodori-TTS 自身の声です。","note":"話者名（GET /v1/audio/voices の id）。…voice を省くと IRODORI_DEFAULT_VOICE が使われる…（decisions.md 45）"},
              "response_format": {"type":"enum","default":"wav","enum":["wav"]}},
  "irodori": [
    {"key":"caption","type":"string","default":"","nullable":true,"exposed_to_ywk":true,"group":"emotion","label":"演技指示（キャプション）","description":"…","max_length":2048,"note":"空文字・空白のみ＝未指定（wrapper が欄ごと畳む）"},
-   {"key":"num_steps","type":"integer","default":40,"min":1,"max":120,"step":1,"nullable":false,"exposed_to_ywk":true,"effective":true,"presets":[10,40],"group":"quality","label":"サンプリング歩数","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:481・minimum=1 maximum=120 step=1）"},
-   {"key":"cfg_scale_text","type":"number","default":3.0,"min":0.0,"max":10.0,"step":0.1,"nullable":false,"exposed_to_ywk":true,"group":"emotion","label":"感情表現の強さ","description":"本文条件（本文の文字列そのもの＝挿した絵文字を含む）への追従の強さ。上げるほど本文どおりに読み、絵文字で指定した表情も強く出るが、上げすぎると不自然になる。発音・滑舌が弱いときに少し上げる。0 は本文条件の誘導を切る（実用下限は 1.0 付近）。","note":"本体はこの欄を「感情表現の強さ」の表示名で出し、IsEmotion を立てて「感情」の帯に置く（decisions.md 100・表示名は AivisSpeech の intonationScale と同じだが帯は違う＝Aivis は基本帯・目盛りは互換でない＝Aivis 0〜2 中立 1.0／Irodori 0〜10 中立 3.0）。0 は本文 CFG の枝そのものを外す（上流 rf.py:264 has_text_cfg = cfg_scale_text > 0）＝表情が薄くなるのではなく本文への追従が弱る。caption／cfg_scale_caption は演技指示の欄（caption を使うときだけ意味がある）。decisions.md 99","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:520-526）"},
+   {"key":"num_steps","type":"integer","default":40,"min":1,"max":120,"step":1,"nullable":false,"exposed_to_ywk":true,"effective":true,"presets":[10,40],"group":"quality","label":"声の作り込みの回数","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:481・minimum=1 maximum=120 step=1）"},
+   {"key":"cfg_scale_text","type":"number","default":3.0,"min":0.0,"max":10.0,"step":0.1,"nullable":false,"exposed_to_ywk":true,"group":"emotion","label":"感情表現の強さ","description":"大きいほど本文どおりに読み、絵文字の表情も強く出ます。上げすぎると不自然に、1 より下げると本文どおりに読みにくくなります。","note":"本文条件（本文の文字列そのもの＝挿した絵文字を含む）への追従の強さ。発音・滑舌が弱いときに少し上げる。0 は本文条件の誘導を切る（実用下限は 1.0 付近）。本体はこの欄を「感情表現の強さ」の表示名で出し、IsEmotion を立てて「感情」の帯に置く（decisions.md 100・表示名は AivisSpeech の intonationScale と同じだが帯は違う＝Aivis は基本帯・目盛りは互換でない＝Aivis 0〜2 中立 1.0／Irodori 0〜10 中立 3.0）。0 は本文 CFG の枝そのものを外す（上流 rf.py:264 has_text_cfg = cfg_scale_text > 0）＝表情が薄くなるのではなく本文への追従が弱る。caption／cfg_scale_caption は演技指示の欄（caption を使うときだけ意味がある）。decisions.md 99","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:520-526）"},
    {"key":"t_schedule_mode","type":"enum","default":"…","enum":["linear","sway"], …},
    …（`IrodoriOptions` 44 欄を全部載せ、末尾に配布版の 2 欄 `voice_caption`・`instructions` を足す＝46 行。既定は **env 反映後の実効値**＝`settings.default_*` があればそれ、無ければ `SamplingRequest` の dataclass 既定。`cfg_scale_caption` は Server 実効値 3.0 を採り、gradio 4.0 は `note` に残す。`speaker_kv_min_t` は「`speaker_kv_scale` 指定時のみ 0.9 に解決」を `note` に書く）
  ],
@@ -701,6 +735,15 @@ Content-Type: application/json
   `group` は配布版自身の UI 用＝本体は帯の判断に使わない（`caption`・`cfg_scale_text`・`cfg_scale_caption` の 3 欄が `group:"emotion"`・
   `max_caption_len` も同じ群に居る＝群は本体の帯ではない）。
   **`description` は `NoteToolTip` に写してよい・`note` は写さない**（実装席向けの注記＝裁定番号や上流の行番号を含む）。
+  **`exposed_to_ywk: true` の欄（`request` の `voice`・`speed` も）の `description` は、利用者がそのまま読む文**＝
+  何が変わるか・どちらに動かすとどうなるかを 1〜2 文で書く。ほかの設定は `label` の名で呼び、欄名・檔名・行番号・状態コードは
+  `note` に置く（v2.2.1 から。それより前の版の `description` には実装の説明が混じる）。`exposed_to_ywk: false` の行の
+  `description` は開発者向けのまま。
+  **`label` も、何が変わるかが名前から分かる日本語にする**（v2.2.1・本体の初見の検分で「何の歩数か分からない」「予約の設定に見える」と出た為）＝
+  `num_steps`「声の作り込みの回数」・`t_schedule_mode`「作り込みの進め方」・`sway_coeff`「sway の配分の強さ」・`cfg_scale_caption`「演技指示の効きの強さ」・
+  `cfg_scale_speaker`「声の似せ方の強さ」・`seed`「読み方を決める番号（シード）」。**鍵（`key`）は変えていない。**
+  v5 で効かない欄（`effective: false`）の `description` は、「GPU で動かすときの、…です。」と何の設定かを先に言い、続けて
+  「「CPU（高速）」では使わない設定です。動かしても声は変わりません。」と書く。
   ただし本体の Number の帯は現状 `Note`／`NoteToolTip` を出さない（出るのは Text だけ＝`TextParamViewModel.cs:82-83`）＝出したいなら本体側の 1 手が要る。
 - **`exposed_to_ywk: true` の欄に `default: null` は 0 件**（「既定が決まっていない」を返さない）。
   `caption`・`seed` のように「未指定」が意味を持つ欄は `default: ""`＋`nullable: true` で表す
@@ -723,18 +766,19 @@ Content-Type: application/json
 
 ### 5-4 モデルの系統で変わる所（v2.2.0・`docs/design/cpu-fast.md` §4）
 
-**行も、本体に見せる 10 個（`rules.exposed_to_ywk`）も、`default` も、系統で変わらない。変わるのは次の 5 つだけ。**
+**行も、本体に見せる 10 個（`rules.exposed_to_ywk`）も、`default` も、系統で変わらない。変わるのは次の 6 つだけ。**
 
 | 欄 | v4 | v5 |
 |---|---|---|
-| `model` | `{"family":"v4","name":"Aratako/Irodori-TTS-v4.1-Small"}` | `{"family":"v5","name":"dena-ai/Irodori-TTS-v5-Small-PDD-4step"}` |
+| `model`（`sound_key`・`render` は⑹ 6-2） | `{"family":"v4","name":"Aratako/Irodori-TTS-v4.1-Small", …}` | `{"family":"v5","name":"dena-ai/Irodori-TTS-v5-Small-PDD-4step", …}` |
 | `irodori[].effective` | 全行 `true` | 使わない行と断る行は `false`（⑶ 3-6 ⑵） |
 | `rules.emoji` | `passthrough` に 45 種 | `passthrough: []`・**`mapped_to_tags`** に 45 種（タグへ置き換える絵文字） |
 | `checkpoint.hf`・長さの上限 | 実効のチェックポイント | v5 の配布元の名・読込後は `max_text_len` 1024／`max_caption_len` 256 |
-| `input`・`caption` の `description` | 今までどおり | v5 での効き方の文 |
+| `input`・`caption`・`speed` の `description` | v4 での効き方の文 | v5 での効き方の文 |
+| 本体に見せる欄のうち `effective: false` の 6 欄の `description` | v4 での効き方の文 | 6 欄とも「「CPU（高速）」では使わない設定です。動かしても声は変わりません。」（v2.2.1 から） |
 
 - **`effective`**（`bool`・`irodori` の全行）＝**いまのモデルでその欄が効くか**。**欄が無い（v2.1.4 以前）＝`true`**。`false` の行も受けて
-  検査する（⑶ 3-2）。**本体は、効かない欄のつまみを灰色にしてもよいし、今までどおり出したままでもよい**。
+  検査する（⑶ 3-2）。`description` は系統で変わるので、**系統が変わったら読み直す**。**本体は、効かない欄のつまみを灰色にしてもよいし、今までどおり出したままでもよい**。
 - **`num_steps` の `default` は v5 でも 40 のまま**＝実際は 4 ステップで動くが、4 とは名乗らない（本体が 4 を覚えて送り返し、
   v4 に戻ったときに 4 ステップで読んでしまうため）。「`default` は実効値」（⑸ の冒頭）の**ただ 1 つの例外**は、この
   「`effective: false` の行」である。
@@ -923,8 +967,8 @@ Content-Type: application/json
   （`IRODORI_MODEL_DEVICE`／`IRODORI_CODEC_DEVICE`）だけで決まる＝1 プロセス 1 デバイス。
   ランチャで選んだ GPU が**暗黙に**使われる（`decisions.md` 15・⑼ の D-7）。
   `/ywk/status` は**表示と記録のため**の口であって、切り替えの口ではない。
-  **切り替え・休止・復帰の口は ⑽（制御の口・18089）**に在る（次の版）。
-- **次の版で `/ywk/status` に足す 2 欄（⑽・`schema` は上げない）**：
+  **切り替え・休止・復帰の口は ⑽（制御の口・18089）**に在る（v2.1.0 から）。
+- **v2.1.0 で `/ywk/status` に足した 2 欄（⑽・`schema` は上げない）**：
   - **`control`**（`object`）＝`{"port":18089|null}`。**ランチャが実際に開いた制御の口の番号**
     （ランチャが env `YWK_CONTROL_PORT` で wrapper に渡した値）。開けなかった・渡されていない
     ときは `null`。**欄そのものが無い個体（v2.0.12 以前）は「制御の口が無い版」**である。
@@ -995,8 +1039,12 @@ Content-Type: application/json
 ### 6-2 `model`＝モデルの系統（v2.2.0・`docs/design/cpu-fast.md` §4-1）
 
 ```json
-"model": {"family": "v4", "name": "Aratako/Irodori-TTS-v4.1-Small"}
-"model": {"family": "v5", "name": "dena-ai/Irodori-TTS-v5-Small-PDD-4step"}
+"model": {"family": "v4", "name": "Aratako/Irodori-TTS-v4.1-Small",
+          "sound_key": "Irodori-TTS-v4.1-Small/rocm-gfx1151/bf16/bf16",
+          "render": {"variant": "rocm-gfx1151", "precision": "bf16", "codec_precision": "bf16", "caption_voice": "per_request"}}
+"model": {"family": "v5", "name": "dena-ai/Irodori-TTS-v5-Small-PDD-4step",
+          "sound_key": "v5-pdd4-q8_0/w768-48k/int8/capfix2",
+          "render": {"decoder": "w768-48k", "precision": "int8", "weights": "q8_0", "caption_voice": "fixed"}}
 ```
 
 - **同じ物が `/ywk/status.model` と `/params.model` の 2 か所に載る**。どちらを読んでもよい。
@@ -1007,6 +1055,20 @@ Content-Type: application/json
   4. **プロセスが替われば変わりうる**＝利用者が動かし方を替える・GPU を切り替える（⑽ 10-4）と、起き直した後の値が変わる。
      **繋ぎ直したら読み直す**（`pid` が変わった回も同じ）。覚えた値を保存しない。
 - **`name`** は配布元の名前（表示と記録のため）。**綴りから系統を当てない**＝版が上がれば変わりうる。
+- **`sound_key`**（文字列・v2.2.1）＝**同じ要求でも音が変わる「起こすときの設定」が変わると、必ず変わる 1 つの印**。音声を控えておく本体は、
+  これを控えの鍵に混ぜる。**中身を読み解かない**（同じか違うかだけを見る。綴りは版が上がれば変わりうる）。
+  - **変わるとき**＝v5：モデルの檔・復号器・精度・キャプションの声の固定の入切とその決め方の版（⑶ 3-6 ⑸）。v4：モデル・`variant`・
+    モデルの精度・コーデックの精度。
+  - **変わらないとき**＝スレッド数（音のバイト列は同じ）。読込の前と後。`runtime.loaded` が `false` の間も正しい値が載る。
+  - **入っていない物**＝配布版の版（`version`）・話者の録音・辞書・使う GPU の個体。
+  - **欄が無い＝古い版**（v2.2.0 以前）。
+  - **読み上げ側が起き直したら読み直す**（切り替え・休止からの復帰の後。`family` の決まり 4 と同じ）。
+- **`variant_label`**（文字列・v2.2.1）＝**いまの動かし方の、利用者に見せる名**＝`"CPU（高速）"`・`"RTX（CUDA）"`・`"Radeon（ROCm）"`・`"CPU"`。
+  配布版の画面と同じ語なので、本体は「いまは『…』で動いているので、この設定は使われません。」のような文にそのまま差せる。
+  **判定には使わない**（効くかは `effective`・系統は `family`）。知らない動かし方では欄ごと無い。欄が無い版は、名を言わない。
+- **`render`**（v2.2.1）＝同じことを人が読むための欄。**鍵には使わない**。v5＝`decoder`・`precision`・`weights`・`caption_voice`／
+  v4＝`variant`・`precision`・`codec_precision`・`caption_voice`。**`caption_voice`** は `"fixed"`（固定が入）か `"per_request"`（文ごと）。
+  `"fixed"` は設定の話で、その回が固定した声だったかは `X-Ywk-Voice-Fixed` で判る。
 - いま v5 になるのは動かし方「CPU（高速）」（`variant:"cpu-fast"`）だけで、ほかは全部 v4。**この対応も当てにしない**（正は `family`）。
 - **本体は読まなくてもよい**＝読まずに今までどおり送っても、両方の型のキャプションを送っても、どちらの系統でも 200 になる（⑶ 3-6）。
 
@@ -1198,7 +1260,7 @@ Content-Type: application/json
   `/ywk/status` に欄が 1 つ増えるだけ。変わるのは答えの中身（辞書で置き換えた本文が読まれる）。
 - **上流の pin**＝`/ywk/status.upstream` に `irodori_tts`・`server` の短い commit を載せる。
   上流を上げるときは、`/params` と上流 openapi の突合ログ（⑸）に差分が出るので、それを見て本書を直す。
-- **次の版の制御の口（⑽）も `/params` の `schema` を上げない**（司令官の号令 2026-12-24）＝18088 の口は
+- **v2.1.0 の制御の口（⑽）も `/params` の `schema` を上げない**（司令官の号令 2026-12-24）＝18088 の口は
   1 つも消えず、意味も変わらない。増えるのは `/ywk/status` の 2 欄（`control`・`device.id`＝⑹）と、
   **ランチャが持つ別のポート（18089）の口**である。制御の口は自分の `schema`（`GET /ywk/control` の
   `schema: 1`）を持ち、上げる規則はここと同じ（欄を消す・意味を変えるときだけ）。
@@ -1209,6 +1271,7 @@ Content-Type: application/json
   `emoji.mapped_to_tags`・要求の 2 欄（⑶ 3-1）・`code` 1 つ（`ywk_unsupported_on_model`）・任意の応答ヘッダ 1 つ（`X-Ywk-Ignored`）。
   **応答の側は「知らない欄は無視」で足りるが、要求の側は違う**＝古い個体は知らない欄を 400 にするので、新しい 2 欄は
   `rules.captions` が在ると見てから送る。
+- **v2.2.1 の `model.sound_key`・`model.render`（⑹ 6-2）と `X-Ywk-Voice-Fixed`（⑶ 3-4）も `schema` を上げない**＝足しただけ。
 - **配布版の版**＝`/ywk/status.version`。
 - **変更時の告知**＝本書を直し、契約テストの題目を書き換え、本体側（便 F）に知らせる。
   **本書と実装が食い違ったら実装が正で本書が誤り**ではなく、**契約テストが正**である
@@ -1241,7 +1304,13 @@ Content-Type: application/json
 
 ---
 
-## ⑽ GPU の選択・休止・復帰（制御の口・`127.0.0.1:18089`）＝**次の版**
+## ⑽ GPU の選択・休止・復帰（制御の口・`127.0.0.1:18089`）＝**v2.1.0 から**
+
+> **どの版から在るか**＝**v2.1.0**＝制御の口そのもの（10-1〜10-6 の `GET /ywk/control`・`GET /ywk/gpus`・`POST /ywk/gpu/select`・
+> `POST /ywk/sleep`・`POST /ywk/wake`）と、混載の切り替え。／**v2.1.4**＝`gpu_pressure`（10-2）。／**v2.2.0**＝CPU（高速）で動いている間の
+> 答え方（`gpu.current` が `null` など）。／**v2.2.1**＝`preparation`（10-2 の「準備の段階」）・409 `ywk_preparing`（10-4・10-5）・
+> 断る 503 の 2 つのヘッダ（⑶ 3-3）・起動の途中で読込に失敗した個体を落とす事（10-4）。
+> 下の段の「2 つの版を 1 つのアプリにまとめる作業の後に効く（いまの版は…）」は、v2.1.0 より前に書いた記載である。
 
 > **この節は、作る前に本体の席と形を合わせた約束である**（司令官の号令 2026-12-24・本体の席との往復）。
 > **口の実装は入った**（ランチャの `Services/Control/`・釘は `ControlEndpointTests`）。
@@ -1277,6 +1346,14 @@ Content-Type: application/json
   （休止中・停止中・失敗の後も）`GET /ywk/control` は 200 を返す**。
   ⇒ **「18089 が 200 で `state=sleeping`」＝休止中**／**「18089 も繋がらない」＝ランチャが居ない**、と
   本体は分けて読める。
+- **exe を起こしてから 18089 が開くまでに、少し間が在る**＝窓が見える前には開くが、その前に置き場の用意・設定の読み・同梱の声の写しが済む
+  （古い版からの移し替えが走る回は、もっと延びうる。**何秒かは測っていない**）。⇒ **起こした直後の「つながらない」は「まだ」と読む**。
+  開いた後は、はじめの準備の画面が出ている間も、ダウンロードの間も答える。もう動いているランチャの exe を起こした回は、
+  いまの窓が前に出るだけで、2 つ目は終わる。
+- **本体が起こす時は、引数 `--from-host` を付ける**（v2.2.1 から・古い版は引数を読まないので付けても害は無い）＝アプリの窓は、
+  **利用者の手が要る時（`needs_user` が立った時）と失敗した時（`failure`）まで、いま前に在る窓の後ろに居る**。準備が自分で最後まで進む回は、
+  1 度も前に出ない。もう動いている回は、いまの窓を前に出さずに 2 つ目が終わる。利用者が自分でアプリの窓に触った後は、ふだんどおり。
+  引数が無ければ、今までどおり前に出る。
 - **18089 を掴めなかったとき、ランチャは別の番号へ逃げない**（裁定 52 と同じ流儀）＝ランチャの画面に
   理由を出し、制御の口は無しで動く（合成は今までどおり）。そのとき `/ywk/status.control.port` は
   **`null`**（⑹）。本体の見方＝固定の 18089 を先に見て、駄目なら `/ywk/status.control` を見る。
@@ -1313,7 +1390,8 @@ Content-Type: application/json
  "gpu_pressure":{"state":"ok|slow","cause":"vram_full|evicted"|null,
                  "affected_total":int,"affected_consecutive":int,"slow_count":int,"slow_since":"…Z"|null,
                  "last_affected_at":"…Z"|null,"last_checked_at":"…Z"|null,"last_ratio":3.8|null},
- "server":{"port":18088,"pid":int|null}}
+ "server":{"port":18088,"pid":int|null},
+ "preparation":{…準備の段階（v2.2.1・下の節）…}}
 ```
 
 - **所要は 100 ms 以内・どの状態でも待たせない**（ランチャが手元に持っている値を返すだけ）。
@@ -1409,6 +1487,120 @@ Content-Type: application/json
 - **18088 の `runtime` と食い違って見える瞬間は在る**（ランチャは wrapper を 2 秒おきに見ている）＝
   **合成してよいかの最後の判断は今までどおり 18088 の `runtime.loaded`**・切り替えと休止の進みは 18089。
 
+#### 準備の段階（`preparation`・v2.2.1）
+
+はじめの準備（ダウンロード・使えるようにする・起動・読み込み）が**いまどこに居て、何を待っているか**を、本体が利用者に見せるための欄。
+**最上段に必ず在る**（`schema` は 1 のまま）。**欄が無ければ v2.2.0 以前**＝今までどおり `state` だけで見る。
+設計＝`docs/design/preparation-status.md`・裁定＝`decisions.md` 175。段階ごとの実物の写し＝`control-samples.json` の `control.prep_*`。
+
+```json
+"preparation":{"active":true,"stage":"downloading_model","label":"声のデータをダウンロードしています",
+  "started_at":"…Z","stage_since":"…Z","overall":0.569,
+  "download":{"label":"声のデータ","done_bytes":1100000000,"total_bytes":1759757216,
+              "bytes_per_second":11000000,"eta_seconds":60},
+  "items":null,"progress_seq":111,"last_progress_at":"…Z","stall_after_seconds":90,
+  "failure":null,"needs_user":null}
+```
+
+| 欄 | 型 | 意味 |
+|---|---|---|
+| `active` | bool | 進んでいる・利用者を待っている・止まっている間 `true`。`idle` と `ready` だけ `false` |
+| `stage` | string | 下の表。**知らない値は「進行中」と読む** |
+| `label` | string | 利用者にそのまま見せられる短い文（秒・件数は入らない）。同じ `stage` でも字が違うことが在る |
+| `started_at` | 時刻\|null | この準備が始まった時刻（1 度も無ければ `null`） |
+| `stage_since` | 時刻 | いまの段階に入った時刻 |
+| `overall` | 0〜1\|null | 全体の進み（アプリの画面の棒と同じ重みつき＝時間の割合ではない）。**この回にする仕事だけの中での割合**＝もう在って飛ばす段は数えない（声のデータだけの回も 0 の近くから始まる）。始めの確かめている間は `null`。**戻らない**（利用者が前の画面へ戻って〔準備を始める〕を押し直した回だけ、`started_at` ごと数え直す）。**はじめの準備を通らない回（ふだんの起動・一式の入れ直し）は `null`**（その起動は `started_at` も新しくなる） |
+| `download` | object\|null | ダウンロードの 2 段階だけ。バイト数は**その段階で、この回に本当に落とす分の合計**（ファイル 1 つぶんではない・もう在るファイルは入らない）。`label`＝`動かすための一式`／`声のデータ`／`Microsoft の部品`。`total_bytes` は分からなければ `null`。**段階が替わる前に `done_bytes` は `total_bytes` に届く**。`bytes_per_second` と `eta_seconds` は、**測りが落ち着くまで（落ち始めから 5 秒以上）と、3 秒より長く止まっている間は `null`**（`0` とは言わない）＝`null` の間は残りの時間を見せない。**v4 の声のデータはまとめて届くので、最後まで `null` のことが在る**。〔もう一度〕の後は `done_bytes` が数え直しになる |
+| `items` | object\|null | バイトの無い段階の件数 `{"done":int,"total":int,"label":string}`（`installing`・`checking_files`・`preparing_voices`。分からない間は `null`）。`label`＝何を数えているかの短い名（`部品`／`ファイル`／`声`／`試し読み`） |
+| `progress_seq` | int | **本当に進んだ時だけ**増える（バイト・件数・段階・利用者待ちや失敗の変化）。時計では増えない。ランチャを開き直すと最初から数える＝**大小ではなく「前と違うか」で見る** |
+| `last_progress_at` | 時刻\|null | 最後に `progress_seq` が増えた時刻 |
+| `stall_after_seconds` | int\|null | この段階で、これだけ進みが無ければ「止まっているかもしれない」と見てよい秒数。`null`＝時間では判断しない |
+| `failure` | object\|null | `{"code","message","retryable"}`。`message` は**本体の窓にそのまま 1 行で出す文**（下の決まり）・`retryable`＝もう一度で直りうるか |
+| `needs_user` | object\|null | `{"kind","message","action_label"}`。利用者の手が要る時。`message` は同じく**そのまま出す文**。`action_label`＝押す物の字（無ければ `null`） |
+
+| `stage` | いつ | `stall_after_seconds` |
+|---|---|---|
+| `idle` | 準備は要らない・何も走っていない（止めてある・休止中・載った後に落ちた回も、ここ） | `null` |
+| `waiting_user` | 利用者の操作を待っている（`needs_user` が必ず在る） | `null` |
+| `downloading_runtime` | 動かすための一式と、要る機体では Microsoft の部品を落としている | 90 |
+| `installing` | 落とした物を使えるようにしている | 180 |
+| `downloading_model` | 声のデータを落としている | 90（v4 は 150＝落とした後の確かめで、数が止まって見える） |
+| `checking_files` | 始めに、何が要るかを確かめている（`label`＝「必要な物を確かめています」）／落とした後に、新しいファイルを確認している | 60（もう在る v4 の声のデータを確かめている間は 150） |
+| `starting_server` | 読み上げ側を起こしている | 60 |
+| `loading_model` | 声を読み込んでいる | 180 |
+| `preparing_voices` | 声の準備（`state` の `warming`）＝**もう合成できる** | 120 |
+| `ready` | 使える | `null` |
+| `failed` | 失敗して止まった（`failure` が必ず在る） | `null` |
+| `cancelled` | 利用者が〔中断する〕を押した（`active` は `true`・`needs_user` は `retry`） | `null` |
+
+| `failure.code` | いつ | `retryable` |
+|---|---|---|
+| `download_failed` | 動かすための一式を落とせない（回線・HTTP・無通信） | true |
+| `disk_full` | 空きが足りない（落とす前の検分と、途中で書けなくなった回） | true |
+| `hash_mismatch` | 落とした物が、配布元の物と合わない（長さか中身） | true |
+| `install_failed` | 使えるようにする所で失敗 | true |
+| `model_download_failed` | 声のデータを落とせない（**v4 では、回線と空き切れを分けられずここに入る**） | true |
+| `windows_parts_failed` | Microsoft の部品を入れられない（Windows の確認で「いいえ」を含む） | true |
+| `ledger_unreadable`・`notices_missing` | アプリのファイルが欠けている・壊れている＝入れ直しが要る | **false** |
+| `start_failed`・`load_failed`・`port_in_use`・`gpu_not_found` | 起こせなかった（`reason_code` と同じ名） | true（アプリのファイルや CPU の側が足りない回は false） |
+| `unexpected` | どれでもない | true |
+
+**知らない `code` は「失敗」とだけ読み、`message` を見せる。**
+
+| `needs_user.kind` | いつ | `action_label` |
+|---|---|---|
+| `consent` | お知らせへの同意の画面 | `次へ`（先に✓を入れないと押せない＝`message` もそう言う） |
+| `confirm_start` | 「これからすること」の画面 | `準備を始める` |
+| `choose_other_runtime` | 選んである動かし方が、この PC で使えない（ドライバが古い） | `null` |
+| `retry` | 失敗の後（`retryable: true`）・中断の後 | `もう一度`（準備の画面の外では `もう一度動かす`・`動かすための一式を入れ直す` など、その場の釦の字） |
+| `open_preparation` | 準備の画面を閉じたが、まだ要る | `はじめの準備をする` |
+| `start_manually` | 自動で起こさない設定・試作の Radeon で前回起こせなかった | `もう一度動かす`／`もう一度試す` |
+| `windows_permission` | Windows の確認の窓が「はい」を待っている（押した時点で終わる） | `はい` |
+| `answer_dialog` | Microsoft の部品が要るか調べられず、アプリが確認の箱を出している | `null` |
+
+実物の `message`（`control-samples.json` から）：
+
+```json
+"needs_user":{"kind":"consent","message":"irodori-TTS の画面で、お知らせを読んで✓を入れ、〔次へ〕を押してください。","action_label":"次へ"}
+"needs_user":{"kind":"windows_permission","message":"irodori-TTS の準備のため、Windows の確認で「はい」を押してください。","action_label":"はい"}
+"failure":{"code":"model_download_failed","message":"irodori-TTS の声のデータをダウンロードできませんでした。","retryable":true},
+"needs_user":{"kind":"retry","message":"irodori-TTS の画面で、〔もう一度〕を押してください。","action_label":"もう一度"}
+```
+
+**決まり**：
+
+- **`needs_user.message` と `failure.message` は、本体がそのまま見せるための文**＝どれも「irodori-TTS …」で始まる 1 行で、45 字まで
+  （多くは 40 字まで）・絶対パスは入らない。アプリの画面に出る長い説明とは別の文である。**字は後の版で直しうる**＝判定は `kind`・`code`・`stage` で。
+- **「合成してよいか」は今までどおり `state` と 18088 の `runtime.loaded` が正**。`preparation` は利用者に見せるための欄である。
+  準備の画面を使える間に開き直した回は、`state=ready` のまま `stage=waiting_user` になりうる。そこから準備をやり直すと、
+  起動の段でいまの読み上げ側を止めて起こし直す＝読み上げている途中の分は切れる。
+- **`state` の 8 値は動かない**＝準備中は `stopped` のまま、失敗の後のやり直し中は `failed` のままが在りうる。
+  ⇒ **`preparation.active` が `true` の間は、`state` より `preparation` を先に見せる**。
+- **準備が要ると決まった回は、準備の画面を出す前から `waiting_user`**＝本体の最初の 1 回の GET から分かる
+  （押さずに始まるかもしれない回だけは、決まるまで `checking_files`・`needs_user` は `null`）。自動で起こす回は、最初から `starting_server`。
+- **最後の画面（「使えます。」）は利用者待ちにならない**＝読み上げ側はもう使える（`preparing_voices` か `ready`）。
+- **走っている物を時間で見切らない**。**待ち方**＝
+  1. `active` が `false` になる・`preparing_voices` に着く・18088 の `runtime.loaded` が `true` になる、のどれかまで待つ。
+  2. **`needs_user` が在る間は、時計を止める**（どれだけ待つかは利用者次第）。`message` と `action_label` を見せる。
+  3. `failure` が在れば `message` を見せる。`needs_user` が無い失敗（`retryable: false`）は、待っても進まない。
+  4. それ以外は、`last_progress_at` から `stall_after_seconds` を過ぎて初めて「止まっているかもしれない」と見せる。**これは失敗ではない**
+     （アプリの側はまだ取り直していて、また進み出すことがある。取り直しを使い切れば `failed` になる）。`progress_seq` が変われば数え直す。
+     **全体の秒数で打ち切らない**＝声のデータだけで 1.8〜3.5 GB ある。
+- **準備のために走っている・待っている間の `POST /ywk/gpu/select`・`/ywk/sleep`・`/ywk/wake` は 409 `ywk_preparing`**
+  （`message` は、走っている間と利用者を待っている間で違う）。当たるのは、**準備の画面が開いている間
+  （これから開く時を含む。その中の失敗・中断も）と、準備か一式の入れ直しが走っている間だけ**。
+  画面を閉じた後（`open_preparation`）と、画面の外の入れ直しが失敗・中断した後は、`preparation` に `waiting_user`・`failed`・`cancelled` が
+  見えていても断らず、**今までどおり `state` で答える**（休止中なら wake は 202・1 度も起きていなければ `ywk_stopped_by_user`）。
+  **ふだんの起動（`starting_server`・`loading_model`・`preparing_voices`）と `start_manually` は当たらない**＝今までどおり答える。
+  アプリの画面からの操作は止めない。
+- **お知らせへの同意は、必ず利用者の手で行う**＝同意を代わりに済ませる口は無い。同意は文面ごとで、文面が変わればもう一度要る。
+- **声のデータだけが足りない回は、〔準備を始める〕を待たずに始まる**（`settings.json` の `autoContinuePreparation`・**既定は入**・画面には出さない・
+  `decisions.md` 175）。条件は全部＝同じ文面に同意済み・保存してある動かし方が選ばれている物と同じで、この PC で使える・一式が揃っている。
+  **一式が無い・壊れている・古い回は、押されるのを待つ。まったく新しい PC では、同意も〔準備を始める〕も要る。**
+  **自動で始まる回に `confirm_start` は出ない**＝始めるかを決めるまでは `checking_files`（「必要な物を確かめています」）で、押してもらう必要が
+  在ると決まった時に初めて `confirm_start` になる。本体は設定を当てにせず、`needs_user` が在るかで見る。
+  押さずに始めて最後まで通った回は、準備の窓も自分で閉じる（途中で止まった回は開いたまま＝理由が読める）。
+
 ### 10-3 `GET /ywk/gpus`＝一覧（使えない GPU も理由つき）
 
 ```json
@@ -1457,6 +1649,7 @@ body＝`{"id":"<GPU の id>","drain_seconds":15}`（`drain_seconds` は任意・
 | **400** `ywk_gpu_unknown` | 知らない id |
 | **409** `ywk_gpu_unusable` | `usable: false` の GPU（`message` に理由） |
 | **409** `ywk_control_busy` | 別の頼み事が進行中（body の `error` に加えて `operation` を返す） |
+| **409** `ywk_preparing` | 準備が走っている・準備のために利用者を待っている（v2.2.1・10-2 の「準備の段階」） |
 
 - **CPU で動いている間の select**（v2.2.0）＝**ふつうの切り替えとして受ける**（202）。その GPU を動かす一式が入っていれば、
   動かし方ごと GPU 用に替えて起こし直す＝**CPU（高速）から移ると系統も v5 → v4 に変わる**（⑹ 6-2 の 4）。前に選んだ GPU と同じ id でも
@@ -1472,8 +1665,11 @@ body＝`{"id":"<GPU の id>","drain_seconds":15}`（`drain_seconds` は任意・
   待ちが上限まで延び、最後に走っていた 1 件が切れる。**503 の間のコメントは、今の本体では読まれず
   代わりの声にも回らない**（本体の席が確かめた事＝503 は「壊れた」に数えない）ので、待ちは短いほど良い
   ＝**ランチャの画面から押す休止と切り替えは、待ちの上限を 5 秒にする**。
+  **v2.2.1 から、この 503 は `Retry-After: 5` と `X-Ywk-Quiesced: 1` を持つ**（⑶ 3-3）。コメントを捨てない送り直し方は ⑶ 3-4。
 - **`failed` の個体は口を開けたまま残さない**＝読込に失敗した・切り替えに失敗した子は、ランチャが落として
-  18088 を閉じる（起動の待ちの最中は前から・載った後の見張りで届いた回は今回から）。生きたまま 503 を
+  18088 を閉じる（載った後の見張りで届いた回は v2.1.0 から・**起動の待ちの最中に読込が失敗した回は v2.2.1 から**＝v2.2.0 までは
+  この回だけ子が生き残って 18088 が開いたままで、〔もう一度〕も「既に起きています」で通らなかった。本書の前の記載「起動の待ちの最中は
+  前から」は誤り。それでも子が残っていた回は、次に起こす前に落とす）。生きたまま 503 を
   返し続けると、今の本体はその間ずっと担当のコメントを読まない。閉じれば「つながらない」になり、
   本体の「代わりの声」の路に乗る。理由 1 行は `GET /ywk/control` の `reason` に残る。
 - **`drain_seconds`**＝走っている合成が終わるのを待つ上限（合成は途中で取り消せない＝⑶ 3-4）。
@@ -1493,9 +1689,12 @@ body＝sleep は `{"drain_seconds":15}`（任意・同上）／wake は `{}`。
 | wake | **200** `{"state":"…","changed":false}` | 休止していない（`loading`／`warming`／`ready`） |
 | wake | **409** `ywk_stopped_by_user` | `stopped`＝利用者がランチャで止めた物を、本体からは起こさない |
 | 両方 | **409** `ywk_control_busy` | 別の頼み事が進行中 |
+| 両方 | **409** `ywk_preparing` | 準備が走っている・準備のために利用者を待っている（v2.2.1。それまで wake は、準備中でも `ywk_stopped_by_user` と答えていた） |
 
 - **休止＝wrapper のプロセスを終える**＝VRAM もメインメモリも OS に返る。ランチャと 18089 は残る。
   CPU（高速）でも同じ口で休止・復帰する（返るのはメインメモリだけ・復帰は選んである動かし方のまま）〔コードの範囲・実機では未確認〕。
+- **休止へ向かう間に断る合成の 503 にも、`Retry-After: 5` と `X-Ywk-Quiesced: 1` が付く**（v2.2.1・⑶ 3-3）。**休止は切り替えと違って、
+  待っていても戻らない**＝`suspending` が `sleeping` に着いたら、取っておいたコメントは代わりの声へ回す（⑶ 3-4 の 4）。
 - **休止は次の起動へ持ち越さない**（ランチャを起こし直せば普通に起動する）。**選んだ GPU は持ち越す**
   （司令官の裁定 2026-12-24 夜＝「休止のまま起こす」起動引数は作らない）。
 - **利用者が休止と再開を押せる所は、当面ランチャの画面だけ**（同じ裁定＝本体はまだ休止と再開の画面を
@@ -1535,7 +1734,8 @@ body＝sleep は `{"drain_seconds":15}`（任意・同上）／wake は `{}`。
 |---|---|
 | 古い本体 × 新しい配布版 | 18088 は何も変わらない＝今までどおり動く。利用者がランチャで GPU を替えた・休止させた間は「エンジンが起動していない」と見える（他のエンジンは無傷・戻れば次のスキャンで戻る） |
 | 新しい本体 × 古い配布版（v2.0.12 以前） | 18089 に繋がらず、`/ywk/status` に `control` の欄が無い＝**制御の口が無い版**。合成は今までどおり |
-| どちらも繋がらない | ランチャが動いていない |
+| 新しい本体 × v2.1.0〜v2.2.0 の配布版 | 18089 は答えるが **`preparation` の欄が無い**＝準備中も `state=stopped`・`changed_by=startup` のまま動かない。準備の進みは分からない |
+| どちらも繋がらない | ランチャが動いていない（起こした直後なら「まだ」＝10-1） |
 
 - **判定の順**＝`GET http://127.0.0.1:18089/ywk/control` が 200 で `engine=irodori-ywk` → 新しい版／
   繋がらず `/ywk/status` が 200 で `control` 無し → 古い版／`control.port` が `null` → 新しい版だが
@@ -1555,7 +1755,12 @@ body＝sleep は `{"drain_seconds":15}`（任意・同上）／wake は `{}`。
 `何も判じていない間のgpu_pressureはokと0とnull`／
 `休止中のgpu_pressureは何も判じていない形で新しい子は0から始まる`／
 `切り替えの間と後のgpu_pressureは前の子の数を持ち越さない`／
-`前の子の遅れて届いた標本は新しい子の物として出さない`／`応答の写しは実物と同じ`（`ControlEndpointTests`）・wrapper の側＝
+`前の子の遅れて届いた標本は新しい子の物として出さない`／`応答の写しは実物と同じ`（`ControlEndpointTests`）・
+準備の段階＝`何も無ければidleで_欄は全部在る`／`働く段階は止まったと見てよい秒を持つ`／`進んだ数は本当に進んだ時だけ増え_時計では増えない`／
+`開いた時の決まりは_窓を出す前から見える`／`読み上げ側の段階は子の状態から導き_口の頼み事は断らない` ほか（`PreparationTests`）と、はじめの準備の
+通し（`PreparationEndToEndTests`）・`読込に失敗した個体は理由つきで失敗になり_口を開けたまま残らない`／
+`読込に失敗した後のもう一度は_止める手なしで通る`（`RoundTwoCorrectionTests`）・503 のヘッダ＝`tests/contract/test_quiesce.py`・
+音の無い答え＝`tests/contract/test_cpu_backend.py`・wrapper の側＝
 `test_status_repeats_the_control_port_and_the_gpu_id` ほか 3 本（`tests/contract/test_status.py`）・
 `gpu_pressure` の判じ方とヘッダ＝`tests/contract/test_gpu_pressure.py`。
 

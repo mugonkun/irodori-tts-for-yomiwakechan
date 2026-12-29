@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using IrodoriTtsYwk.Launcher.Audio;
 using IrodoriTtsYwk.Launcher.Contracts;
 using IrodoriTtsYwk.Launcher.Mvvm;
+using IrodoriTtsYwk.Launcher.Services.Control;
 using IrodoriTtsYwk.Launcher.Services.Gpu;
 using IrodoriTtsYwk.Launcher.Services.Ledger;
 using IrodoriTtsYwk.Launcher.Services.Logging;
@@ -131,6 +132,14 @@ public sealed class MainViewModel : ObservableObject
         LogFile = new LauncherLogFile(paths.LogDir);
         Status.LogSink = LogFile.Append;
 
+        // 試し用の絞りが効いている回だけ、記録に 1 行（画面には出さない）。
+        if (AppServices.Downloader is HttpDownloader { MaxBytesPerSecond: long limit })
+        {
+            LogFile.Append("試し用の絞り＝ダウンロードを毎秒 "
+                + limit.ToString(CultureInfo.InvariantCulture) + " バイトまでにします（"
+                + HttpDownloader.TestMaxBytesPerSecondVariable + "）。");
+        }
+
         Status.ApplySettings(settings);
 
         Voices = new VoicesViewModel(
@@ -147,7 +156,11 @@ public sealed class MainViewModel : ObservableObject
             Log = line => Status.AppendLog(line),
         };
 
-        Try = new TryViewModel(static () => AppServices.Wrapper, player, settings);
+        Try = new TryViewModel(static () => AppServices.Wrapper, player, settings, store)
+        {
+            // 別の糸から来る＝画面（Status）を通さず、檔へ直に落とす。
+            Log = LogFile.Append,
+        };
 
         // 辞書（decisions.md 166）＝<データ樹>\dictionary.json の唯一の書き手。読み手は wrapper。
         Dictionary = new DictionaryViewModel(
@@ -253,8 +266,54 @@ public sealed class MainViewModel : ObservableObject
 
     public AboutViewModel About { get; }
 
-    /// <summary>設定の「使う GPU」（両対応版）。一覧と切り替えの手は主窓が差す。</summary>
+    /// <summary>主窓の「使う GPU」（両対応版）。一覧と切り替えの手は主窓が差す。</summary>
     public GpuPickerViewModel GpuPicker { get; } = new();
+
+    /// <summary>
+    /// 準備の段階（<c>GET /ywk/control</c> の <c>preparation</c>）の持ち主。書くのはここと
+    /// はじめの準備の画面、読むのは制御の口の糸。
+    /// </summary>
+    public PreparationTracker Preparation { get; } = new();
+
+    /// <summary>
+    /// <b>アプリを開いた時の決まり</b>を、窓を出す前・口を開ける前に準備の段階へ写す
+    /// （<c>MainWindow.OnLoaded</c> と同じ順で見る）。
+    /// </summary>
+    public void PublishLaunchDecision()
+    {
+        if (NeedsFirstRun || NeedsAcquisition)
+        {
+            AnnounceWizard();
+        }
+        else if (_settings.HeldAfterFailure() || !_settings.AutoStartServer)
+        {
+            Preparation.WaitForUser(PreparationNeeds.StartManually(_settings.HeldAfterFailure()));
+        }
+        else
+        {
+            Preparation.ExpectStart();
+        }
+    }
+
+    /// <summary>
+    /// この後すぐ はじめの準備の窓を出す＝先に利用者待ちを立てる。<b>押さずに始まるかもしれない回は、待ちと言わず
+    /// 「確かめています」と言う</b>（決めるのは窓＝<see cref="FirstRunViewModel.TryAutoContinueAsync"/>）。
+    /// </summary>
+    public void AnnounceWizard()
+    {
+        if (!FirstRunViewModel.NoticesAccepted(_paths, _settings))
+        {
+            Preparation.WaitForUser(PreparationNeeds.Consent);
+        }
+        else if (FirstRunViewModel.MayAutoContinue(_paths, _settings))
+        {
+            Preparation.CheckNeeds();
+        }
+        else
+        {
+            Preparation.WaitForUser(PreparationNeeds.ConfirmStart);
+        }
+    }
 
     /// <summary>初回取得を通していないか（窓が開いた直後にウィザードを出す判断）。</summary>
     public bool NeedsFirstRun => !_settings.FirstRunCompleted;
@@ -297,6 +356,9 @@ public sealed class MainViewModel : ObservableObject
         UiStrings.AcquisitionRestart
         + (string.IsNullOrWhiteSpace(summary) ? string.Empty : "（" + summary.Trim() + "）");
 
+    /// <summary>このランチャが最後に起こせた動かし方（まだ 1 度も起こせていなければ null）。</summary>
+    private string? _startedVariant;
+
     /// <summary>取得の済み具合を見直す（構築時と、ウィザードを閉じた後）。</summary>
     private void RefreshAcquisition()
     {
@@ -310,6 +372,13 @@ public sealed class MainViewModel : ObservableObject
             // 帯の 1 手も 詳しい状態 の〔はじめの準備をする〕も同時に消えていた。
             Status.ApplyAcquisition(true);
             Status.ApplyFirstRunPending(true);
+
+            // 口へは、本当に要る回だけ言う＝この動かし方で 1 度起きていて物も揃っているなら、休止しただけで
+            // 「準備の窓を開いて」と言わない（休止が準備待ちに見えてしまう）。
+            Preparation.SetNeeded(
+                _startedVariant == _settings.Variant && AcquisitionCheck.Check(_paths, _settings).Ready
+                    ? null
+                    : PreparationNeeds.OpenPreparation);
             return;
         }
 
@@ -322,9 +391,10 @@ public sealed class MainViewModel : ObservableObject
         // 検分）＝取得を始めずにウィザードを閉じた回に「取得へ進む」が消えないようにする。
         // 広げるのは<b>帯だけ</b>で <see cref="NeedsAcquisition"/> は据え置く＝窓はそちらを見て
         // 裁定 121 の別の註でウィザードを開くので、そこに混ぜると文言が食い違う。
-        Status.ApplyAcquisition(
-            NeedsAcquisition
-            || VariantRecommendation.IsBelowMinimum(_settings.Variant, _refusedDriverVersion));
+        var needed = NeedsAcquisition
+            || VariantRecommendation.IsBelowMinimum(_settings.Variant, _refusedDriverVersion);
+        Status.ApplyAcquisition(needed);
+        Preparation.SetNeeded(needed ? PreparationNeeds.OpenPreparation : null);
         Status.ApplyFirstRunPending(NeedsAcquisition);
     }
 
@@ -352,12 +422,13 @@ public sealed class MainViewModel : ObservableObject
             AppServices.DriverCheck,
             static () => AppServices.Downloader,
             static () => AppServices.RuntimeInstaller,
-            StartServerAsync,
+            RestartServerAsync,
             openedForAcquisition);
 
         // **押す前に告げる**（`decisions.md` 140・憲章 原則 3・v2.0.2）＝Smart App Control が
         // 有効な機体では、5 GB を落とし終えても部品が読み込めない。落としてから言わない。
         vm.SmartAppControl = AppServices.SmartAppControl;
+        vm.SettleTime = FirstRunViewModel.DefaultSettleTime;
 
         // **ウィザードの行も同じ檔へ落とす**（裁定 126 の C（1）・是正・検分）＝切符の元は
         // 清潔導入で、そこで詰まる回（取得・展開・モデル）は状態帯を 1 度も通らない＝
@@ -371,6 +442,10 @@ public sealed class MainViewModel : ObservableObject
         vm.StartFailureLine = () => Status.IsFailed && Status.HasBandReason
             ? Status.BandStateText + " " + Status.BandReasonText
             : null;
+        vm.StartFailure = StartFailure;
+
+        // **窓を出す前に**、利用者待ちを制御の口へ出す。
+        vm.AttachPreparation(Preparation);
 
         // **ドライバを見てから変種を勧める**（裁定 126 の B）＝窓が RefreshDriverAsync を呼ぶ。
         // 初回取得の時点では実行系がまだ無いので、読めるのは nvidia-smi 経路（＝NVIDIA 機の
@@ -423,9 +498,10 @@ public sealed class MainViewModel : ObservableObject
         {
             if (RuntimeVariants.IsCpuFast(vm.Variant))
             {
-                var fetchRelay = new Progress<DownloadProgress>(p => progress.Report(
-                    new ModelFetchProgress(FirstRunViewModel.Describe(p), p.Fraction, p.Eta)));
-                return await FetchCpuFastModelAsync(fetchRelay, token).ConfigureAwait(false);
+                var fetchRelay = new SyncProgress<DownloadProgress>(p => progress.Report(
+                    new ModelFetchProgress(FirstRunViewModel.Describe(p), p.Fraction, p.Eta) { Download = p }));
+                var fetched = await FetchCpuFastModelAsync(fetchRelay, token).ConfigureAwait(false);
+                return new ModelFetchOutcome(fetched.Ok, fetched.Failure);
             }
 
             var pythonExe = paths.ResolvePythonExe(vm.Variant);
@@ -441,11 +517,21 @@ public sealed class MainViewModel : ObservableObject
             // **数も渡す**（決裁 137 の是正・検分）＝<c>ModelFetchEvent.Fraction</c> は
             // 取得系が 0.5 秒ごとに配る <c>overall_downloaded</c> から出来ているのに、
             // ここで 1 行の文字列へ畳んで捨てていた（＝ウィザードのバーが動く材料が無かった）。
-            var relay = new Progress<ModelFetchEvent>(
-                e => progress.Report(new ModelFetchProgress(e.ForUi(), e.Fraction)));
+            // もう在る檔は、落とす量に入れない＝取る前に在否を見ておく。
+            var files = await Task.Run(() => AcquisitionCheck.ModelFiles(paths, vm.Variant), token).ConfigureAwait(false);
+            var bytes = new ModelFetchBytes(files);
+            var relay = new SyncProgress<ModelFetchEvent>(e =>
+            {
+                bytes.Observe(e);
+                progress.Report(new ModelFetchProgress(e.ForUi(), bytes.Fraction)
+                {
+                    DoneBytes = bytes.Total is null ? null : bytes.Done,
+                    TotalBytes = bytes.Total,
+                });
+            });
             var result = await fetcher.FetchAsync(relay, token).ConfigureAwait(false);
             progress.Report(new ModelFetchProgress(result.Message));
-            return result.Ok;
+            return new ModelFetchOutcome(result.Ok, result.Failure);
         };
 
         // vc_redist＝判定（System32 の msvcp140.dll）→ 要れば取得 → sha256 → UAC で silent 実行。
@@ -458,7 +544,24 @@ public sealed class MainViewModel : ObservableObject
                 return null;
             }
 
-            var installer = new VcRedistInstaller(downloader) { AssumeInstallWhenUnknown = assumeInstall };
+            IDisposable? asking = null;
+            var installer = new VcRedistInstaller(downloader)
+            {
+                AssumeInstallWhenUnknown = assumeInstall,
+
+                // Windows の確認の窓が出ている間だけ「利用者待ち」にする。
+                ElevationPrompt = showing =>
+                {
+                    if (showing)
+                    {
+                        asking = Preparation.Prompt(PreparationNeeds.WindowsPermission);
+                    }
+                    else
+                    {
+                        asking?.Dispose();
+                    }
+                },
+            };
             var ledger = FirstRunViewModel.ReadLedgerFile<VcRedistLedger>(paths.LedgerPath("vc_redist"));
             if (ledger?.Installer is null)
             {
@@ -479,24 +582,51 @@ public sealed class MainViewModel : ObservableObject
         return vm;
     }
 
+    /// <summary>はじめの準備の窓が閉じた（<see cref="ReapplySettings"/> で、まだ要るかを見直した後に呼ぶ）。</summary>
+    public void WizardClosed(FirstRunViewModel wizard)
+    {
+        ArgumentNullException.ThrowIfNull(wizard);
+        wizard.DetachPreparation();
+    }
+
+    /// <summary>
+    /// 起こせなかった理由の名。<b>いまの理由の 1 行から選ぶ</b>（続けて 2 度落ちた回も、2 度目の物になる）。
+    /// </summary>
+    private static string StartFailureCode() =>
+        ControlStateTracker.ClassifyStartFailure(ControlStateTracker.Scrub(AppServices.Server.FailureReason));
+
+    /// <summary>
+    /// 起こせなかった理由を、口の形（名・読み分けちゃん2 の窓に出せる 1 行・もう一度で直りうるか）にする。
+    /// アプリのファイルが欠けている・CPU が対応していない回は、何度押しても同じ。
+    /// </summary>
+    private static ControlPreparationFailure StartFailure() => AppServices.Server.FailureReason switch
+    {
+        BandText.CpuFastExeMissingReason => new(
+            PreparationFailures.StartFailed, UiStrings.PreparationFailedMissingExe, Retryable: false),
+        BandText.CpuFastNeedsAvx2Reason => new(
+            PreparationFailures.StartFailed, UiStrings.PreparationFailedCpu, Retryable: false),
+        _ => PreparationFailures.Of(StartFailureCode()),
+    };
+
     /// <summary>
     /// CPU（高速）の声のデータを取る（はじめの準備と「入れ直す」の両方がここを通る）。
     /// <b>取り手の生の 1 行は檔へだけ</b>落とす（画面は、呼ぶ側の平語の 1 行）。
     /// </summary>
-    private async Task<bool> FetchCpuFastModelAsync(
+    private async Task<ModelFetchResult> FetchCpuFastModelAsync(
         IProgress<DownloadProgress> progress, CancellationToken cancellationToken)
     {
         if (AppServices.Downloader is not { } downloader)
         {
-            LogFile.Append("声のデータを取る道具が組み込まれていません。");
-            return false;
+            const string Missing = "声のデータを取る道具が組み込まれていません。";
+            LogFile.Append(Missing);
+            return new ModelFetchResult(false, ModelFetchExitCodes.DownloadFailed, 0, 0, [], Missing);
         }
 
         var result = await new CpuFastModelFetcher(downloader, _paths)
             .FetchAsync(progress, cancellationToken)
             .ConfigureAwait(false);
         LogFile.Append(result.Message);
-        return result.Ok;
+        return result;
     }
 
     /// <summary>
@@ -588,6 +718,51 @@ public sealed class MainViewModel : ObservableObject
     public void AppendLog(string? line) => Status.AppendLog(line);
 
     /// <summary>
+    /// 起動（下の 1 本）を、準備の段階に「起こしている」と出しながら回す。
+    /// 起こせなかった回は、理由の名と<b>帯と同じ釦の字</b>を口へ渡す（文は口のための短い 1 行）。
+    /// </summary>
+    public async Task<bool> StartServerAsync(CancellationToken cancellationToken = default)
+    {
+        using var starting = Preparation.BeginStart();
+        var ok = await StartServerCoreAsync(cancellationToken).ConfigureAwait(true);
+        if (!ok && !cancellationToken.IsCancellationRequested && AppServices.Server.State is ServerState.Failed)
+        {
+            // 帯がまだ前の姿の回（子の知らせは画面の糸へ遅れて着く）は、いつもの釦の字にする。
+            var action = Status.IsFailed && Status.HasBandAction
+                ? Status.BandActionText
+                : UiStrings.SettingsStartButton;
+            var failure = StartFailure();
+            if (Status.IsFailed && Status.BandAction is BandActionKind.FirstRun)
+            {
+                Preparation.NoteStartFailure(
+                    failure with { Message = UiStrings.PreparationFailedNotAcquired },
+                    PreparationNeeds.OpenPreparationBy(action));
+            }
+            else
+            {
+                Preparation.NoteStartFailure(failure, failure.Retryable ? PreparationNeeds.Retry(action) : null);
+            }
+        }
+
+        return ok;
+    }
+
+    /// <summary>
+    /// はじめの準備の最後の段の起動＝<b>起きている個体が在れば、止めてから起こす</b>。使えている間に
+    /// 〔はじめの準備をやり直す〕を通した回、そのままでは「既に起きています」で断られ、何度押しても
+    /// 通らない。動かし方が替わっている事も在るので、起きている物で済ませない。
+    /// </summary>
+    private async Task<bool> RestartServerAsync(CancellationToken cancellationToken)
+    {
+        if (AppServices.Server.State is not (ServerState.Stopped or ServerState.Failed))
+        {
+            await StopServerAsync().ConfigureAwait(true);
+        }
+
+        return await StartServerAsync(cancellationToken).ConfigureAwait(true);
+    }
+
+    /// <summary>
     /// 起動＝材料を組んで <see cref="IServerProcess"/> に渡す。
     /// <b>ここは組み立てだけ</b>で、実際に起こすのは差された実装である。
     /// </summary>
@@ -597,7 +772,7 @@ public sealed class MainViewModel : ObservableObject
     /// ready 待ちはこの機体の設定で最長 600 秒あり、その間ずっと効かないボタンを見せて
     /// 「中断しました（続きから取り直せます）。」と嘘を名乗っていた。
     /// </param>
-    public async Task<bool> StartServerAsync(CancellationToken cancellationToken = default)
+    private async Task<bool> StartServerCoreAsync(CancellationToken cancellationToken)
     {
         // 起こし直す回は、止められた札を 1 度下ろす（`decisions.md` 140・v2.0.2）＝
         // 直っていれば次の射で音が出るし、直っていなければその射がまた立てる。
@@ -790,6 +965,7 @@ public sealed class MainViewModel : ObservableObject
         }
 
         Status.BeginRun(_settings);
+        var variant = _settings.Variant;
 
         // 組み立ては 1 箇所（ServerLaunchPlan）に寄せる＝門の入力 3 つを窓が落とさない。
         var request = ServerLaunchPlan.Build(
@@ -830,6 +1006,7 @@ public sealed class MainViewModel : ObservableObject
 
         if (result.Ok)
         {
+            _startedVariant = variant;
             await PersistResolvedGpuAsync(resolvedGpu).ConfigureAwait(true);
             AttachWrapper();
             await Voices.RefreshAsync().ConfigureAwait(true);
@@ -1043,10 +1220,12 @@ public sealed class MainViewModel : ObservableObject
     /// 同じ回に見張りが採った OS の GPU 計数（裁定 110）。窓は
     /// <c>IServerProcess.LatestOsGpuMemory</c> を読んで渡すだけ＝<b>ここも叩かない</b>。
     /// </param>
+    /// <param name="mainMemory">同じ回のメインメモリの標本（CPU で動かす回だけ・無ければ null）。</param>
     public void ApplyStatusSample(
-        StatusResponse? status, IReadOnlyList<OsGpuMemoryRow>? osGpuMemory = null)
+        StatusResponse? status, IReadOnlyList<OsGpuMemoryRow>? osGpuMemory = null,
+        Services.MainMemorySample? mainMemory = null)
     {
-        Status.ApplyStatus(status, osGpuMemory);
+        Status.ApplyStatus(status, osGpuMemory, mainMemory);
         Voices.ApplyMemory(status?.Memory);
 
         // 走行中で断られた焼きを、口が空いたところで出し直す（統合席 §19）。
@@ -1270,23 +1449,71 @@ public sealed class MainViewModel : ObservableObject
         using var cancel = new CancellationTokenSource();
         _rebuildCancel = cancel;
         Status.BeginRebuild();
+        Preparation.BeginRun();
+        Preparation.BeginStage(PreparationStages.CheckingFiles);
         try
         {
-            if (await RebuildRuntimeCoreAsync(cancel.Token).ConfigureAwait(true)
-                && RuntimeVariants.IsCpuFast(_settings.Variant))
+            if (await RebuildRuntimeCoreAsync(cancel.Token).ConfigureAwait(true))
             {
-                await RefetchCpuFastModelAsync(cancel.Token).ConfigureAwait(true);
+                if (RuntimeVariants.IsCpuFast(_settings.Variant))
+                {
+                    await RefetchCpuFastModelAsync(cancel.Token).ConfigureAwait(true);
+                }
+
+                RefreshAcquisition(); // 一式が無くて「まだ要る」だった回は、ここで消える
             }
         }
         catch (OperationCanceledException)
         {
             Status.AppendLog("実行系の組み直しをやめました（取得キャッシュの原檔は残ります）。");
+            Preparation.Cancel(PreparationNeeds.Retry(UiStrings.StatusRebuildButton));
+        }
+        catch (Exception)
+        {
+            RebuildFailed(PreparationFailures.Unexpected);
+            throw;
         }
         finally
         {
+            Preparation.EndWork();
             _rebuildCancel = null;
             Status.EndRebuild();
         }
+    }
+
+    /// <summary>入れ直しが途中で止まった。</summary>
+    private void RebuildFailed(string code)
+    {
+        var failure = PreparationFailures.Of(code);
+        Preparation.Fail(failure, failure.Retryable ? PreparationNeeds.Retry(UiStrings.StatusRebuildButton) : null);
+    }
+
+    /// <summary>
+    /// 入れ直しの、ダウンロードの段階に入る。返り＝取り手に渡す報せの口
+    /// （<b>数えるのは来た糸・見せるのは <paramref name="show"/> の糸</b>）。
+    /// </summary>
+    private SyncProgress<DownloadProgress> RebuildDownload(
+        string stage, string label, IReadOnlyList<DownloadRequest> expected, IProgress<DownloadProgress> show)
+    {
+        var meter = new TransferMeter();
+        meter.Expect(expected); // 足りない檔だけが並ぶ（MissingCacheRequests が見た後）＝見に行くのは数檔
+        Preparation.BeginStage(stage, meter: meter, downloadLabel: label);
+        return new SyncProgress<DownloadProgress>(p =>
+        {
+            Preparation.Transfer(meter, meter.Report(p));
+            show.Report(p);
+        });
+    }
+
+    /// <summary>入れ直しの、使えるようにする段階に入る。</summary>
+    private SyncProgress<InstallProgress> RebuildInstall(IProgress<InstallProgress> show)
+    {
+        Preparation.BeginStage(PreparationStages.Installing);
+        return new SyncProgress<InstallProgress>(p =>
+        {
+            Preparation.SetItems(p.Done, p.Total, UiStrings.PreparationCountParts);
+            show.Report(p);
+        });
     }
 
     /// <summary>走っている組み直しをやめる（<see cref="StatusViewModel.CancelRebuildCommand"/>）。</summary>
@@ -1326,8 +1553,17 @@ public sealed class MainViewModel : ObservableObject
             }
         });
 
-        var ok = await FetchCpuFastModelAsync(progress, cancellationToken).ConfigureAwait(true);
-        Status.AppendLog(ok ? "声のデータを新しくしました。" : FirstRunViewModel.ModelsFailedLine);
+        var result = await FetchCpuFastModelAsync(
+                RebuildDownload(
+                    PreparationStages.DownloadingModel, UiStrings.PreparationItemModels, [], progress),
+                cancellationToken)
+            .ConfigureAwait(true);
+        if (!result.Ok)
+        {
+            RebuildFailed(PreparationFailures.For(result.Failure, PreparationFailures.ModelDownloadFailed));
+        }
+
+        Status.AppendLog(result.Ok ? "声のデータを新しくしました。" : FirstRunViewModel.ModelsFailedLine);
         RefreshAcquisition();
     }
 
@@ -1342,6 +1578,8 @@ public sealed class MainViewModel : ObservableObject
             Status.AppendLog(installer is null
                 ? "展開系が組み込まれていないので、実行系を組み直せません。"
                 : "取得台帳が読めないので、実行系を組み直せません。");
+            RebuildFailed(
+                installer is null ? PreparationFailures.Unexpected : PreparationFailures.LedgerUnreadable);
             return false;
         }
 
@@ -1362,6 +1600,7 @@ public sealed class MainViewModel : ObservableObject
         {
             Status.AppendLog("取得台帳が読めないので、実行系を組み直せません"
                 + (reason is null ? "。" : "（" + reason + "）。"));
+            RebuildFailed(PreparationFailures.LedgerUnreadable);
             return false;
         }
 
@@ -1375,6 +1614,7 @@ public sealed class MainViewModel : ObservableObject
                 Status.AppendLog("取得キャッシュに原檔が "
                     + missing.Count.ToString(CultureInfo.InvariantCulture)
                     + " 件足りませんが、取得系が組み込まれていません。");
+                RebuildFailed(PreparationFailures.Unexpected);
                 return false;
             }
 
@@ -1394,12 +1634,17 @@ public sealed class MainViewModel : ObservableObject
                 Status.AppendLog(FirstRunViewModel.Describe(p));
             });
             var results = await downloader
-                .DownloadAllAsync(missing, progress, cancellationToken)
+                .DownloadAllAsync(
+                    missing,
+                    RebuildDownload(
+                        PreparationStages.DownloadingRuntime, UiStrings.PreparationItemRuntime, missing, progress),
+                    cancellationToken)
                 .ConfigureAwait(true);
 
             if (results.FirstOrDefault(static r => !r.Ok) is { } failed)
             {
                 Status.AppendLog("取得に失敗しました：" + (failed.FailureReason ?? "理由が分かりません。"));
+                RebuildFailed(PreparationFailures.For(failed.Failure, PreparationFailures.DownloadFailed));
                 return false;
             }
         }
@@ -1411,14 +1656,14 @@ public sealed class MainViewModel : ObservableObject
             .InstallAsync(
                 new InstallRequest(
                     ledger, _paths.DownloadCacheDir, runtimeDir, _paths.AppDir, _paths.PthTemplatePath),
-                new Progress<InstallProgress>(p =>
+                RebuildInstall(new Progress<InstallProgress>(p =>
                 {
                     var line = p.Phase + "：" + (p.ItemName ?? string.Empty)
                         + "　" + UiText.Progress(p.Done, p.Total);
                     Status.ApplyRebuildProgress(
                         line, p.Total > 0 ? Math.Clamp((double)p.Done / p.Total, 0, 1) : 0);
                     Status.AppendLog(line);
-                }),
+                })),
                 cancellationToken)
             .ConfigureAwait(true);
 
@@ -1426,6 +1671,7 @@ public sealed class MainViewModel : ObservableObject
         {
             Status.AppendLog("実行系を組み直せませんでした："
                 + (install.FailureReason ?? "理由が分かりません。"));
+            RebuildFailed(PreparationFailures.InstallFailed);
             return false;
         }
 
@@ -1524,7 +1770,11 @@ public sealed class MainViewModel : ObservableObject
                 Status.AppendLog(FirstRunViewModel.Describe(p));
             });
             var results = await downloader!
-                .DownloadAllAsync(missing, progress, cancellationToken)
+                .DownloadAllAsync(
+                    missing,
+                    RebuildDownload(
+                        PreparationStages.DownloadingRuntime, UiStrings.PreparationItemRuntime, missing, progress),
+                    cancellationToken)
                 .ConfigureAwait(true);
             if (results.FirstOrDefault(static r => !r.Ok) is { } failed)
             {
@@ -1544,14 +1794,14 @@ public sealed class MainViewModel : ObservableObject
                     runtimeDir,
                     _paths.AppDir,
                     _paths.PthTemplatePath),
-                new Progress<InstallProgress>(p =>
+                RebuildInstall(new Progress<InstallProgress>(p =>
                 {
                     var line = p.Phase + "：" + (p.ItemName ?? string.Empty)
                         + "　" + UiText.Progress(p.Done, p.Total);
                     Status.ApplyRebuildProgress(
                         line, p.Total > 0 ? Math.Clamp((double)p.Done / p.Total, 0, 1) : 0);
                     Status.AppendLog(line);
-                }),
+                })),
                 cancellationToken)
             .ConfigureAwait(true);
 

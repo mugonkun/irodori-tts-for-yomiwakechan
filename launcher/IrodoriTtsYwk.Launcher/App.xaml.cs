@@ -66,11 +66,14 @@ public partial class App : Application
         //    （ツリー kill・最大 15 秒）に入っていると、窓はもう無いのにプロセスは生きている。
         //    そこで黙って退くと「押しても何も出ない」になり、本体の一括起動（裁定 103）も
         //    /health が上がらないまま失敗を読む。錠が空いたら自分が 1 個目になる。
+        //    **読み分けちゃん2 に起こされた 2 個目は、窓を出させない**（合図の口が在るかだけを見る）。
+        var fromHost = Services.QuietLaunch.Requested(e.Args);
         _singleInstance = new Mutex(initiallyOwned: true, MutexName, out var isFirst);
         if (!isFirst)
         {
             var owned = false;
-            if (ShutdownSequence.SecondInstanceShouldWait(SignalExistingInstance()))
+            if (ShutdownSequence.SecondInstanceShouldWait(
+                    SignalExistingInstance(raise: Services.QuietLaunch.RaisesExisting(fromHost))))
             {
                 try
                 {
@@ -100,7 +103,7 @@ public partial class App : Application
 
         StartActivateWatch();
 
-        _window = new MainWindowView();
+        _window = new MainWindowView(new Services.QuietLaunch(fromHost));
 
         // **閉じた窓を後から Show() しない**（是正・検分）＝裁定 124 で × ＝終了になった今、
         // 窓が閉じてから OnExit が走るまでの隙に 2 個目の合図が届くと、閉じた窓に Show() を
@@ -111,7 +114,7 @@ public partial class App : Application
             _window = null;
         };
 
-        _window.Show();
+        _window.ShowAtLaunch();
     }
 
     /// <summary>
@@ -119,6 +122,9 @@ public partial class App : Application
     /// <b>子を畳んで錠を返した後</b>に起こす＝Inno の AppMutex 検査に生きた錠を見せない。null＝何も起こさない。
     /// </summary>
     public static string? PendingSetupPath { get; set; }
+
+    /// <summary>主窓が閉じぎわに始めた設定の保存（<see cref="OnExit"/> が書き終わりを上限つきで待つ）。null＝無い。</summary>
+    public static System.Threading.Tasks.Task? PendingSettingsSave { get; set; }
 
     protected override void OnExit(ExitEventArgs e)
     {
@@ -139,6 +145,9 @@ public partial class App : Application
         ShutdownSequence.StopServerTree(AppServices.Server, ShutdownSequence.DefaultStopTimeout);
 
         AppServices.Wrapper?.Dispose();
+
+        // 錠を返すより前に待つ＝次に起きた個体が、書きかけの前の設定を読まない。
+        ShutdownSequence.WaitForSettingsSave(PendingSettingsSave, ShutdownSequence.SettingsSaveTimeout);
 
         _singleInstance?.ReleaseMutex();
         _singleInstance?.Dispose();
@@ -196,6 +205,8 @@ public partial class App : Application
             return;
         }
 
+        _window.UserCame(); // 利用者がアイコンを押した＝もう控えない
+
         if (!_window.IsVisible)
         {
             _window.Show();
@@ -241,12 +252,17 @@ public partial class App : Application
     /// 1 個目へ「窓を出せ」と伝える。<b>届いたかを返す</b>（是正・検分）＝届かなかった回は
     /// 1 個目が終わろうとしている（合図の口は終了の頭で閉じる）ので、呼び手は錠を待つ。
     /// </summary>
-    private static bool SignalExistingInstance()
+    /// <param name="raise">偽＝口が在るかだけを見て、窓は出させない。</param>
+    private static bool SignalExistingInstance(bool raise)
     {
         try
         {
             using var signal = EventWaitHandle.OpenExisting(ActivateEventName);
-            signal.Set();
+            if (raise)
+            {
+                signal.Set();
+            }
+
             return true;
         }
         catch (WaitHandleCannotBeOpenedException)

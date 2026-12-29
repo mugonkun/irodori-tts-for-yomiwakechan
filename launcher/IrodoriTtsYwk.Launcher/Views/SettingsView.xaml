@@ -96,74 +96,8 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel MaxWidth="720" HorizontalAlignment="Left">
 
-        <!--
-          使う GPU（両対応版・司令官の号令 2026-12-24）＝**いちばん上・枠で独立**（Astra の 3 回目の検分）。
-          ここだけは〔切り替える〕を押したその場で効く。下の設定は〔適用〕して次の起動から効く＝
-          2 つを混ぜない。枠の DataContext は主 ViewModel の GpuPicker（窓まで登って取る）。
-          終わりの「CPU（高速）」の行は板ではない（出せる機体だけ・この欄だけの行＝制御の口には出ない）。
-          板が 1 枚だけで CPU（高速）も出せない人には選ぶ欄を出さず、名前だけ。使えない板は理由つきで並び、選べない。
-          説明の欄は 2 行ぶんの高さを取ってある（字が出入りしても下が動かない）。
-        -->
-        <Border BorderBrush="#C8C8C8" BorderThickness="1" CornerRadius="4" Padding="12,8,12,10" Margin="0,2,0,14"
-                AutomationProperties.AutomationId="SettingsGpuPickerPanel"
-                DataContext="{Binding DataContext.GpuPicker, RelativeSource={RelativeSource AncestorType=Window}}">
-          <StackPanel>
-            <TextBlock FontWeight="Bold" Text="{x:Static vm:UiStrings.GpuPickerLabel}" />
-            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap"
-                       AutomationProperties.AutomationId="SettingsGpuPickerCurrentText"
-                       Text="{Binding CurrentText, Mode=OneWay}" />
-            <DockPanel Margin="0,6,0,0"
-                       Visibility="{Binding HasList, Converter={StaticResource BoolToVis}}">
-              <Button DockPanel.Dock="Right" Padding="12,3" Margin="8,0,0,0"
-                      AutomationProperties.AutomationId="SettingsGpuPickerSwitchButton"
-                      Content="{Binding SwitchText, Mode=OneWay}"
-                      Command="{Binding SwitchCommand}" />
-              <ComboBox AutomationProperties.AutomationId="SettingsGpuPickerCombo"
-                        ItemsSource="{Binding Rows}"
-                        SelectedItem="{Binding Selected, Mode=TwoWay}"
-                        IsEnabled="{Binding CanPick, Mode=OneWay}"
-                        DisplayMemberPath="Label">
-                <ComboBox.ItemContainerStyle>
-                  <Style TargetType="ComboBoxItem">
-                    <Setter Property="IsEnabled" Value="{Binding Selectable}" />
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding RunsOnCpuFast}" Value="True">
-                        <Setter Property="AutomationProperties.AutomationId" Value="SettingsGpuPickerCpuFastItem" />
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </ComboBox.ItemContainerStyle>
-              </ComboBox>
-            </DockPanel>
-            <TextBlock Style="{StaticResource Note}"
-                       AutomationProperties.AutomationId="SettingsGpuPickerMessageText"
-                       Text="{Binding Message, Mode=OneWay}" />
-            <Border Margin="0,4,0,0" Padding="6,4" MinHeight="44"
-                    Visibility="{Binding HasChoice, Converter={StaticResource BoolToVis}}">
-              <Border.Style>
-                <Style TargetType="Border">
-                  <Setter Property="Background" Value="Transparent" />
-                  <Style.Triggers>
-                    <!-- 試作の板を選んでいる間は、薄い黄色の地で知らせる。 -->
-                    <DataTrigger Binding="{Binding SelectedIsExperimental}" Value="True">
-                      <Setter Property="Background" Value="#FFF6D6" />
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </Border.Style>
-              <DockPanel>
-                <Button DockPanel.Dock="Right" Padding="10,3" Margin="8,0,0,0" VerticalAlignment="Top"
-                        AutomationProperties.AutomationId="SettingsGpuReportButton"
-                        Content="{x:Static vm:UiStrings.GpuReportButton}"
-                        Visibility="{Binding ReportVisible, Converter={StaticResource BoolToVis}}"
-                        Command="{Binding ReportCommand}" />
-                <TextBlock TextWrapping="Wrap"
-                           AutomationProperties.AutomationId="SettingsGpuPickerNoteText"
-                           Text="{Binding SelectedNote, Mode=OneWay}" />
-              </DockPanel>
-            </Border>
-          </StackPanel>
-        </Border>
+        <!-- 「使う GPU」の欄は v2.2.1 で主窓へ移した（MainWindow.xaml の SettingsGpuPickerPanel・id は据え置き）。
+             ここには置かない＝在り処は、下端の註（SettingsApplyNote）が 1 行で言う。 -->
 
         <!-- ===== ふだんの設定（4 つだけ）===== -->
 
@@ -272,8 +206,9 @@
             </StackPanel>
 
             <!--
-              3 と 4 の代わり（CPU（高速）を選んでいる間だけ）＝音質と速さの 3 択・使うスレッドの数。
-              上の 3・4 と下の「GPU メモリの上限」は同じ間だけ畳むので、行の数は増えない（上限 12 行）。
+              3 と 4 の代わり（CPU（高速）を選んでいる間だけ）＝音質と速さの 3 択・人物像の声の固定・使うスレッドの数。
+              足すのは 3 行、同じ間だけ畳むのも 3 行（上の 3・4 と下の「GPU メモリの上限」）＝
+              どちらの間も詳細は 9 行のまま（上限 12 行）。
             -->
             <StackPanel Visibility="{Binding IsCpuFast, Converter={StaticResource BoolToVis}}">
               <TextBlock Text="{x:Static vm:UiStrings.SettingsCpuFastQualityLabel}" Style="{StaticResource Head}" />
@@ -282,6 +217,12 @@
                         SelectedValuePath="Value" DisplayMemberPath="Label"
                         SelectedValue="{Binding CpuFastDecoder, Mode=TwoWay}" />
               <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsCpuFastQualityNote}" />
+              <CheckBox Margin="0,14,0,0" FontWeight="Bold"
+                        Content="{x:Static vm:UiStrings.SettingsCpuFastFixCaptionVoiceCheck}"
+                        AutomationProperties.AutomationId="SettingsCpuFastFixCaptionVoiceCheck"
+                        IsChecked="{Binding CpuFastFixCaptionVoice, Mode=TwoWay}" />
+              <TextBlock Style="{StaticResource Note}"
+                         Text="{x:Static vm:UiStrings.SettingsCpuFastFixCaptionVoiceNote}" />
               <TextBlock Text="{x:Static vm:UiStrings.SettingsCpuFastThreadsLabel}" Style="{StaticResource Head}" />
               <ComboBox AutomationProperties.AutomationId="SettingsCpuFastThreadsCombo"
                         ItemsSource="{Binding CpuFastThreadChoices}"

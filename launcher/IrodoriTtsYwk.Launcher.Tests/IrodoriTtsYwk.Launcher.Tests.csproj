@@ -43,6 +43,10 @@
     <None Include="..\IrodoriTtsYwk.Launcher\Views\*.xaml"
           CopyToOutputDirectory="PreserveNewest"
           LinkBase="Views" />
+    <!-- 窓が開く順（束縛の前に「確かめています」を立てる）を見る試験が読む。 -->
+    <None Include="..\IrodoriTtsYwk.Launcher\Views\FirstRunWizard.xaml.cs"
+          CopyToOutputDirectory="PreserveNewest"
+          LinkBase="Views" />
     <!--
       語の検分（WordLintTests）が舐める ViewModel の**原文**。`None` なので二重に建たない。
       是正・段 C の検分＝UiStrings と XAML だけでは「ViewModel が組み立てて束縛に載せる 1 行」が

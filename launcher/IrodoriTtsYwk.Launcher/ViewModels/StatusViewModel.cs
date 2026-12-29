@@ -65,9 +65,13 @@ public sealed class StatusViewModel : ObservableObject
     private RunningSettings? _running;
     private MemoryStatus? _memory;
     private GpuMeter _gpuMeter = GpuMeter.Empty;
+    private GpuMeter _mainMemoryMeter = GpuMeter.Empty;
 
     /// <summary>OS の GPU 計数の行（裁定 110＝見張りが同じ回に採った物）。</summary>
     private IReadOnlyList<OsGpuMemoryRow> _osGpuRows = [];
+
+    /// <summary>メインメモリの標本（CPU で動かす回だけ・読めない回は前の数を持ち越す）。</summary>
+    private Services.MainMemorySample? _mainMemory;
 
     private IReadOnlyList<VoiceRow>? _rows;
     private VoiceRow? _selectedVoice;
@@ -139,9 +143,10 @@ public sealed class StatusViewModel : ObservableObject
     /// </param>
     /// <param name="CpuFastThreads">起こしたときのスレッド数（CPU（高速）の回だけ、設定と突き合わせる）。</param>
     /// <param name="CpuFastDecoder">同・復号器。</param>
+    /// <param name="CpuFastFixCaptionVoice">同・人物像の声を固定するか。</param>
     private sealed record RunningSettings(
         string Variant, int Port, string? GpuName, string? GpuUuid, bool PrecomputeOnStart,
-        int CpuFastThreads, string CpuFastDecoder);
+        int CpuFastThreads, string CpuFastDecoder, bool CpuFastFixCaptionVoice);
 
     /// <summary>
     /// CPU で動かしているか（走っている個体、無ければ設定）＝GPU の話しか当てはまらない字と欄を替える。
@@ -153,6 +158,9 @@ public sealed class StatusViewModel : ObservableObject
 
     /// <summary>GPU メモリのメーターを出すか（CPU で動かす回は、ずっと空の棒になるので出さない）。</summary>
     public bool GpuMeterVisible => !RunsOnCpu;
+
+    /// <summary>メインメモリのメーターを出すか＝CPU で動かす回だけ、GPU メモリと入れ替わりに出す。</summary>
+    public bool MainMemoryMeterVisible => RunsOnCpu;
 
     /// <summary>帯の〔休止〕の字（空くメモリの名が、GPU と CPU でちがう）。</summary>
     public string SleepButtonText => RunsOnCpu ? UiStrings.SleepButtonCpu : UiStrings.SleepButton;
@@ -592,6 +600,16 @@ public sealed class StatusViewModel : ObservableObject
     }
 
     /// <summary>
+    /// CPU で動かす回のメインメモリのメーター（司令官の指示 2026-12-29）。標本は GPU メモリと同じ
+    /// 見張りの回に届く。1 度読めなかっただけの回は前の数のまま（ちらつかせない）・止まれば空。
+    /// </summary>
+    public GpuMeter MainMemoryMeter
+    {
+        get => _mainMemoryMeter;
+        private set => SetProperty(ref _mainMemoryMeter, value);
+    }
+
+    /// <summary>
     /// 参照ボイスの消費メモリ（裁定 67 ⑵・low 13）＝<b>1 名あたりが主役</b>で、
     /// 全員分は「全部を同時に載せたときの上限」として括弧に落とす。
     /// </summary>
@@ -871,7 +889,8 @@ public sealed class StatusViewModel : ObservableObject
             settings.GpuUuid,
             settings.EffectivePrecomputeOnStart(),
             settings.CpuFastThreads,
-            settings.CpuFastDecoder);
+            settings.CpuFastDecoder,
+            settings.CpuFastFixCaptionVoice);
         Repaint();
     }
 
@@ -917,6 +936,7 @@ public sealed class StatusViewModel : ObservableObject
                 : gpuName ?? UiStrings.StatusDeviceGpu;
         RaisePropertyChanged(nameof(RunsOnCpu));
         RaisePropertyChanged(nameof(GpuMeterVisible));
+        RaisePropertyChanged(nameof(MainMemoryMeterVisible));
         RaisePropertyChanged(nameof(SleepButtonText));
         RaisePropertyChanged(nameof(SleepConfirmText));
 
@@ -933,6 +953,7 @@ public sealed class StatusViewModel : ObservableObject
         MemorySupported = _memory is not null;
         MemoryText = DescribeMemory(_memory, _serverAnswered, _osGpuRows);
         GpuMeter = GpuMeter.Describe(_osGpuRows);
+        MainMemoryMeter = GpuMeter.DescribeMainMemory(_mainMemory);
 
         var on = _running?.PrecomputeOnStart
             ?? _desired?.EffectivePrecomputeOnStart()
@@ -955,6 +976,7 @@ public sealed class StatusViewModel : ObservableObject
                 StringComparison.OrdinalIgnoreCase)
             || (RuntimeVariants.IsCpuFast(running.Variant)
                 && (running.CpuFastThreads != settings.CpuFastThreads
+                    || running.CpuFastFixCaptionVoice != settings.CpuFastFixCaptionVoice
                     || !string.Equals(running.CpuFastDecoder, settings.CpuFastDecoder, StringComparison.Ordinal)));
 
         // 走っている個体の綴り（動かし方・つなぎ口・グラフィックス）は**画面に出さない**＝
@@ -1002,6 +1024,7 @@ public sealed class StatusViewModel : ObservableObject
             NoticesText = null;
             _memory = null;
             _osGpuRows = [];
+            _mainMemory = null;
             _serverAnswered = false;
             _runtimeLoaded = false;
             _userStopped = wasRunning;
@@ -1420,13 +1443,16 @@ public sealed class StatusViewModel : ObservableObject
     /// <b>同じ回に採った OS の GPU 計数</b>（裁定 110＝<c>IServerProcess.LatestOsGpuMemory</c>）。
     /// null／空＝計数が読めない機体・止まっている＝OS の組は帯に出ない。
     /// </param>
+    /// <param name="mainMemory">同じ回に採ったメインメモリの標本（CPU で動かす回だけ・読めなければ null）。</param>
     public void ApplyStatus(
-        StatusResponse? status, IReadOnlyList<OsGpuMemoryRow>? osGpuMemory = null)
+        StatusResponse? status, IReadOnlyList<OsGpuMemoryRow>? osGpuMemory = null,
+        Services.MainMemorySample? mainMemory = null)
     {
         if (status is null)
         {
             _memory = null;
             _osGpuRows = [];
+            _mainMemory = null;
             _serverAnswered = false;
             _runtimeLoaded = false;
             _audioBroken = false;
@@ -1470,6 +1496,7 @@ public sealed class StatusViewModel : ObservableObject
         PrecomputeText = Compose(status.Precompute, precomputeBlocked);
         _memory = status.Memory;
         _osGpuRows = osGpuMemory ?? [];
+        _mainMemory = Services.MainMemorySample.Carry(_mainMemory, mainMemory);
         RepaintMemory();
         UpstreamMismatch = DescribeUpstreamMismatch(status.Upstream);
         GpuMismatch = DescribeGpuMismatch(_running?.GpuUuid ?? _desired?.GpuUuid, status.Device);

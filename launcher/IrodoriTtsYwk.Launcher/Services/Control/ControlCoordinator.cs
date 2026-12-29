@@ -76,7 +76,8 @@ public sealed class ControlCoordinator
         Func<DateTimeOffset>? clock = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Func<int>? serverPort = null,
-        Func<string?>? selectedUuid = null)
+        Func<string?>? selectedUuid = null,
+        PreparationTracker? preparation = null)
     {
         _selectedUuid = selectedUuid ?? (static () => null);
         _serverPort = serverPort ?? (static () => LauncherSettings.DefaultPort);
@@ -86,6 +87,7 @@ public sealed class ControlCoordinator
         _version = version ?? string.Empty;
         _clock = clock ?? (static () => DateTimeOffset.UtcNow);
         _delay = delay ?? Task.Delay;
+        Preparation = preparation ?? new PreparationTracker(_clock);
 
         _server.StateChanged += (_, e) =>
         {
@@ -95,15 +97,70 @@ public sealed class ControlCoordinator
             }
 
             Tracker.OnServerState(e.Current, e.Reason);
+            ObserveServer();
         };
         _server.StatusSampled += (_, status) =>
         {
             _memorySampledAt = _clock();
             _pressure.Observe(status, _server.ProcessId);
+            ObserveServer();
         };
     }
 
     public ControlStateTracker Tracker { get; }
+
+    /// <summary><c>preparation</c> の持ち主（書き手は画面の側・ここは読み上げ側の姿を渡して写しを取る）。</summary>
+    public PreparationTracker Preparation { get; }
+
+    /// <summary>
+    /// 読み上げ側のいまの姿を準備の写しへ渡す。理由の名は<b>いまの理由の 1 行から選び直す</b>＝続けて 2 度
+    /// 起こせなかった回、<see cref="ControlStateTracker"/> の名は 1 度目の物のまま残る。
+    /// </summary>
+    private void ObserveServer() => Preparation.Observe(new PreparationServerView(
+        _server.State,
+        Tracker.Crashed,
+        _server.State is ServerState.Failed
+            ? ControlStateTracker.ClassifyStartFailure(ControlStateTracker.Scrub(_server.FailureReason))
+            : null,
+        _server.State is ServerState.Warming ? VoiceItems(_server.LatestStatus) : null));
+
+    /// <summary>声の準備の件数（下ごしらえが走っていればその人数・でなければ起動時の試し読みの回数）。</summary>
+    public static ControlItems? VoiceItems(StatusResponse? status)
+    {
+        if (status?.Precompute is { State: "running", Total: > 0 } voices)
+        {
+            return new ControlItems(
+                Math.Clamp(voices.Done ?? 0, 0, voices.Total.Value), voices.Total.Value,
+                ViewModels.UiStrings.PreparationCountVoices);
+        }
+
+        return status?.Warmup is { IsRunning: true, ShotsTotal: > 0 } shots
+            ? new ControlItems(
+                Math.Clamp(shots.ShotsDone ?? 0, 0, shots.ShotsTotal.Value), shots.ShotsTotal.Value,
+                ViewModels.UiStrings.PreparationCountTrials)
+            : null;
+    }
+
+    /// <summary>
+    /// 準備の間は、口からの復帰・切り替え・休止を断る（契約 ⑽ 10-5）＝準備の途中で読み上げ側を起こしたり、
+    /// 動かし方を書き換えたりしない。<b>ランチャの画面からの手は止めない</b>（画面の側が知っている）。
+    /// </summary>
+    private ControlReply? RefusePreparing(string origin)
+    {
+        if (origin != ControlContract.ByApi)
+        {
+            return null;
+        }
+
+        ObserveServer();
+        return Preparation.Blocks
+            ? ControlReply.Error(
+                409, ControlContract.ErrorPreparing,
+                Preparation.WaitsForUser
+                    ? ViewModels.UiStrings.PreparationRefusedWaiting
+                    : ViewModels.UiStrings.PreparationRefusedRunning)
+            : null;
+    }
 
     /// <summary>制御の口が実際に開いた番号（開けなかった・まだ開けていないなら null）。</summary>
     public int? Port { get; set; }
@@ -117,6 +174,7 @@ public sealed class ControlCoordinator
     public ControlSnapshot Snapshot()
     {
         SyncSelected();
+        ObserveServer();
         long? dedicated = null;
         var rows = _server.LatestOsGpuMemory;
         if (_server.ProcessId is not null && rows is { Count: > 0 })
@@ -136,7 +194,8 @@ public sealed class ControlCoordinator
             memory,
             new ControlServer(_serverPort(), alive ? _server.ProcessId : null),
             // 切り替えの間は、止める前の子がまだ居ても出さない（契約 ⑽ 10-2）。
-            alive && Tracker.State != ControlContract.StateSwitching ? _pressure.Snapshot() : null);
+            alive && Tracker.State != ControlContract.StateSwitching ? _pressure.Snapshot() : null,
+            Preparation.Snapshot());
     }
 
     /// <summary><c>GET /ywk/gpus</c>。</summary>
@@ -159,7 +218,7 @@ public sealed class ControlCoordinator
         SelectAsync(id, drainSeconds, ControlContract.ByApi, cancellationToken);
 
     /// <summary>
-    /// 一覧をランチャの画面へ渡す（設定の「使う GPU」）。口の <c>GET /ywk/gpus</c> と同じ物・同じ印。
+    /// 一覧をランチャの画面へ渡す（主窓の「使う GPU」）。口の <c>GET /ywk/gpus</c> と同じ物・同じ印。
     /// </summary>
     public async Task<IReadOnlyList<GpuEntry>> EntriesAsync(bool refresh, CancellationToken cancellationToken)
     {
@@ -178,6 +237,11 @@ public sealed class ControlCoordinator
         if (Tracker.Operation is { } running)
         {
             return Busy(running);
+        }
+
+        if (RefusePreparing(origin) is { } preparing)
+        {
+            return preparing;
         }
 
         SyncSelected();
@@ -199,6 +263,12 @@ public sealed class ControlCoordinator
         {
             return ControlReply.Error(
                 409, ControlContract.ErrorGpuUnusable, gpu.Reason ?? "この GPU は使えません。", "id");
+        }
+
+        // 一覧を読んでいる間に、画面で準備が始まった回。
+        if (RefusePreparing(origin) is { } started)
+        {
+            return started;
         }
 
         var state = Tracker.State;
@@ -235,7 +305,7 @@ public sealed class ControlCoordinator
     }
 
     /// <summary>
-    /// CPU（高速）へ切り替える（設定の「使う GPU」の終わりの行・司令官の裁定 2026-12-29）。
+    /// CPU（高速）へ切り替える（主窓の「使う GPU」の終わりの行・司令官の裁定 2026-12-29）。
     /// <para>
     /// <b>制御の口には出さない</b>＝<see cref="ControlHttpServer"/> はこの手を呼ばず、一覧にも載らない。
     /// 走りは板の切り替えと同じ 1 本（待つ → 止める → 書く → 起こす）で、口から見えるのは
@@ -291,6 +361,11 @@ public sealed class ControlCoordinator
             return Busy(running);
         }
 
+        if (RefusePreparing(origin) is { } preparing)
+        {
+            return preparing;
+        }
+
         var state = Tracker.State;
         if (state is ControlContract.StateSleeping or ControlContract.StateStopped)
         {
@@ -313,6 +388,11 @@ public sealed class ControlCoordinator
         if (Tracker.Operation is { } running)
         {
             return Busy(running);
+        }
+
+        if (RefusePreparing(origin) is { } preparing)
+        {
+            return preparing;
         }
 
         var state = Tracker.State;

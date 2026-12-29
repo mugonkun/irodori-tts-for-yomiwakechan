@@ -97,7 +97,7 @@ public sealed class StageBCorrectionTests : IDisposable
             () => installer,
             startServer ?? (static _ => Task.FromResult(true)));
 
-        vm.ModelFetcher = (_, _) => Task.FromResult(true);
+        vm.ModelFetcher = (_, _) => Task.FromResult<ModelFetchOutcome>(true);
         return vm;
     }
 

@@ -84,6 +84,9 @@ public static class ControlContract
     public const string ErrorGpuUnusable = "ywk_gpu_unusable";
     public const string ErrorBusy = "ywk_control_busy";
     public const string ErrorStoppedByUser = "ywk_stopped_by_user";
+
+    /// <summary>はじめの準備・入れ直しが走っている、または準備の窓が開いて利用者を待っている（v2.2.1）。</summary>
+    public const string ErrorPreparing = "ywk_preparing";
     public const string ErrorUnknownField = "ywk_unknown_field";
     public const string ErrorTypeError = "ywk_type_error";
     public const string ErrorOutOfRange = "ywk_out_of_range";
@@ -168,6 +171,54 @@ public sealed record ControlServer(
     [property: JsonPropertyName("port")] int Port,
     [property: JsonPropertyName("pid")] int? Pid);
 
+/// <summary>
+/// <c>preparation.download</c>（ダウンロードの段階だけ）。バイト数は<b>その段階で、この回に本当に落とす分の合計</b>。
+/// 速さと残りは、落ち着くまでと止まっている間は null（<see cref="TransferMeter"/>）。
+/// </summary>
+public sealed record ControlDownload(
+    [property: JsonPropertyName("label")] string Label,
+    [property: JsonPropertyName("done_bytes")] long DoneBytes,
+    [property: JsonPropertyName("total_bytes")] long? TotalBytes,
+    [property: JsonPropertyName("bytes_per_second")] long? BytesPerSecond,
+    [property: JsonPropertyName("eta_seconds")] int? EtaSeconds);
+
+/// <summary><c>preparation.items</c>（バイトの無い段階の件数）。<c>label</c>＝何を数えているかの短い名。</summary>
+public sealed record ControlItems(
+    [property: JsonPropertyName("done")] int Done,
+    [property: JsonPropertyName("total")] int Total,
+    [property: JsonPropertyName("label")] string Label);
+
+/// <summary><c>preparation.failure</c>。<c>message</c> は利用者に見せられる文。</summary>
+public sealed record ControlPreparationFailure(
+    [property: JsonPropertyName("code")] string Code,
+    [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("retryable")] bool Retryable);
+
+/// <summary><c>preparation.needs_user</c>。<c>action_label</c>＝押す物の名（無ければ null）。</summary>
+public sealed record ControlNeedsUser(
+    [property: JsonPropertyName("kind")] string Kind,
+    [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("action_label")] string? ActionLabel);
+
+/// <summary>
+/// <c>preparation</c>（<c>docs/design/preparation-status.md</c>・<b>必ず在る</b>）。
+/// <b>利用者に見せるための物</b>＝合成してよいかは今までどおり <c>state</c> と 18088 が決める。
+/// </summary>
+public sealed record ControlPreparation(
+    [property: JsonPropertyName("active")] bool Active,
+    [property: JsonPropertyName("stage")] string Stage,
+    [property: JsonPropertyName("label")] string Label,
+    [property: JsonPropertyName("started_at")] string? StartedAt,
+    [property: JsonPropertyName("stage_since")] string StageSince,
+    [property: JsonPropertyName("overall")] double? Overall,
+    [property: JsonPropertyName("download")] ControlDownload? Download,
+    [property: JsonPropertyName("items")] ControlItems? Items,
+    [property: JsonPropertyName("progress_seq")] long ProgressSeq,
+    [property: JsonPropertyName("last_progress_at")] string? LastProgressAt,
+    [property: JsonPropertyName("stall_after_seconds")] int? StallAfterSeconds,
+    [property: JsonPropertyName("failure")] ControlPreparationFailure? Failure,
+    [property: JsonPropertyName("needs_user")] ControlNeedsUser? NeedsUser);
+
 /// <summary><c>GET /ywk/control</c> の応答（契約 ⑽ 10-2）。</summary>
 public sealed record ControlSnapshot(
     [property: JsonPropertyName("schema")] int Schema,
@@ -183,7 +234,8 @@ public sealed record ControlSnapshot(
     [property: JsonPropertyName("gpu")] ControlGpu Gpu,
     [property: JsonPropertyName("memory")] ControlMemory Memory,
     [property: JsonPropertyName("gpu_pressure")] ControlGpuPressure GpuPressure,
-    [property: JsonPropertyName("server")] ControlServer Server);
+    [property: JsonPropertyName("server")] ControlServer Server,
+    [property: JsonPropertyName("preparation")] ControlPreparation Preparation);
 
 /// <summary>
 /// 一覧の 1 枚（契約 ⑽ 10-3）。<b>JSON に出ない欄</b>（<see cref="Uuid"/>・<see cref="Variant"/>・

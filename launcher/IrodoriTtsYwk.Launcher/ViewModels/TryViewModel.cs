@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using IrodoriTtsYwk.Launcher.Audio;
@@ -34,6 +35,13 @@ public sealed class TryViewModel : ObservableObject
     private readonly Func<IWrapperClient?> _wrapper;
     private readonly IAudioPlayer _player;
     private readonly LauncherSettings _settings;
+    private readonly ISettingsStore? _store;
+
+    /// <summary>直前の <see cref="SaveCaptionsAsync"/>（失敗しない＝中で畳む）。</summary>
+    private Task _captionSave = Task.CompletedTask;
+
+    /// <summary>直前の保存が檔に届かなかった＝次の合図で、文が同じでももう一度書く。</summary>
+    private volatile bool _captionSaveFailed;
 
     private string _input = UiStrings.TrySampleInput;
     private string? _selectedVoice;
@@ -42,7 +50,9 @@ public sealed class TryViewModel : ObservableObject
     private double? _cfgScaleText;
     private double? _cfgScaleCaption;
     private double? _cfgScaleSpeaker;
-    private string _caption = string.Empty;
+    private string _voiceCaption = string.Empty;
+    private string _instructions = string.Empty;
+    private string _ignoredText = string.Empty;
     private string _seed = string.Empty;
     private double? _speed;
     private string _message = string.Empty;
@@ -62,7 +72,12 @@ public sealed class TryViewModel : ObservableObject
     /// </summary>
     private bool _selfShotOnTheSample;
 
-    public TryViewModel(Func<IWrapperClient?> wrapper, IAudioPlayer player, LauncherSettings settings)
+    /// <param name="wrapper">走っている個体を叩く口（居なければ null を返す）。</param>
+    /// <param name="player">再生器。</param>
+    /// <param name="settings">いまの設定（全画面で共有する個体）。</param>
+    /// <param name="store">人物像と演技指示を残す口。null＝檔には残さない。</param>
+    public TryViewModel(
+        Func<IWrapperClient?> wrapper, IAudioPlayer player, LauncherSettings settings, ISettingsStore? store = null)
     {
         ArgumentNullException.ThrowIfNull(wrapper);
         ArgumentNullException.ThrowIfNull(player);
@@ -71,6 +86,9 @@ public sealed class TryViewModel : ObservableObject
         _wrapper = wrapper;
         _player = player;
         _settings = settings;
+        _store = store;
+        _voiceCaption = SavedVoiceCaption;
+        _instructions = SavedInstructions;
         _numSteps = settings.LastTestNumSteps;
         _selectedVoice = settings.LastTestVoice ?? VoiceIds.Default;
 
@@ -368,12 +386,98 @@ public sealed class TryViewModel : ObservableObject
         }
     }
 
-    /// <summary>演技指示。空文字・空白のみ＝未指定（裁定 48）。</summary>
-    public string Caption
+    /// <summary>人物像＝どんな声か（<c>voice_caption</c>）。空文字・空白のみ＝未指定（裁定 48）。</summary>
+    public string VoiceCaption
     {
-        get => _caption;
-        set => SetProperty(ref _caption, value);
+        get => _voiceCaption;
+        set => SetProperty(ref _voiceCaption, value);
     }
+
+    /// <summary>演技指示＝どう話すか（<c>instructions</c>）。空文字・空白のみ＝未指定（裁定 48）。</summary>
+    public string Instructions
+    {
+        get => _instructions;
+        set => SetProperty(ref _instructions, value);
+    }
+
+    /// <summary>設定に残っている人物像（1 度も保存していなければ初期の文・空で保存してあれば空）。</summary>
+    private string SavedVoiceCaption =>
+        LauncherSettings.CutTestCaption(_settings.LastTestVoiceCaption) ?? UiStrings.TryVoiceCaptionDefault;
+
+    /// <summary>設定に残っている演技指示（読み方は同上）。</summary>
+    private string SavedInstructions =>
+        LauncherSettings.CutTestCaption(_settings.LastTestInstructions) ?? UiStrings.TryInstructionsDefault;
+
+    /// <summary>記録の檔へ 1 行（<b>UI の糸の外からも呼ぶ</b>＝画面に触る口は差さない）。</summary>
+    public Action<string>? Log { get; set; }
+
+    /// <summary>
+    /// 人物像と演技指示を <c>settings.json</c> に残す（司令官の指示 2026-12-29）。
+    /// <para>
+    /// 呼ぶのは ⑴ しゃべらせる を押した ⑵ 発話テストの画面が隠れた（別のタブへ移った）⑶ 窓を閉じる の 3 つ。
+    /// <b>文が変わっていなければ書かない</b>。檔へ書くのは別の糸で、<b>この手も返す Task も失敗しない</b>
+    /// ＝書けなくても読み上げと終了を止めない（理由は記録へ・次の合図で書き直す）。
+    /// </para>
+    /// </summary>
+    /// <returns>書き終わり（書く物が無ければ、直前の書き込みの終わり）。</returns>
+    public Task SaveCaptionsAsync()
+    {
+        var voice = LauncherSettings.CutTestCaption(VoiceCaption) ?? string.Empty;
+        var how = LauncherSettings.CutTestCaption(Instructions) ?? string.Empty;
+        var voiceChanged = !string.Equals(voice, SavedVoiceCaption, StringComparison.Ordinal);
+        var howChanged = !string.Equals(how, SavedInstructions, StringComparison.Ordinal);
+        if (!voiceChanged && !howChanged && !_captionSaveFailed)
+        {
+            return _captionSave;
+        }
+
+        // 触っていない欄は「未保存」のまま残す（初期の文を、利用者が書いた文として焼かない）。
+        if (voiceChanged)
+        {
+            _settings.LastTestVoiceCaption = voice;
+        }
+
+        if (howChanged)
+        {
+            _settings.LastTestInstructions = how;
+        }
+
+        _captionSaveFailed = false;
+        return _captionSave = _store is null ? Task.CompletedTask : WriteCaptionsAsync(_store);
+    }
+
+    private async Task WriteCaptionsAsync(ISettingsStore store)
+    {
+        try
+        {
+            // 終了の路は UI の糸でこの終わりを待つ＝続きを UI の糸へ戻さない（戻すと待ち合って止まる）。
+            await store.SaveAsync(_settings).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _captionSaveFailed = true;
+            Log?.Invoke("発話テストの人物像と演技指示を設定に保存できませんでした：" + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 人物像が使われなかった回の 1 行（<c>X-Ywk-Ignored</c> に名が在る回だけ・ほかは空）。
+    /// 歩数などは毎回送る欄なので、ここでは言わない（品質の欄の註が受け持つ）。
+    /// </summary>
+    public string IgnoredText
+    {
+        get => _ignoredText;
+        private set
+        {
+            if (SetProperty(ref _ignoredText, value))
+            {
+                RaisePropertyChanged(nameof(IgnoredVisible));
+            }
+        }
+    }
+
+    /// <summary>その 1 行を出すか。</summary>
+    public bool IgnoredVisible => IgnoredText.Length > 0;
 
     /// <summary>乱数の種。空＝未指定（毎回変わる）。</summary>
     public string Seed
@@ -476,7 +580,8 @@ public sealed class TryViewModel : ObservableObject
         CfgScaleText,
         CfgScaleCaption,
         CfgScaleSpeaker,
-        Caption,
+        VoiceCaption,
+        Instructions,
         Seed,
         Speed));
 
@@ -490,6 +595,8 @@ public sealed class TryViewModel : ObservableObject
     /// <summary>撃って鳴らす。</summary>
     public async Task SynthesizeAsync()
     {
+        _ = SaveCaptionsAsync();
+
         var built = BuildRequest();
         if (!built.Ok || built.Request is null)
         {
@@ -505,6 +612,7 @@ public sealed class TryViewModel : ObservableObject
         }
 
         Message = UiStrings.TryWorking;
+        IgnoredText = string.Empty;
         _serverDown = null;
         var watch = Stopwatch.StartNew();
         SpeechResult result;
@@ -562,6 +670,9 @@ public sealed class TryViewModel : ObservableObject
         // 帯の外に出すのは「何秒の音を何秒で作ったか」の 1 文だけ（`v2-copy.md` §1-8 の :393-396）。
         // ms・RTF・seed は**詳細（上級者向け）の中**にだけ置く（憲章 §6-1）。
         ResultText = Outcome(elapsedMs, seconds ?? 0);
+        IgnoredText = result.Ignored?.Contains(SpeechRequestBuilder.VoiceCaptionKey) == true
+            ? UiStrings.TryVoiceCaptionIgnored
+            : string.Empty;
         DetailText = "所要 " + UiText.Milliseconds(elapsedMs)
             + "／出力 " + UiText.Seconds(seconds)
             + "／" + UiText.RealTimeFactor(elapsedMs, seconds)

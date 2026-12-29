@@ -23,7 +23,7 @@ namespace IrodoriTtsYwk.Launcher.Tests;
 /// 取得は手元の HTTP サーバに撃つ（外へは 1 バイトも出ない）。
 /// </summary>
 [Collection(AppServicesCollection.Name)]
-public sealed class CpuFastModelTests : IDisposable
+public sealed partial class CpuFastModelTests : IDisposable
 {
     private const string Fast = RuntimeVariants.CpuFast;
     private const string V5Repo = "sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF";
@@ -332,7 +332,9 @@ public sealed class CpuFastModelTests : IDisposable
     // ---- 計画と字 ------------------------------------------------------------
 
     /// <summary>一式の台帳 4 本（wheel は手元のサーバが出す）＋ v4 と v5 の台帳＋通知文＋実行ファイル。</summary>
-    private byte[] MakeWizardTree()
+    /// <param name="modelBytes">声のデータの長さ。</param>
+    /// <param name="padding">wheel に足す、縮まない詰め物の長さ（ダウンロードの途中を観る試験用）。</param>
+    private byte[] MakeWizardTree(int modelBytes = 150_000, int padding = 0)
     {
         void Item(string ledger, string kind, string name, string file, byte[] body)
         {
@@ -355,6 +357,8 @@ public sealed class CpuFastModelTests : IDisposable
             new Dictionary<string, string>
             {
                 ["h11/__init__.py"] = "x = 1\n",
+                ["h11/padding.txt"] = Convert.ToBase64String(
+                    System.Security.Cryptography.RandomNumberGenerator.GetBytes(padding)),
                 ["h11-0.16.0.dist-info/METADATA"] = "Name: h11\nVersion: 0.16.0\n",
                 ["h11-0.16.0.dist-info/RECORD"] = "h11/__init__.py,,\n",
             }));
@@ -363,7 +367,7 @@ public sealed class CpuFastModelTests : IDisposable
         Item("vc_redist", "installer", "vc_redist.x64", "VC_redist.x64.exe", [9, 9, 9]);
 
         Ruling121Tree.MakeModelsLedger(_paths);
-        var model = TestHttpServer.Payload(150_000, 4);
+        var model = TestHttpServer.Payload(modelBytes, 4);
         _http.MapBytes(RouteV5, model);
         WriteV5Ledger(model);
 
@@ -457,6 +461,7 @@ public sealed class CpuFastModelTests : IDisposable
         var main = NewMain(settings, server);
 
         var wizard = main.CreateFirstRun();
+        wizard.SettleTime = TimeSpan.Zero;
         Assert.Contains(Fast, wizard.VariantChoices);
         Assert.Equal(Fast, wizard.Variant);
         Assert.Contains("約 1.8 GB", wizard.PlanText, StringComparison.Ordinal);
@@ -495,6 +500,7 @@ public sealed class CpuFastModelTests : IDisposable
         var settings = new LauncherSettings { Variant = Fast, Port = 18197, FirstRunCompleted = true };
         var main = NewMain(settings, new FakeServer { Ok = true });
         var wizard = main.CreateFirstRun();
+        wizard.SettleTime = TimeSpan.Zero;
         wizard.Accepted = true;
         await wizard.NextAsync();
         await wizard.NextAsync();
@@ -505,6 +511,7 @@ public sealed class CpuFastModelTests : IDisposable
         Assert.True(main.NeedsAcquisition);
 
         var again = main.CreateFirstRun();
+        again.SettleTime = TimeSpan.Zero;
         Assert.Equal(FirstRunStep.Variant, again.Step); // お知らせは同意済み
         await again.NextAsync();
         Assert.Equal(FirstRunStep.Done, again.Step);
@@ -520,6 +527,7 @@ public sealed class CpuFastModelTests : IDisposable
         _http.MapStatus(RouteV5, System.Net.HttpStatusCode.NotFound);
         var main = NewMain(new LauncherSettings { Variant = Fast }, new FakeServer { Ok = true });
         var wizard = main.CreateFirstRun();
+        wizard.SettleTime = TimeSpan.Zero;
         wizard.Accepted = true;
         await wizard.NextAsync();
         await wizard.NextAsync();
@@ -539,6 +547,7 @@ public sealed class CpuFastModelTests : IDisposable
         var settings = new LauncherSettings { Variant = Fast, Port = 18197 };
         var main = NewMain(settings, new FakeServer { Ok = true });
         var wizard = main.CreateFirstRun();
+        wizard.SettleTime = TimeSpan.Zero;
         wizard.Accepted = true;
         await wizard.NextAsync();
         await wizard.NextAsync();
@@ -663,6 +672,7 @@ public sealed class CpuFastModelTests : IDisposable
 
         var main = NewMain(new LauncherSettings(), new FakeServer { Ok = true });
         var wizard = main.CreateFirstRun();
+        wizard.SettleTime = TimeSpan.Zero;
         Assert.Contains("cu130", wizard.VariantChoices);
         wizard.DriverProbeAsync = _ => Task.FromResult(new DriverProbe(probed, 1, true));
         wizard.GpuEntriesAsync = _ => Task.FromResult<IReadOnlyList<GpuEntry>>(
@@ -753,6 +763,7 @@ public sealed class CpuFastModelTests : IDisposable
         main.ReapplySettings();
 
         var wizard = main.CreateFirstRun(openedForAcquisition: true);
+        wizard.SettleTime = TimeSpan.Zero;
         wizard.Preselect(Fast, null);
         wizard.DriverProbeAsync = _ => Task.FromResult(new DriverProbe("610.88", 1, true));
         wizard.GpuEntriesAsync = _ => Task.FromResult<IReadOnlyList<GpuEntry>>(

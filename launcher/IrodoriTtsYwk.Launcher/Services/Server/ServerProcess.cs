@@ -142,6 +142,12 @@ public sealed class ServerProcess : IServerProcess
     /// <summary>OS の GPU 計数（裁定 110）。null＝この個体では数えない（テスト）。</summary>
     private readonly OsGpuMemorySampler? _osGpuMemory;
 
+    /// <summary>メインメモリの計り（pid → 標本）。null＝この個体では計らない（テスト）。</summary>
+    private readonly Func<int, MainMemorySample?>? _mainMemory;
+
+    /// <summary>いまの個体が CPU で動くか＝メインメモリを計るのはこの回だけ。</summary>
+    private bool _runsOnCpu;
+
     private LaunchedProcessRegistry? _registry;
     private Process? _process;
     private CancellationTokenSource? _watch;
@@ -170,6 +176,7 @@ public sealed class ServerProcess : IServerProcess
         _osGpuMemory = OsGpuMemorySampler.CreateForMachine(line =>
             LogLine?.Invoke(this, new ServerLogLineEventArgs(
                 new ServerLogEvent(ServerLogSignal.Other, line))));
+        _mainMemory = new MainMemorySampler(new WindowsMemorySource()).Sample;
     }
 
     /// <summary>テスト用（<b>public コンストラクタが継ぎ目</b>）。</summary>
@@ -204,6 +211,9 @@ public sealed class ServerProcess : IServerProcess
     /// つなぎ口を塞いでいる個体の<b>親が居るか</b>を見る口（既定＝<see cref="ProcessParent.Inspect"/>）。
     /// <b>試験の継ぎ目</b>＝「前の回の残り」と名指しするのは親が居ない回だけ、を釘付けする。
     /// </param>
+    /// <param name="mainMemory">
+    /// メインメモリの計り（pid → 標本・CPU で動かす回だけ呼ぶ）。null＝計らない（<b>既定</b>）。
+    /// </param>
     public ServerProcess(
         IPortProbe portProbe,
         IReadinessProbe readinessProbe,
@@ -214,7 +224,8 @@ public sealed class ServerProcess : IServerProcess
         OsGpuMemorySampler? osGpuMemory = null,
         TimeSpan? loadingHardCap = null,
         Func<Process, string?>? assignToJob = null,
-        Func<int, ParentState>? inspectParent = null)
+        Func<int, ParentState>? inspectParent = null,
+        Func<int, MainMemorySample?>? mainMemory = null)
     {
         ArgumentNullException.ThrowIfNull(portProbe);
         ArgumentNullException.ThrowIfNull(readinessProbe);
@@ -222,6 +233,7 @@ public sealed class ServerProcess : IServerProcess
         _readinessProbe = readinessProbe;
         _torchProbe = torchProbe;
         _osGpuMemory = osGpuMemory;
+        _mainMemory = mainMemory;
         _startInfo = startInfoFactory ?? BuildStartInfo;
         _pollInterval = pollInterval ?? PollInterval;
         _watchInterval = watchInterval ?? WatchInterval;
@@ -238,6 +250,7 @@ public sealed class ServerProcess : IServerProcess
             {
                 LatestStatus = null;
                 LatestOsGpuMemory = [];
+                LatestMainMemory = null;
             }
 
             StateChanged?.Invoke(this, e);
@@ -267,6 +280,9 @@ public sealed class ServerProcess : IServerProcess
     /// </summary>
     public IReadOnlyList<OsGpuMemoryRow> LatestOsGpuMemory { get; private set; } = [];
 
+    /// <inheritdoc />
+    public MainMemorySample? LatestMainMemory { get; private set; }
+
     /// <summary>実測した device（<c>ywk_server: device actual=</c>）。表示にだけ使う。</summary>
     public string? DeviceActual => _machine.DeviceActual;
 
@@ -286,12 +302,22 @@ public sealed class ServerProcess : IServerProcess
 
         var started = Stopwatch.GetTimestamp();
 
+        bool leftover;
         lock (_gate)
         {
-            if (_process is not null && !HasExited(_process))
+            var alive = _process is not null && !HasExited(_process);
+            leftover = alive && _machine.State is ServerState.Failed;
+            if (alive && !leftover)
             {
                 return Fail(started, "サーバは既に起きています（停止してから起こしてください）。", raise: false);
             }
+        }
+
+        // **失敗した個体が生きて残っていたら、落としてから起こす**（v2.2.1）＝断ると、準備の窓の〔もう一度〕も
+        // 帯の〔もう一度動かす〕も、別に止めるまで永久に同じ所で断られる。
+        if (leftover)
+        {
+            await KillChildAsync(cancellationToken).ConfigureAwait(false);
         }
 
         _machine.Reset();
@@ -300,6 +326,8 @@ public sealed class ServerProcess : IServerProcess
         ExitCode = null;
         LatestStatus = null;
         LatestOsGpuMemory = [];
+        LatestMainMemory = null;
+        _runsOnCpu = RuntimeVariants.IsCpu(VariantOf(request));
         BaseAddress = request.BaseAddress;
         _port = request.Port;
 
@@ -454,36 +482,22 @@ public sealed class ServerProcess : IServerProcess
         {
             StartWatch(request);
         }
-        else if (IsAliveLoadFailure(result, process))
-        {
-            // **読込に失敗した個体は殺さない**（裁定 105 ⑴＝便 G・設計席の是正）。wrapper は
-            // bind したまま /ywk/status.runtime.error に理由を載せて生きている＝本体の走査も
-            // この窓もその理由を読める。ポートを閉じるのは「サーバ停止」（Failed でも押せる＝
-            // 是正 2026-09-05）。下の「止めろと言われる前に止める」は期限切れ・ログからの
-            // bind 失敗＝**答えない個体**にだけ効く。
-        }
         else
         {
             // **止めろと言われる前に止める**（是正・2026-09-05）。
             // 期限切れ・ログからの bind 失敗で子を残すと、UI の「サーバ停止」は
             // Failed では押せず、「サーバ起動」は「既に起きています」で拒まれる＝
             // GPU とポートを掴んだ孤児から逃げる口が無くなる。ここで必ず落とす。
+            //
+            // **読込に失敗した個体も落とす**（v2.2.1・契約 ⑽ 10-4 の「failed の個体は口を開けたまま残さない」）。
+            // 裁定 105 ⑴ の頃は、本体が 18088 の runtime.error を読めるように生かしていた。いまは理由 1 行を
+            // 制御の口が持ち、生きたまま 503 を返し続ける方が害になる（本体は「混んでいるだけ」と読み、
+            // 代わりの声にも回らない）。見張りの側（StartWatch）は前からこうしている。
             await KillChildAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         return result;
     }
-
-    /// <summary>
-    /// 起動の結末が「読込の失敗」（裁定 105）で、子がまだ答えているか＝理由の接頭辞
-    /// （<see cref="ServerStateMachine.RuntimeLoadFailedPrefix"/>）・終了コード無し・生存の 3 つで判る。
-    /// </summary>
-    private static bool IsAliveLoadFailure(ServerStartResult result, Process process) =>
-        result.ExitCode is null
-        && result.FailureReason is not null
-        && result.FailureReason.StartsWith(
-            ServerStateMachine.RuntimeLoadFailedPrefix, StringComparison.Ordinal)
-        && !HasExited(process);
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
@@ -917,6 +931,7 @@ public sealed class ServerProcess : IServerProcess
             // **OS の GPU 計数も同じ回に採る**（裁定 110 D5）＝数える相手は自分の子の pid
             // （欄の無い古い個体は ProcessId で代用する）。読めなければ空になるだけ。
             LatestOsGpuMemory = _osGpuMemory?.Sample(ProcessId ?? mine.Pid) ?? [];
+            LatestMainMemory = _runsOnCpu && (ProcessId ?? mine.Pid) is int pid ? _mainMemory?.Invoke(pid) : null;
 
             StatusSampled?.Invoke(this, mine);
         }
@@ -970,13 +985,7 @@ public sealed class ServerProcess : IServerProcess
     private async Task<GateDecision> DecideGateAsync(
         ServerStartRequest request, CancellationToken cancellationToken)
     {
-        var variant = request.Variant;
-        if (string.IsNullOrWhiteSpace(variant))
-        {
-            request.Environment.TryGetValue(ServerEnvironment.Variant, out var label);
-            variant = label ?? string.Empty;
-        }
-
+        var variant = VariantOf(request);
         if (string.IsNullOrWhiteSpace(variant) || RuntimeVariants.IsCpu(variant) || _torchProbe is null)
         {
             return new GateDecision(true, null, null, []);
@@ -1006,6 +1015,18 @@ public sealed class ServerProcess : IServerProcess
         }
 
         return VariantGate.Decide(variant, probe, request.DriverVersion, request.InstalledVariants);
+    }
+
+    /// <summary>頼まれた動かし方の綴り（<see cref="ServerStartRequest.Variant"/>・空なら env の <c>YWK_VARIANT</c>）。</summary>
+    private static string VariantOf(ServerStartRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.Variant))
+        {
+            return request.Variant;
+        }
+
+        request.Environment.TryGetValue(ServerEnvironment.Variant, out var label);
+        return label ?? string.Empty;
     }
 
     /// <summary>

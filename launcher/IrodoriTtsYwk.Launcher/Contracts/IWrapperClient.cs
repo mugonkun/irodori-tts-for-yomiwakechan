@@ -70,6 +70,7 @@ public sealed record SpeechRequest(
 /// <param name="StatusCode">HTTP の状態番号。</param>
 /// <param name="Error">失敗時の 4 欄。</param>
 /// <param name="Elapsed">往復（RTF の材料）。</param>
+/// <param name="Ignored"><c>X-Ywk-Ignored</c>＝送ったが使われなかった欄の名（無ければ null）。</param>
 public sealed record SpeechResult(
     bool Ok,
     byte[]? Audio,
@@ -77,7 +78,8 @@ public sealed record SpeechResult(
     long? Seed,
     int StatusCode,
     ErrorBody? Error,
-    TimeSpan Elapsed);
+    TimeSpan Elapsed,
+    IReadOnlyList<string>? Ignored = null);
 
 /// <summary>
 /// <c>POST /ywk/warmup</c> の body（契約 ⑺ 7-2・3 欄とも任意）。

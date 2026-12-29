@@ -81,7 +81,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-YWK_VERSION = "2.2.0"
+YWK_VERSION = "2.2.1"
 UPSTREAM_IRODORI_TTS = "8224daf"
 UPSTREAM_SERVER = "841fb7c"
 
@@ -973,9 +973,11 @@ def ywk_error(
     code: str,
     param: str | None = None,
     error_type: str = "invalid_request_error",
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
+        headers=headers,
         content={
             "error": {
                 "message": scrub_text(message),
@@ -1742,6 +1744,7 @@ async def ywk_create_speech(request: Request):  # noqa: ANN201
             status_code=503,
             code="ywk_runtime_unavailable",
             error_type="server_error",
+            headers=QUIESCED_HEADERS,
         )
 
     tracker = _real_request_in_flight()
@@ -2056,6 +2059,7 @@ async def _create_speech(request: Request):  # noqa: ANN202
 
     timings: list[_SynthesisTiming] = []
     _synthesis_timings.set(timings)
+    notes = {} if CPU_BACKEND is None else CPU_BACKEND.note_request()
     try:
         response = await _upstream_create_speech(payload)
     except Exception as exc:  # noqa: BLE001 -- record, then re-raise
@@ -2095,7 +2099,45 @@ async def _create_speech(request: Request):  # noqa: ANN202
         elif status < 400:
             note_synthesis_ok()
             await _mark_gpu_pressure(response, timings)
+    elif (
+        CPU_BACKEND is not None
+        and CPU_BACKEND.fixed is not None
+        and prepared.seed is not None
+        and not prepared.has_reference
+    ):
+        # The headers of a stream leave before its first piece is spoken, and
+        # only that piece settles whether the voice could be fixed.
+        await _speak_first_piece(response)
+    if notes.get("voice") is not None:
+        response.headers["X-Ywk-Voice-Fixed"] = "1"
     return _scrub_sse(_mark_ignored(response, ignored))
+
+
+async def _speak_first_piece(response: Any) -> None:
+    """Run a stream up to its first frame, which then goes out as the first one.
+
+    A failure is kept and raised where it would have been: in the stream, where
+    ``_scrub_sse`` counts it.
+    """
+    inner = response.body_iterator
+    first: list[Any] = []
+    failure: Exception | None = None
+    try:
+        first.append(await anext(inner))
+    except StopAsyncIteration:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        failure = exc
+
+    async def frames() -> Any:
+        if failure is not None:
+            raise failure
+        for frame in first:
+            yield frame
+        async for frame in inner:
+            yield frame
+
+    response.body_iterator = frames()
 
 
 def _mark_ignored(response: Any, ignored: list[str]) -> Any:
@@ -2755,12 +2797,41 @@ if _upstream_lifespan is not None:
     app.router.lifespan_context = ywk_lifespan
 
 
+def model_block() -> dict[str, Any]:
+    """The ``model`` object of ``GET /ywk/status`` and ``GET /params``.
+
+    ``sound_key`` changes whenever a start-up setting changes the sound of one
+    and the same request; the 本体 puts it into the key of its audio cache.  Like
+    ``family`` it comes from the configuration alone: a value that moved when
+    the load finishes would throw that cache away on every start.
+    """
+    block: dict[str, Any] = ywk_params.model_info(current_variant())
+    label = ywk_params.variant_label(current_variant())
+    if label is not None:
+        # What to call the way of running in front of the user (the app's own word).
+        block["variant_label"] = label
+    if block["family"] == FAMILY_V5:
+        # No backend = a test that only borrows the name of the variant.
+        return block if CPU_BACKEND is None else {**block, **CPU_BACKEND.describe()}
+    live = upstream.settings
+    render = {
+        "variant": current_variant(),
+        "precision": str(live.model_precision).strip().lower(),
+        "codec_precision": str(live.codec_precision).strip().lower(),
+    }
+    return {
+        **block,
+        "sound_key": "/".join([block["name"].rsplit("/", 1)[-1], *render.values()]),
+        "render": {**render, "caption_voice": "per_request"},
+    }
+
+
 @app.get("/params")
 def ywk_get_params() -> dict[str, Any]:
     """Design §4-2.  200 with no model loaded; checkpoint-dependent欄 are null."""
     live = upstream.settings
     runtime = _live_runtime()
-    model = ywk_params.model_info(current_variant())
+    model = model_block()
     family = model["family"]
     return {
         "schema": ywk_params.SCHEMA,
@@ -2988,7 +3059,7 @@ def ywk_status() -> dict[str, Any]:
         # Which model family answers (docs/design/cpu-fast.md §4-1).  From the
         # configuration, so it is right before the load as well; an absent field
         # means v4.
-        "model": ywk_params.model_info(current_variant()),
+        "model": model_block(),
         "host": live.host,
         "port": live.port,
         # Whose answer this is.  Under decisions.md 105 the port opens in under
@@ -3169,6 +3240,18 @@ def pending_real_requests() -> int:
 _quiesced = False
 
 QUIESCED_MESSAGE = "休止か GPU の切り替えの準備をしています。新しい読み上げは受け付けていません。"
+
+#: Seconds.  The launcher waits for the running synthesis up to 5 s when its own
+#: window asked and up to 15 s by default when the control port did, and then
+#: takes this process down.  So 5 s is the shortest wait that is not simply the
+#: same answer again after a switch made in the window, and it comes back three
+#: times at most in the other case.  It is no promise: by then the port may be
+#: closed, and 18089 ``/ywk/control`` is what says when to send again.
+QUIESCED_RETRY_AFTER_S = 5
+
+#: ``X-Ywk-Quiesced`` tells this 503 from the others with the same ``code``
+#: (the queue is full, the model took too long to load), which do not carry it.
+QUIESCED_HEADERS = {"Retry-After": str(QUIESCED_RETRY_AFTER_S), "X-Ywk-Quiesced": "1"}
 
 
 def is_quiesced() -> bool:

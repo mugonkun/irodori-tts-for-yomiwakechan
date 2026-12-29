@@ -78,6 +78,12 @@ public static class UiStrings
     /// <summary>棒の全長＝その GPU の専用メモリの総量。</summary>
     public const string GpuMeterTotal = "全体";
 
+    /// <summary>
+    /// CPU で動かす回のメーターの札（司令官の指示 2026-12-29）。区画の語（このアプリ／使用中／全体）は
+    /// GPU メモリと同じ物を使う。
+    /// </summary>
+    public const string MainMemoryMeterLabel = "メインメモリ";
+
     /// <summary>報告の受け皿（<c>decisions.md</c> 131）＝画面に出るときは必ずこの 1 行。</summary>
     public const string ReportHint =
         "うまくいかないときは、ログファイルを添えて X の @yomiwakechan までお知らせください。";
@@ -93,7 +99,7 @@ public static class UiStrings
     // ---- 使う GPU（両対応版・司令官の号令 2026-12-24＝「ユーザーがUI上で選択可能」） ----
     // 板は名前で言う（CUDA／ROCm は出さない）。選んだだけでは切り替えず、別に〔切り替える〕を押す。
 
-    /// <summary>設定の見出し。</summary>
+    /// <summary>見出し（主窓の帯の中・メモリのメーターのすぐ上＝v2.2.1 で設定のタブから移した）。</summary>
     public const string GpuPickerLabel = "使う GPU（すぐに切り替え）";
 
     /// <summary>切り替えの途中の 1 行（{0}＝元の板・{1}＝行き先の板）。途中の板を「いま使っている」と言わない。</summary>
@@ -218,12 +224,18 @@ public static class UiStrings
     /// <summary>はじめの準備で、試作の世代の Radeon を動かす回に続ける 2 文。</summary>
     public const string WizardExperimentalNote =
         "この世代の Radeon は試作です。開発者の手元に実機がなく、動作を確認できていません。"
-        + "動いた場合も、動かなかった場合も、結果をお知らせいただけると助かります（設定の「使う GPU」に〔結果の知らせ方〕が在ります）。";
+        + "動いた場合も、動かなかった場合も、結果をお知らせいただけると助かります（画面の上の「使う GPU」に〔結果の知らせ方〕が在ります）。";
 
     /// <summary>はじめの準備で、初めに選んである板の理由（{0}＝板の名前）。</summary>
     public const string WizardDefaultGpuFormat =
         "最初に使う GPU に「{0}」を選びました（必要なメモリを備えた GPU の中から、容量の小さいもの）。"
-        + "設定の「使う GPU」で、あとから変えられます。";
+        + "画面の上の「使う GPU」で、あとから変えられます。";
+
+    /// <summary>
+    /// はじめの準備の 2 枚目＝グラフィックスをまだ見終えていない間の 1 行。見る前から「確かめられませんでした」と
+    /// 言わない・決まっていない量も言わない。
+    /// </summary>
+    public const string WizardCheckingRuntime = "このパソコンに合う動かし方を確かめています…";
 
     /// <summary>はじめの準備の 2 枚目＝最初に使う GPU の見出し（{0}＝板の名前）。</summary>
     public const string WizardFirstGpuFormat = "最初に使う GPU　{0}";
@@ -236,7 +248,7 @@ public static class UiStrings
         "ほかの作業に大容量の GPU を残せるよう、必要なメモリを備えた GPU の中から、容量の小さいものを選びました。";
 
     /// <summary>同・あとで替えられる事。</summary>
-    public const string WizardFirstGpuLater = "準備が終わった後も、［設定］の［使う GPU］で変更できます。";
+    public const string WizardFirstGpuLater = "準備が終わった後も、画面の上の［使う GPU］で変更できます。";
 
     // ---- 休止と再開（両対応版・司令官の裁定 2026-12-24＝言葉は「休止」「再開」） ----
 
@@ -393,8 +405,21 @@ public static class UiStrings
         "いまの声のデータでは、品質の切り替えは効きません（いつも同じ品質で読みます）。"
         + "音質と速さは「設定」の「詳細」で変えられます。";
 
-    /// <summary>キャプション（演技指示）（旧「話し方の指示」←旧「演技指示（caption・空＝既定）」）。</summary>
-    public const string TryCaptionLabel = "キャプション（演技指示・任意・例：明るく／落ち着いて）";
+    /// <summary>どんな声か（<c>irodori.voice_caption</c>・司令官の指示 2026-12-29＝キャプションを v5 の形の 2 欄に）。</summary>
+    public const string TryVoiceCaptionLabel = "人物像（任意・例：落ち着いた低い男性の声）";
+
+    /// <summary>どう話すか（<c>irodori.instructions</c>）。</summary>
+    public const string TryInstructionsLabel = "演技指示（任意・例：明るく／ゆっくりと）";
+
+    /// <summary>人物像の欄に、まだ何も保存していない回に入れておく文（司令官の指示 2026-12-29 の逐語）。</summary>
+    public const string TryVoiceCaptionDefault = "若い女性";
+
+    /// <summary>演技指示の欄に、まだ何も保存していない回に入れておく文（同上）。</summary>
+    public const string TryInstructionsDefault = "ハキハキしゃべる";
+
+    /// <summary>人物像を送ったのに使われなかった回の 1 行（応答ヘッダ <c>X-Ywk-Ignored</c> に名が在る回だけ）。</summary>
+    public const string TryVoiceCaptionIgnored =
+        "「人物像」は使われませんでした（いまの動かし方では、音声ファイルから作った声には効きません）。";
 
     /// <summary>速さ（旧「読み速さ（0.25〜4.0・空＝既定）」）。</summary>
     public const string TrySpeedLabel = "速さ（1.0 がふつう）";
@@ -598,6 +623,15 @@ public static class UiStrings
     public const string SettingsCpuFastQualityNote =
         "音質優先にすると、読み始めるまでの時間がのびます。";
 
+    /// <summary>CPU（高速）だけ＝人物像（言葉）で作る声を固定するか。</summary>
+    public const string SettingsCpuFastFixCaptionVoiceCheck = "人物像の声を固定する";
+
+    /// <summary>その註（代金＝初回の数秒と、声が今までと変わる事を、押す前に告げる）。</summary>
+    public const string SettingsCpuFastFixCaptionVoiceNote =
+        "「人物像」の言葉だけで作る声を、はじめに 1 度作って使い続けます。文ごとに別の人の声になったり、"
+        + "こもったりしにくくなります。声ごとに、最初の 1 回だけ、数秒から十数秒長くかかります。"
+        + "入れると、今までとは別の声になります。音声ファイルから作った声は変わりません。";
+
     /// <summary>詳細 3 行目＝音質と速さ（旧「精度（上級者）」）。</summary>
     public const string SettingsPrecisionLabel = "音質と速さ";
 
@@ -619,6 +653,9 @@ public static class UiStrings
 
     /// <summary>詳細 5 行目の 2 つ目（旧「サーバ起動」）。</summary>
     public const string SettingsStartButton = "もう一度動かす";
+
+    /// <summary>試作の板で前回起こせなかった回の、帯の 1 手。</summary>
+    public const string BandTryAgainButton = "もう一度試す";
 
     /// <summary>詳細 5 行目の 3 つ目（旧「初回取得をやり直す」）。</summary>
     public const string SettingsFirstRunButton = "はじめの準備をやり直す";
@@ -694,11 +731,12 @@ public static class UiStrings
 
     /// <summary>詳細 10 行目＝適用の前の 1 行。</summary>
     /// <remarks>「使う GPU」だけは〔切り替える〕でその場で効く＝ここで役目を分けて言う（Astra の 3 回目の検分 1）。</remarks>
-    public const string SettingsApplyNote = "「使う GPU」以外の設定は、次にアプリを開いたときから効きます。";
+    public const string SettingsApplyNote =
+        "ここの設定は、次にアプリを開いたときから効きます（画面の上の「使う GPU」だけは、すぐに切り替わります）。";
 
     /// <summary>詳細の「使うグラフィックス」「動かし方」の役目（上の「使う GPU」と分ける 1 行）。</summary>
     public const string SettingsGpuAdvancedNote =
-        "ふつうは、いちばん上の「使う GPU」だけで足ります。ここは、CPU で動かす・動かし方を手で選ぶときの欄です。"
+        "ふつうは、画面の上の「使う GPU」だけで足ります。ここは、CPU で動かす・動かし方を手で選ぶときの欄です。"
         + "ここで選んで適用すると、次にアプリを開いたときから、ここで選んだ方で動きます"
         + "（そのあと「使う GPU」で切り替えると、切り替えた方が勝ちます＝あとから選んだ方が効きます）。";
 
@@ -712,6 +750,15 @@ public static class UiStrings
 
     /// <summary>前の段へ戻る。</summary>
     public const string WizardBackButton = "戻る";
+
+    /// <summary>お知らせの段の次の 1 手。</summary>
+    public const string WizardNextButton = "次へ";
+
+    /// <summary>「これからすること」の段の 1 手＝ここからダウンロードが始まる。</summary>
+    public const string WizardStartButton = "準備を始める";
+
+    /// <summary>失敗した段・中断した段の 1 手。</summary>
+    public const string WizardRetryButton = "もう一度";
 
     /// <summary>やめて閉じる。</summary>
     /// <remarks>続きから再開できるので「やめる」ではなく「中断する」（Astra の 4 回目の検分）。</remarks>
@@ -760,6 +807,120 @@ public static class UiStrings
     public const string WizardGpuMemoryLimitAppliedFormat =
         "GPU メモリの上限はおすすめの {0} GB にしました（設定 › "
         + AdvancedHeader + "で変えられます）。";
+
+    // ===================== 準備の段階（制御の口で読み分けちゃん2 へ渡す字）=====================
+    // **読み分けちゃん2 の画面にそのまま出てよい短い文**＝数（秒・件数・割合）は入れない（欄が別に在る）。
+
+    public const string PreparationIdle = "準備することはありません";
+
+    public const string PreparationWaitingUser = "操作を待っています";
+
+    public const string PreparationDownloadingRuntime = "必要な部品をダウンロードしています";
+
+    public const string PreparationInstalling = "ダウンロードしたファイルを使えるようにしています";
+
+    public const string PreparationDownloadingModel = "声のデータをダウンロードしています";
+
+    public const string PreparationCheckingFiles = "新しいファイルを確認しています";
+
+    /// <summary>
+    /// 新しいファイルの確認の後に来る段＝「起動しています」では、始めに戻ったように読めた（本体の席の要求・2026-12-30）。
+    /// </summary>
+    public const string PreparationStartingServer = "読み上げの準備をしています";
+
+    /// <summary>何が要るか・自分で始めてよいかを確かめている間（段階の名は <c>checking_files</c> のまま）。</summary>
+    public const string PreparationCheckingNeeds = "必要な物を確かめています";
+
+    public const string PreparationLoadingModel = "声を読み込んでいます";
+
+    public const string PreparationPreparingVoices = "声の準備をしています";
+
+    public const string PreparationReady = "使えます";
+
+    public const string PreparationFailed = "準備が止まりました";
+
+    public const string PreparationCancelled = "準備を中断しました";
+
+    /// <summary>落としている物の短い名。</summary>
+    public const string PreparationItemRuntime = "動かすための一式";
+
+    public const string PreparationItemModels = "声のデータ";
+
+    public const string PreparationItemWindowsParts = "Microsoft の部品";
+
+    /// <summary>件数（<c>items</c>）が何を数えているかの短い名。</summary>
+    public const string PreparationCountParts = "部品";
+
+    public const string PreparationCountFiles = "ファイル";
+
+    public const string PreparationCountVoices = "声";
+
+    public const string PreparationCountTrials = "試し読み";
+
+    // **読み分けちゃん2 の窓に、そのまま 1 行で出る文**（docs/design/preparation-status.md §2-2）＝
+    // どの窓の話かの主語を必ず入れ、40 字くらいまで。このアプリの窓に出す長い文とは分ける。
+
+    public const string PreparationNeedsConsent =
+        "irodori-TTS の画面で、お知らせを読んで✓を入れ、〔" + WizardNextButton + "〕を押してください。";
+
+    /// <summary>「この釦を押してください」（<c>{0}</c>＝irodori-TTS の画面の釦の字）。</summary>
+    public const string PreparationNeedsPressFormat = "irodori-TTS の画面で、〔{0}〕を押してください。";
+
+    public const string PreparationNeedsWindows =
+        "irodori-TTS の準備のため、Windows の確認で「" + WindowsYesButton + "」を押してください。";
+
+    public const string PreparationNeedsAnswer =
+        "irodori-TTS の確認の窓で、部品を入れるかどうかを選んでください。";
+
+    public const string PreparationNeedsOtherRuntime =
+        "irodori-TTS の画面で、別の動かし方を選んでください（ドライバが古いため）。";
+
+    /// <summary>試作の板で前回起こせなかった回。</summary>
+    public const string PreparationNeedsTryAgain =
+        "irodori-TTS の画面で、〔" + BandTryAgainButton + "〕か、別の GPU を選んでください。";
+
+    /// <summary>Windows の確認の窓の釦。</summary>
+    public const string WindowsYesButton = "はい";
+
+    /// <summary>起こせなかった事だけが分かっている回の 1 文。</summary>
+    public const string PreparationStartFailed = "irodori-TTS の読み上げを始められませんでした。";
+
+    public const string PreparationFailedDownload = "irodori-TTS の部品をダウンロードできませんでした。";
+
+    public const string PreparationFailedDisk = "irodori-TTS の準備に必要な空き容量が足りません。";
+
+    public const string PreparationFailedHash = "irodori-TTS のダウンロードしたファイルが壊れていました。";
+
+    public const string PreparationFailedInstall = "irodori-TTS の部品を使えるようにできませんでした。";
+
+    public const string PreparationFailedModels = "irodori-TTS の声のデータをダウンロードできませんでした。";
+
+    public const string PreparationFailedWindowsParts = "irodori-TTS に必要な Microsoft の部品を入れられませんでした。";
+
+    public const string PreparationFailedAppFiles = "irodori-TTS のファイルが壊れています。アプリを入れ直してください。";
+
+    public const string PreparationFailedNotices = "irodori-TTS のお知らせが読めません。アプリを入れ直してください。";
+
+    public const string PreparationFailedUnexpected = "irodori-TTS の準備が、予期しない失敗で止まりました。";
+
+    public const string PreparationFailedLoad = "irodori-TTS の声を読み込めませんでした。";
+
+    public const string PreparationFailedPort = "irodori-TTS のつなぎ口を、ほかのアプリが使っています。";
+
+    public const string PreparationFailedGpu = "irodori-TTS で使う GPU が見つかりません。";
+
+    public const string PreparationFailedNotAcquired = "irodori-TTS のはじめの準備が、まだ終わっていません。";
+
+    public const string PreparationFailedMissingExe = "irodori-TTS のファイルが足りません。アプリを入れ直してください。";
+
+    public const string PreparationFailedCpu = "irodori-TTS のいまの動かし方は、この PC では使えません。";
+
+    /// <summary>準備の間に、口から復帰・切り替え・休止を頼まれた回の答え。</summary>
+    public const string PreparationRefusedRunning =
+        "いま準備を進めています。準備が終わってから、もう一度お試しください。";
+
+    public const string PreparationRefusedWaiting =
+        "準備がまだ終わっていません。アプリの画面で操作を待っています。";
 
     // ===================== このアプリについて（AboutView.xaml）=====================
 
@@ -1261,6 +1422,9 @@ public static class UiStrings
 
     /// <summary>同・後半。</summary>
     public const string WizardModelsTail = " 秒）";
+
+    /// <summary>声のデータがもう揃っていて、壊れていないかだけを見ている間の前半（落としていないので、そう言わない）。</summary>
+    public const string WizardModelsCheckHead = "声のデータを確かめています（";
 
     /// <summary>
     /// <b>起こしている間の 1 行</b>の前半（決裁 137 ⒝の是正・検分）。

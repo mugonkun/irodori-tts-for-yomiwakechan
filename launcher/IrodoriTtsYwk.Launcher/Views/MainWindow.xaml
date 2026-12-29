@@ -29,6 +29,8 @@
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
     <!-- GPU メモリのメーター＝割合を Grid の星幅に読み替える（区画の幅は WPF が割る）。 -->
     <views:StarLengthConverter x:Key="Star" />
+    <!-- 「使う GPU」の註の欄の上限＝低い窓でだけ詰める。 -->
+    <views:PickerNotesHeightConverter x:Key="PickerNotesHeight" />
 
     <!--
       帯の丸（v2-spec.md §2-1）＝灰／緑／赤の 3 色だけ。色そのものはここに置き、
@@ -88,6 +90,7 @@
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
@@ -215,13 +218,100 @@
         </StackPanel>
 
         <!--
+          使う GPU（両対応版・司令官の号令 2026-12-24 → 指示 2026-12-29＝「タブではなくVRAMゲージの上段か下段に」）。
+          設定のタブの枠から**要素ごと**移した＝id も字も振る舞いも変えない。どのタブを開いていても見える。
+          〔切り替える〕を押したその場で効く（設定のタブの〔適用〕とは別の道）。
+          終わりの「CPU（高速）」の行は板ではない（出せる機体だけ・この欄だけの行＝制御の口には出ない）。
+          板が 1 枚だけで CPU（高速）も出せない人には選ぶ欄を出さず、名前だけ。使えない板は理由つきで並び、選べない。
+          字の欄は左（いまの板・結果）と右（押す前の註）に並べ、2 行ぶんの高さを取ってある。長い註が出た回は
+          この欄の中で送る（MaxHeight＝低い窓では 3 行ぶん）＝小さい窓でもタブを押し出さない。
+          選ぶ欄に入り切らない長い名前は、欄に重ねると全部読める（ToolTip）。
+        -->
+        <Border Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="7" Margin="0,6,0,0" Padding="0,8,0,0"
+                BorderBrush="#E0E0E0" BorderThickness="0,1,0,0"
+                AutomationProperties.AutomationId="SettingsGpuPickerPanel"
+                DataContext="{Binding GpuPicker}">
+          <StackPanel>
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0" FontWeight="Bold"
+                         Text="{x:Static vm:UiStrings.GpuPickerLabel}" />
+              <DockPanel Visibility="{Binding HasList, Converter={StaticResource BoolToVis}}">
+                <Button DockPanel.Dock="Right" Padding="12,3" Margin="8,0,0,0"
+                        AutomationProperties.AutomationId="SettingsGpuPickerSwitchButton"
+                        Content="{Binding SwitchText, Mode=OneWay}"
+                        Command="{Binding SwitchCommand}" />
+                <ComboBox x:Name="GpuPickerCombo" VerticalContentAlignment="Center"
+                          AutomationProperties.AutomationId="SettingsGpuPickerCombo"
+                          ItemsSource="{Binding Rows}"
+                          SelectedItem="{Binding Selected, Mode=TwoWay}"
+                          IsEnabled="{Binding CanPick, Mode=OneWay}"
+                          ToolTip="{Binding Selected.Label, Mode=OneWay}"
+                          DisplayMemberPath="Label">
+                  <ComboBox.ItemContainerStyle>
+                    <Style TargetType="ComboBoxItem">
+                      <Setter Property="IsEnabled" Value="{Binding Selectable}" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding RunsOnCpuFast}" Value="True">
+                          <Setter Property="AutomationProperties.AutomationId" Value="SettingsGpuPickerCpuFastItem" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </ComboBox.ItemContainerStyle>
+                </ComboBox>
+              </DockPanel>
+            </DockPanel>
+            <ScrollViewer Margin="0,4,0,0" VerticalScrollBarVisibility="Auto"
+                          MaxHeight="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource PickerNotesHeight}}">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="2*" />
+                  <ColumnDefinition Width="3*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,2,12,0">
+                  <TextBlock TextWrapping="Wrap"
+                             AutomationProperties.AutomationId="SettingsGpuPickerCurrentText"
+                             Text="{Binding CurrentText, Mode=OneWay}" />
+                  <TextBlock Margin="0,2,0,0" TextWrapping="Wrap" FontSize="11" Foreground="#666666"
+                             AutomationProperties.AutomationId="SettingsGpuPickerMessageText"
+                             Text="{Binding Message, Mode=OneWay}" />
+                </StackPanel>
+                <Border Grid.Column="1" Padding="6,2" MinHeight="36"
+                        Visibility="{Binding HasChoice, Converter={StaticResource BoolToVis}}">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="Background" Value="Transparent" />
+                      <Style.Triggers>
+                        <!-- 試作の板を選んでいる間は、薄い黄色の地で知らせる。 -->
+                        <DataTrigger Binding="{Binding SelectedIsExperimental}" Value="True">
+                          <Setter Property="Background" Value="#FFF6D6" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <DockPanel>
+                    <Button DockPanel.Dock="Right" Padding="10,3" Margin="8,0,0,0" VerticalAlignment="Top"
+                            AutomationProperties.AutomationId="SettingsGpuReportButton"
+                            Content="{x:Static vm:UiStrings.GpuReportButton}"
+                            Visibility="{Binding ReportVisible, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding ReportCommand}" />
+                    <TextBlock TextWrapping="Wrap" FontSize="11"
+                               AutomationProperties.AutomationId="SettingsGpuPickerNoteText"
+                               Text="{Binding SelectedNote, Mode=OneWay}" />
+                  </DockPanel>
+                </Border>
+              </Grid>
+            </ScrollViewer>
+          </StackPanel>
+        </Border>
+
+        <!--
           GPU メモリのメーター（司令官の指示 2026-09-13）＝帯の名乗りの下に **1 行占有・左右に伸びる**。
           リソース モニターの棒と同じ読み方＝左から このアプリ（濃）／ほかのプログラム（淡）／空き（灰）。
           3 列の星幅が割合そのもの（StatusViewModel.GpuMeter＝OS の計数・裁定 110＝
           RTX（CUDA）でも Radeon（ROCm）でも同じ道）。数が読めない回は棒が空で文は「—」。
-          CPU で動かす回は、ずっと空のままになるので出さない。
+          CPU で動かす回は出さず、同じ場所に下のメインメモリのメーターを出す。
         -->
-        <Grid Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="7" Margin="0,10,0,0" Height="28"
+        <Grid Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="7" Margin="0,8,0,0" Height="28"
               Visibility="{Binding Status.GpuMeterVisible, Converter={StaticResource BoolToVis}}"
               AutomationProperties.AutomationId="MainGpuMeter">
           <Grid.ColumnDefinitions>
@@ -254,11 +344,46 @@
         </Grid>
 
         <!--
+          メインメモリのメーター（司令官の指示 2026-12-29）＝CPU で動かす回だけ、GPU メモリと同じ場所・同じ見た目。
+          左から このアプリの読み上げの側（子も足す）／ほかのプログラム／空き。
+        -->
+        <Grid Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="7" Margin="0,8,0,0" Height="28"
+              Visibility="{Binding Status.MainMemoryMeterVisible, Converter={StaticResource BoolToVis}}"
+              AutomationProperties.AutomationId="MainMemoryMeter">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBlock Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="#555555"
+                     Text="{x:Static vm:UiStrings.MainMemoryMeterLabel}" />
+          <Border Grid.Column="1" Height="28" VerticalAlignment="Center"
+                  BorderBrush="#BDBDBD" BorderThickness="1" Background="#EEEEEE"
+                  SnapsToDevicePixels="True"
+                  AutomationProperties.AutomationId="MainMemoryMeterBar"
+                  ToolTip="{Binding Status.MainMemoryMeter.Text, Mode=OneWay}">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="{Binding Status.MainMemoryMeter.AppFraction, Mode=OneWay, Converter={StaticResource Star}}" />
+                <ColumnDefinition Width="{Binding Status.MainMemoryMeter.OthersFraction, Mode=OneWay, Converter={StaticResource Star}}" />
+                <ColumnDefinition Width="{Binding Status.MainMemoryMeter.FreeFraction, Mode=OneWay, Converter={StaticResource Star}}" />
+              </Grid.ColumnDefinitions>
+              <Rectangle Grid.Column="0" Fill="#1E88E5" />
+              <Rectangle Grid.Column="1" Fill="#90CAF9" />
+              <Rectangle Grid.Column="2" Fill="Transparent" />
+            </Grid>
+          </Border>
+          <TextBlock Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0" TextAlignment="Right"
+                     AutomationProperties.AutomationId="MainMemoryMeterText"
+                     Text="{Binding Status.MainMemoryMeter.Text, Mode=OneWay}" />
+        </Grid>
+
+        <!--
           報告の受け皿（裁定 131・v2-copy.md §3-1 の逐語）＝〔ログを開く〕の脇に置く薄字 1 行。
           **釦と一緒に畳む**＝檔が無い回は釦ごと出さないので、この 1 行も一緒に消える
           （釦の Visibility は窓が檔の在否で決める＝MainWindow.xaml.cs の RefreshLogButton）。
         -->
-        <TextBlock Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="7" Margin="0,4,0,0"
+        <TextBlock Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="7" Margin="0,4,0,0"
                    HorizontalAlignment="Right" TextWrapping="Wrap"
                    FontSize="11" Foreground="#666666"
                    Text="{x:Static vm:UiStrings.ReportHint}"

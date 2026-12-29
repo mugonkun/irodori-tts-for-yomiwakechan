@@ -159,7 +159,19 @@ $ExpectedAppFiles = 122
 # v2.1.4 (2026-12-25, decisions.md 172): 6,147,897 -> 6,169,486 B. ywk_gpu_pressure.py (new) and its wiring in ywk_server.py.
 # v2.2.0 (2026-12-29, docs/design/cpu-fast.md): 6,169,486 -> 6,393,348 B. MEASURED by a real run on 2026-12-29 (the first figure, 6,376,848, was computed before the last edits): the sizes of
 # the working tree laid over the v2.1.4 build/out/app. Confirm it with the first real assemble.
-$ExpectedAppBytes = @([int64]6393348)
+# v2.2.1 (2026-12-29, decisions.md 174): 6,393,348 -> 6,395,765 B. No file was added. The server modules added in v2.2.0
+# (ywk_cpu_backend.py, ywk_emoji_tags.py) were LF when v2.2.0 was measured and are CRLF after a fresh checkout
+# (* text=auto); the ledgers are now pinned byte for byte (ledger/*.json -text), so they no longer move.
+# v2.2.1, second measurement (2026-12-29, decisions.md 175): 6,395,765 -> 6,396,879 B. ywk_server.py and
+# ywk_cpu_backend.py grew (headers on the quiesced 503, the zero-sample guard). Ledgers and notices unchanged.
+# v2.2.1, third measurement (2026-12-30, decisions.md 175-2): 6,396,879 -> 6,399,875 B. ywk_params.py grew by 2,996 B
+# (end-user descriptions on the exposed rows, the developer text moved to note). Ledgers and notices unchanged.
+# v2.2.1, fourth measurement (2026-12-30, decisions.md 176): 6,399,875 -> 6,416,878 B. ywk_cpu_backend.py (+14,625 B, the fixed
+# caption voice) and ywk_server.py (+2,378 B, model.sound_key / model.render). Ledgers and notices unchanged.
+# Same day: 6,416,878 -> 6,417,539 B. ywk_cpu_backend.py (+661 B, the widest candidate instead of the first that passes).
+# Same day: 6,417,539 -> 6,418,536 B. ywk_params.py (+997 B, labels a first reader can understand).
+# Same day: 6,418,536 -> 6,419,455 B. ywk_params.py and ywk_server.py (+919 B, model.variant_label).
+$ExpectedAppBytes = @([int64]6419455)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --

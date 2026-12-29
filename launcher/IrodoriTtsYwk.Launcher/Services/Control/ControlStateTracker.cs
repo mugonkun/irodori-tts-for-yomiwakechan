@@ -115,6 +115,18 @@ public sealed class ControlStateTracker
         }
     }
 
+    /// <summary>載っていた個体が落ちたままか（起動の途中の失敗とは分ける）。</summary>
+    public bool Crashed
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _server is ServerState.Failed && _failedCode == ControlContract.ReasonServerCrashed;
+            }
+        }
+    }
+
     public ControlIntent Intent
     {
         get
@@ -131,7 +143,8 @@ public sealed class ControlStateTracker
     /// 持ち主が別（見張りの標本・子の台帳）なので、呼び手が渡す。
     /// </summary>
     public ControlSnapshot Snapshot(
-        string version, ControlMemory memory, ControlServer server, ControlGpuPressure? pressure = null)
+        string version, ControlMemory memory, ControlServer server, ControlGpuPressure? pressure = null,
+        ControlPreparation? preparation = null)
     {
         lock (_gate)
         {
@@ -150,7 +163,8 @@ public sealed class ControlStateTracker
                 new ControlGpu(_current, _selected, _previous),
                 memory,
                 pressure ?? ControlGpuPressure.Neutral,
-                server);
+                server,
+                preparation ?? new PreparationTracker(_clock).Snapshot());
         }
     }
 

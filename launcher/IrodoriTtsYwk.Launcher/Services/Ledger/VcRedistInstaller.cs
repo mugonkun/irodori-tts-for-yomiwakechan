@@ -199,9 +199,19 @@ public sealed class VcRedistInstaller
 
     /// <summary>実機用（<see cref="RunElevatedAsync"/> で UAC 昇格する）。</summary>
     public VcRedistInstaller(IDownloader downloader)
-        : this(downloader, RunElevatedAsync)
     {
+        ArgumentNullException.ThrowIfNull(downloader);
+        _downloader = downloader;
+
+        // 「はい」を押した所で待ちは終わり＝その後の導入の間まで「はいを押してください」と言わない。
+        _runElevated = (exe, args, token) => RunElevatedAsync(exe, args, token, () => ElevationPrompt?.Invoke(false));
     }
+
+    /// <summary>
+    /// Windows の確認の窓（管理者の許可）の合図＝<b>出す直前に真・済んだら偽</b>（何度偽が来てもよい）。
+    /// 走り出してから呼ばれる糸は決まっていない。
+    /// </summary>
+    public Action<bool>? ElevationPrompt { get; init; }
 
     /// <summary>テストの継ぎ目＝installer を「走らせる」手を差せる。</summary>
     public VcRedistInstaller(
@@ -297,8 +307,16 @@ public sealed class VcRedistInstaller
             throw new LedgerException("vc_redist.json の installer に silent_args が無い。");
         }
 
-        var exitCode = await _runElevated(download.Path, args, cancellationToken).ConfigureAwait(false);
-        return Describe(action, exitCode);
+        ElevationPrompt?.Invoke(true);
+        try
+        {
+            var exitCode = await _runElevated(download.Path, args, cancellationToken).ConfigureAwait(false);
+            return Describe(action, exitCode);
+        }
+        finally
+        {
+            ElevationPrompt?.Invoke(false);
+        }
     }
 
     /// <summary>終了コードを結末に落とす（<b>純関数</b>）。</summary>
@@ -319,8 +337,12 @@ public sealed class VcRedistInstaller
     };
 
     /// <summary>UAC 昇格して走らせる（<c>runas</c>＝利用者操作 1 回）。</summary>
+    /// <param name="exePath">走らせる物。</param>
+    /// <param name="arguments">引数。</param>
+    /// <param name="cancellationToken">終わるのを待つのをやめる合図。</param>
+    /// <param name="started">許可が下りて走り出した（null＝知らせない）。</param>
     public static async Task<int> RunElevatedAsync(
-        string exePath, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+        string exePath, IReadOnlyList<string> arguments, CancellationToken cancellationToken, Action? started = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(exePath);
         ArgumentNullException.ThrowIfNull(arguments);
@@ -352,6 +374,8 @@ public sealed class VcRedistInstaller
         {
             throw new InvalidOperationException("vc_redist を起動できなかった。");
         }
+
+        started?.Invoke();
 
         using (process)
         {

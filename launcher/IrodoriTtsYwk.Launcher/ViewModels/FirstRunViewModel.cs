@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using IrodoriTtsYwk.Launcher.Contracts;
 using IrodoriTtsYwk.Launcher.Mvvm;
+using IrodoriTtsYwk.Launcher.Services.Control;
 using IrodoriTtsYwk.Launcher.Services.Gpu;
 using IrodoriTtsYwk.Launcher.Services.Ledger;
 
@@ -60,7 +61,23 @@ public enum FirstRunStep
 /// <param name="Line">詳細（畳みの中）に出す 1 行。</param>
 /// <param name="Fraction">その段の進み（0〜1）。分母が判らない通は null。</param>
 /// <param name="Eta">残りの見積り（判る取得系だけ＝v5 の 1 檔）。判らなければ null。</param>
-public sealed record ModelFetchProgress(string Line, double? Fraction = null, TimeSpan? Eta = null);
+public sealed record ModelFetchProgress(string Line, double? Fraction = null, TimeSpan? Eta = null)
+{
+    /// <summary>済んだバイト（v4 の取り手が配る全体の数。分からない通は null）。</summary>
+    public long? DoneBytes { get; init; }
+
+    /// <summary>全体のバイト（同上）。</summary>
+    public long? TotalBytes { get; init; }
+
+    /// <summary>1 檔の取り手（v5）の報せそのもの。</summary>
+    public DownloadProgress? Download { get; init; }
+}
+
+/// <summary>モデルの取得の結末（通ったか・通らなかった訳の種類）。</summary>
+public sealed record ModelFetchOutcome(bool Ok, DownloadFailureKind Failure = DownloadFailureKind.None)
+{
+    public static implicit operator ModelFetchOutcome(bool ok) => new(ok);
+}
 
 /// <summary>
 /// 初回取得ウィザード（設計書 §6・受け入れ条件 D-5＝利用者操作 ≤ 6）。
@@ -108,6 +125,45 @@ public sealed class FirstRunViewModel : ObservableObject
     private string _driverText = UiText.Missing;
     private bool _lastStepOk = true;
     private bool _skipVcRedist;
+
+    /// <summary>ダウンロードの段の数え役（2 檔を並べて落とす報せを 1 本に足す）。</summary>
+    private TransferMeter? _meter;
+
+    /// <summary>制御の口へ見せる準備の段階（差さっていなければ書かない）。</summary>
+    private PreparationTracker? _preparation;
+
+    /// <summary>窓が閉じた＝残っていた仕事が、次の段へ進まない。</summary>
+    private bool _closed;
+
+    /// <summary>取得のために開いた回か（〔はじめの準備をやり直す〕は偽）。</summary>
+    private readonly bool _openedForAcquisition;
+
+    /// <summary>
+    /// 押さずに始めるかを、まだ決めていない（<see cref="TryAutoContinueAsync"/> が決める）。この間は口へ
+    /// 「押してください」と言わない＝自動で始まる回に、一瞬だけ見えてしまう。
+    /// </summary>
+    private bool _autoUndecided;
+
+    /// <summary>
+    /// グラフィックスを見終えて、押さずに始めるかを決めるまで（<see cref="BeginChecking"/>）＝画面は「確かめています」
+    /// だけを言う。<b>窓だけが立てる</b>＝見終える手を必ず呼ぶのは窓なので、立てたまま残さない。
+    /// </summary>
+    private bool _checking;
+
+    /// <summary>
+    /// 〔準備を始める〕を押させない間。<see cref="_checking"/> と分けてあるのは、自動で始める回に、
+    /// 画面の字は「確かめています」のまま始めるため（決まる前の量を一瞬だけ見せない）。
+    /// </summary>
+    private bool _startHeld;
+
+    /// <summary>〔準備を始める〕の後、最初の段に入るまで（この回の仕事を見積もっている間）。</summary>
+    private bool _planningRun;
+
+    /// <summary>この回の棒の取り分（飛ばす段は 0）。null＝まだ始めていない。</summary>
+    private FirstRunProgress.Shares? _shares;
+
+    /// <summary>モデルの段で、落としておらず、揃っている物を確かめているだけか。</summary>
+    private bool _modelsChecking;
 
     /// <summary>
     /// 口が開いた後か（＝「起動しています」から「声を読み込んでいます」へ替わった後）。
@@ -179,6 +235,7 @@ public sealed class FirstRunViewModel : ObservableObject
         _downloader = downloader;
         _installer = installer;
         _startServer = startServer;
+        _openedForAcquisition = openedForAcquisition;
 
         var ledgerNames = ReleaseFlavors.LedgerNames(paths.LedgerDir);
         Flavor = ReleaseFlavors.Detect(ledgerNames);
@@ -226,7 +283,9 @@ public sealed class FirstRunViewModel : ObservableObject
             SetStepOk(false);
 
             // W11（`v2-spec.md` §3）＝画面は 2 部品の平語・**生の 1 行はログへ**。
-            Fail(UnexpectedFailureLine, "この段で予期しない失敗が起きました：" + line);
+            Fail(
+                UnexpectedFailureLine, "この段で予期しない失敗が起きました：" + line,
+                PreparationFailures.Unexpected);
         };
 
         LoadNotices();
@@ -242,7 +301,324 @@ public sealed class FirstRunViewModel : ObservableObject
             _step = FirstRunStep.Variant;
         }
 
+        _autoUndecided = openedForAcquisition && MayAutoContinue(paths, settings);
         UpdateVariantNotes();
+    }
+
+    // ---- 準備の段階を制御の口へ写す（docs/design/preparation-status.md） --------------
+
+    /// <summary>
+    /// 書き先を差す（<b>窓を出す前に</b>呼ぶ＝読み分けちゃん2 の最初の 1 回の問い合わせから、利用者待ちが見える）。
+    /// </summary>
+    public void AttachPreparation(PreparationTracker preparation)
+    {
+        ArgumentNullException.ThrowIfNull(preparation);
+        _preparation = preparation;
+        preparation.WizardOpened();
+        PublishWaiting();
+    }
+
+    /// <summary>
+    /// 窓が閉じた。後から届く「中断しました」などで、閉じた後の言い分（まだ準備が要る）を書き換えない。
+    /// </summary>
+    public void DetachPreparation()
+    {
+        _closed = true;
+        var preparation = _preparation;
+        _preparation = null;
+        preparation?.WizardClosed();
+    }
+
+    /// <summary>配られている文面のお知らせに、もう同意してあるか（窓を作る前に見る）。</summary>
+    public static bool NoticesAccepted(AppPaths paths, LauncherSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(settings);
+        try
+        {
+            return !string.IsNullOrWhiteSpace(settings.AcceptedNoticesSha256)
+                && File.Exists(paths.FirstRunNoticesPath)
+                && string.Equals(
+                    Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(paths.FirstRunNoticesPath))),
+                    settings.AcceptedNoticesSha256, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 押さずに始めることが<b>ありうる</b>か（窓を作る前に見る・檔の在否だけ）。偽なら、押されるのを待つと決まっている
+    /// ＝設定が切・同じ文面に未同意・動かすための一式が無い。
+    /// </summary>
+    public static bool MayAutoContinue(AppPaths paths, LauncherSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(settings);
+        return settings.AutoContinuePreparation
+            && NoticesAccepted(paths, settings)
+            && paths.ResolvePythonExe(settings.Variant) is not null;
+    }
+
+    /// <summary>利用者の操作を待つ段（お知らせ・これからすること）の姿を写す。働く段と失敗の間は何もしない。</summary>
+    private void PublishWaiting()
+    {
+        if (_preparation is null || !_lastStepOk || IsBusy || _planningRun)
+        {
+            return;
+        }
+
+        if (Step is FirstRunStep.Notices)
+        {
+            if (CanAcceptNotices)
+            {
+                _preparation.WaitForUser(PreparationNeeds.Consent);
+            }
+            else
+            {
+                PublishFailure(PreparationFailures.Of(PreparationFailures.NoticesMissing));
+            }
+        }
+        else if (Step is FirstRunStep.Variant)
+        {
+            if (VariantBlocked)
+            {
+                _preparation.WaitForUser(PreparationNeeds.ChooseOtherRuntime);
+            }
+            else if (_autoUndecided && string.Equals(_settings.Variant, _variant, StringComparison.Ordinal))
+            {
+                _preparation.CheckNeeds();
+            }
+            else
+            {
+                _preparation.WaitForUser(PreparationNeeds.ConfirmStart);
+            }
+        }
+    }
+
+    /// <summary>働く段に入った（全体の進みは、画面の棒と同じ重み）。</summary>
+    private void PublishStage(
+        string stage, FirstRunStep step, TransferMeter? meter = null, string? label = null, int? stallSeconds = null)
+    {
+        var shares = RunShares;
+        _preparation?.BeginStage(
+            stage, fraction => shares.Overall(step, fraction), meter, label, stallSeconds);
+    }
+
+    private FirstRunProgress.Shares RunShares => _shares ?? FirstRunProgress.Shares.For(_variant);
+
+    /// <summary>
+    /// ダウンロードの段階は、<b>本当に落とす物が在る時だけ</b>名乗る。落とす物が見当たらない回は「確かめている」と
+    /// 言っておき、壊れていて取り直しになった時に、ここで名乗り直す。返り＝その 1 手（何度呼んでも 1 回だけ効く）。
+    /// </summary>
+    private Action DownloadStage(
+        string stage, FirstRunStep step, TransferMeter meter, Func<string> label, int? stallSeconds, bool hasWork,
+        CancellationToken cancellationToken)
+    {
+        var entered = false;
+        var gate = new object();
+        void Enter()
+        {
+            lock (gate)
+            {
+                // 中断した後に着いた報せで、「中断しました」を書き換えない。
+                if (!entered && !cancellationToken.IsCancellationRequested)
+                {
+                    entered = true;
+                    PublishStage(stage, step, meter, label(), stallSeconds);
+                }
+            }
+        }
+
+        if (hasWork)
+        {
+            Enter();
+        }
+        else
+        {
+            _preparation?.CheckNeeds(stallSeconds);
+        }
+
+        return Enter;
+    }
+
+    /// <summary>
+    /// 落とし終えた数（済んだ量＝全体）を、口を数秒おきに読む側が 1 度は見られるだけ見せておく長さ。
+    /// 最後の檔はまとめて書かれるので、これが無いと「3.07／3.50 GB」のまま次の段階へ移って見える。
+    /// </summary>
+    public static readonly TimeSpan DefaultSettleTime = TimeSpan.FromSeconds(2);
+
+    /// <summary><see cref="DefaultSettleTime"/>（本番は作る側が差す・既定は待たない）。</summary>
+    public TimeSpan SettleTime { get; set; }
+
+    /// <summary>数え役の時計（試験の継ぎ目・null＝いまの時刻）。</summary>
+    public Func<DateTimeOffset>? TransferClock { get; set; }
+
+    /// <summary>ダウンロードの段を閉じる＝全体まで数え切り、それが見えるだけ待つ（落とす物が無かった回は待たない）。</summary>
+    private async Task SettleDownloadAsync(TransferMeter meter, CancellationToken cancellationToken)
+    {
+        _preparation?.Transfer(meter, meter.CompleteAll());
+        if (meter.SinceCompleted is not { } shown)
+        {
+            return;
+        }
+
+        _stepFraction = 1;
+        _eta = null;
+        ApplyProgress();
+        if (SettleTime > shown)
+        {
+            await Task.Delay(SettleTime - shown, cancellationToken).ConfigureAwait(true);
+        }
+    }
+
+    private void PublishFailure(ControlPreparationFailure failure) =>
+        _preparation?.Fail(failure, failure.Retryable ? PreparationNeeds.Retry() : null);
+
+    /// <summary>
+    /// 起こせなかった理由を口の形にした物（起こす側が差す）。null＝<c>start_failed</c>。
+    /// </summary>
+    public Func<ControlPreparationFailure>? StartFailure { get; set; }
+
+    /// <summary>
+    /// <b>押されるのを待たずに準備を始める</b>（<see cref="LauncherSettings.AutoContinuePreparation"/>・既定は入）。
+    /// 窓が、ドライバを見終えた後に 1 度だけ呼ぶ。
+    /// </summary>
+    /// <returns>始めたか（始めなければ、今までどおり〔準備を始める〕を待つ）。</returns>
+    public async Task<bool> TryAutoContinueAsync()
+    {
+        var go = false;
+        try
+        {
+            // 台帳とモデルの置き場を見る＝UI の綱の外。
+            // **一式が揃っていて、声のデータだけが無い**回に限る（設計書 §2）＝一式の取り直しは数 GB あり、
+            // Windows の確認の窓が出ることもあるので、押してもらう。揃っているかは、ダウンロードの段が
+            // 飛ばす判断と同じ物で見る（組みかけ・古くなった一式は「揃っている」と読まない）。
+            // 見ている間に、利用者が自分で押した・閉じた回は手を出さない（2 度目の判定）。
+            go = CanAutoContinue()
+                && await Task.Run(() =>
+                        RuntimeLooksSound() && !Services.Models.AcquisitionCheck.Check(_paths, _settings).ModelsReady)
+                    .ConfigureAwait(true)
+                && CanAutoContinue();
+        }
+        finally
+        {
+            // **決まった**＝始めないなら、ここで初めて「押してください」と言う。
+            _autoUndecided = false;
+            if (!go)
+            {
+                EndChecking();
+                PublishWaiting();
+            }
+        }
+
+        if (!go)
+        {
+            return false;
+        }
+
+        Record("声のデータの取得を、自動で始めます。");
+        _startHeld = false;
+        try
+        {
+            await NextCommand.ExecuteAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            EndChecking();
+        }
+
+        // **押さずに始めた回は、押さずに終える**（本体の席の実機での気づき・2026-12-30）＝最後の画面
+        // 「使えます。」で窓が開いたままだと、主窓は使えないままで（この窓は主窓の上に重なる）、
+        // 誰も押していないのに、押すまで主窓を閉じることもできない。通った回だけ自分で閉じる＝
+        // 〔読み上げてみる〕を押したのと同じ道。途中で止まった回は、理由を見せたまま残す。
+        if (Step is FirstRunStep.Done && !_closed)
+        {
+            Record("声のデータが揃ったので、この窓を閉じます。");
+            Completed?.Invoke(this, EventArgs.Empty);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 自動で始めてよいか＝設定が入・取得のために開いた・同じ文面に同意済み・
+    /// <b>動かし方が保存されている物のまま</b>（勧めで替わった回は、量も中身も変わるので利用者に見せる）・
+    /// その動かし方が使える。<b>最後まで通した札（<c>firstRunCompleted</c>）は見ない</b>＝声のデータの途中で
+    /// 途切れた初回も続ける。
+    /// </summary>
+    private bool CanAutoContinue() =>
+        _settings.AutoContinuePreparation
+        && _openedForAcquisition
+        && !_closed
+        && Step is FirstRunStep.Variant
+        && _lastStepOk
+        && NoticesAlreadyAccepted
+        && string.Equals(_settings.Variant, _variant, StringComparison.Ordinal)
+        && !NextCommand.IsRunning
+        && CanGoNextOnceChecked();
+
+    /// <summary>
+    /// 「確かめています」を始める＝<b>窓が、出る前に</b>呼ぶ。続けて <see cref="CheckAndDecideAsync"/> を必ず呼ぶこと。
+    /// </summary>
+    public void BeginChecking()
+    {
+        _checking = true;
+        _startHeld = true;
+        RaiseCheckingChanged();
+    }
+
+    private void EndChecking()
+    {
+        _startHeld = false;
+        if (_checking)
+        {
+            _checking = false;
+            RaiseCheckingChanged();
+        }
+    }
+
+    private void RaiseCheckingChanged()
+    {
+        RaisePropertyChanged(nameof(NoticesSummaryText));
+        RaisePropertyChanged(nameof(DecisionLine));
+        RaisePropertyChanged(nameof(PlanText));
+        RaisePropertyChanged(nameof(PlanVisible));
+        RaisePropertyChanged(nameof(FirstGpuVisible));
+        RaisePropertyChanged(nameof(FirstGpuWhyVisible));
+        RaisePropertyChanged(nameof(DecisionVisible));
+        RaisePropertyChanged(nameof(HasAdvanced));
+        NextCommand.RaiseCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// 「確かめています」のまま待たせる上限。見る手は 1 つずつ期限を持つが、Windows に板の一覧を聞く所だけは
+    /// 期限が無い＝返ってこない機体でも、〔準備を始める〕を押せるようにする。
+    /// </summary>
+    public TimeSpan CheckingLimit { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// ドライバを見て動かし方を決め、設定が入の回だけ、そのまま続きを始める（窓が開いた時の 1 手）。
+    /// 上限を過ぎた回は、押せる画面に戻してから、見終えるのを待ち続ける。
+    /// </summary>
+    public async Task CheckAndDecideAsync()
+    {
+        try
+        {
+            var refresh = RefreshDriverAsync();
+            if (await Task.WhenAny(refresh, Task.Delay(CheckingLimit)).ConfigureAwait(true) != refresh)
+            {
+                EndChecking();
+            }
+
+            await refresh.ConfigureAwait(true);
+        }
+        finally
+        {
+            // ドライバを見られなかった回も必ず決める＝決めるまでは「確かめています」のままなので。
+            await TryAutoContinueAsync().ConfigureAwait(true);
+        }
     }
 
     /// <summary>
@@ -371,7 +747,7 @@ public sealed class FirstRunViewModel : ObservableObject
     /// 2 枚目に「最初に使う GPU」を見出しで出すか＝決まりの板が決まっていて、いまの動かし方がその板の物。
     /// 利用者が詳細で動かし方を選び直した回・板を数えられなかった回は、今までの 1 行（<see cref="DecisionLine"/>）。
     /// </summary>
-    public bool FirstGpuVisible => DefaultGpuMatchesVariant();
+    public bool FirstGpuVisible => !_checking && DefaultGpuMatchesVariant();
 
     /// <summary>今までの 1 行を本文に出すか（「最初に使う GPU」を出した回は詳細の中へ移る）。</summary>
     public bool DecisionVisible => !FirstGpuVisible;
@@ -552,6 +928,7 @@ public sealed class FirstRunViewModel : ObservableObject
             _stepFraction = 0;
             _eta = null;
             ApplyProgress();
+            PublishWaiting();
         }
     }
 
@@ -639,13 +1016,13 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </para>
     /// </summary>
     public string NextButtonText => !_lastStepOk
-        ? "もう一度"
+        ? UiStrings.WizardRetryButton
         : Step switch
         {
-            FirstRunStep.Notices => "次へ",
-            FirstRunStep.Variant => "準備を始める",
+            FirstRunStep.Notices => UiStrings.WizardNextButton,
+            FirstRunStep.Variant => UiStrings.WizardStartButton,
             FirstRunStep.Done => "読み上げてみる",
-            _ => "次へ",
+            _ => UiStrings.WizardNextButton,
         };
 
     /// <summary>直前の段が成功したか（偽なら「次へ」は「やり直す」になる）。</summary>
@@ -669,8 +1046,9 @@ public sealed class FirstRunViewModel : ObservableObject
     /// <summary>
     /// 詳細の畳み（<c>FirstRunAdvancedExpander</c>）を出す段か。
     /// お知らせの段には別の畳み（全文＝<c>FirstRunNoticesExpander</c>）が在るので出さない。
+    /// グラフィックスを見終えるまでも出さない＝決まっていない量と、動かし方の選びが中に在る。
     /// </summary>
-    public bool HasAdvanced => !IsNoticesStep;
+    public bool HasAdvanced => !IsNoticesStep && !(_checking && IsVariantStep);
 
     /// <summary>
     /// この機体の Smart App Control（<c>decisions.md</c> 140・v2.0.2）。
@@ -1043,9 +1421,12 @@ public sealed class FirstRunViewModel : ObservableObject
         + "ひとまず " + BandText.VariantName(variant) + " で準備します。"
         + "うまく動かないときは、設定の「詳細」で動かし方を変えてください。";
 
-    /// <summary>いま決まっている動かし方を告げる 1 行（<see cref="DecisionLineFor"/>）。</summary>
-    public string DecisionLine =>
-        DecisionLineFor(_variant, _probe.GpuName ?? _settings.GpuName, _probe, _variantFromSettings);
+    /// <summary>
+    /// いま決まっている動かし方を告げる 1 行（<see cref="DecisionLineFor"/>）。まだ見終えていない間は、そう言う。
+    /// </summary>
+    public string DecisionLine => _checking
+        ? UiStrings.WizardCheckingRuntime
+        : DecisionLineFor(_variant, _probe.GpuName ?? _settings.GpuName, _probe, _variantFromSettings);
 
     /// <summary>
     /// いまの動かし方が<b>設定で選ばれた物</b>か（決裁 135 ⑵・試験と窓が読む）。
@@ -1144,11 +1525,16 @@ public sealed class FirstRunViewModel : ObservableObject
 
     // ---- 画面が束縛する口（XAML から定数を直に引かない＝綴りが 2 つに割れない）----
 
-    /// <summary>お知らせの要約（<see cref="NoticesSummaryFor"/>）。</summary>
-    public string NoticesSummaryText => NoticesSummaryFor(_variant);
+    /// <summary>お知らせの要約（<see cref="NoticesSummaryFor"/>）。動かし方が決まるまでは、量と時間を言わない。</summary>
+    public string NoticesSummaryText => _checking
+        ? NoticesSummaryHead + "。" + NoticesSummaryTail
+        : NoticesSummaryFor(_variant);
 
-    /// <summary>これから落とす量と時間の 1 行（<see cref="PlanLineFor"/>）。</summary>
-    public string PlanText => PlanLineFor(_variant);
+    /// <summary>これから落とす量と時間の 1 行（<see cref="PlanLineFor"/>）。決まるまでは空。</summary>
+    public string PlanText => _checking ? string.Empty : PlanLineFor(_variant);
+
+    /// <summary>量と、それに続く行（なぜ・途中でやめられる）を出すか。</summary>
+    public bool PlanVisible => !_checking;
 
     /// <summary>なぜ落とすのかの 1 行（<see cref="WhyLine"/>）。</summary>
     public string WhyText => WhyLine;
@@ -1373,8 +1759,24 @@ public sealed class FirstRunViewModel : ObservableObject
     /// <see cref="NextButtonText"/> が出す（失敗した段では札がそう変わる）。
     /// </para>
     /// </summary>
-    private void Fail(string display, string internalLine)
+    /// <param name="display">画面の 1 行。</param>
+    /// <param name="internalLine">記録の 1 行。</param>
+    /// <param name="code">
+    /// 制御の口へ出す失敗の名（<see cref="PreparationFailures"/>）。null＝段の失敗ではない（押せない理由など）。
+    /// </param>
+    /// <param name="failure">口へ出す形が決まっている回（起こせなかった回）。null＝<paramref name="code"/> から作る。</param>
+    private void Fail(
+        string display, string internalLine, string? code = null, ControlPreparationFailure? failure = null)
     {
+        // 口へ出すのは短い別の 1 行（読み分けちゃん2 の窓に出る＝設計書 §2-2）。画面の文は渡さない。
+        failure ??= code is null ? null : PreparationFailures.Of(code);
+
+        // 中断した後に、走っていた仕事が残した失敗では、「中断しました」を書き換えない。
+        if (failure is not null && _cancel?.IsCancellationRequested != true)
+        {
+            PublishFailure(failure);
+        }
+
         // 記録が先＝画面の文だけが残って原因が消える、という順にしない。
         if (!string.Equals(display, internalLine, StringComparison.Ordinal))
         {
@@ -1382,6 +1784,13 @@ public sealed class FirstRunViewModel : ObservableObject
         }
 
         Message = display;
+    }
+
+    /// <summary>利用者が中断した（<b>失敗ではない</b>）。</summary>
+    private void FailCancelled(string internalLine)
+    {
+        _preparation?.Cancel(PreparationNeeds.Retry());
+        Fail(CancelledLine, internalLine);
     }
 
     /// <summary>
@@ -1455,7 +1864,7 @@ public sealed class FirstRunViewModel : ObservableObject
         switch (Step)
         {
             case FirstRunStep.Models:
-                PhaseText = ModelsPhaseLine(seconds);
+                PhaseText = ModelsPhaseLine(seconds, _modelsChecking);
                 break;
             case FirstRunStep.Warmup:
                 PhaseText = WarmupPhaseLine(
@@ -1505,9 +1914,10 @@ public sealed class FirstRunViewModel : ObservableObject
 
     /// <summary>
     /// モデルを落としている間の 1 行（<b>純関数</b>）＝「声のデータをダウンロードしています（63 秒）」。
+    /// <paramref name="checking"/>＝もう揃っていて、確かめているだけの回。
     /// </summary>
-    public static string ModelsPhaseLine(int seconds) =>
-        UiStrings.WizardModelsHead
+    public static string ModelsPhaseLine(int seconds, bool checking = false) =>
+        (checking ? UiStrings.WizardModelsCheckHead : UiStrings.WizardModelsHead)
         + Math.Max(seconds, 0).ToString(CultureInfo.InvariantCulture)
         + UiStrings.WizardModelsTail;
 
@@ -1579,7 +1989,7 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </summary>
     private void ApplyProgress()
     {
-        ProgressFraction = FirstRunProgress.Overall(Step, _stepFraction, _variant);
+        ProgressFraction = RunShares.Overall(Step, _stepFraction);
         ProgressText = FirstRunProgress.Line(ProgressFraction, _eta);
     }
 
@@ -1702,7 +2112,11 @@ public sealed class FirstRunViewModel : ObservableObject
                 // Trail（FirstRunTrailList）は畳みの中とはいえ画面に出る。内輪の id（cu126）は
                 // 記録に残してよい（＝報告のときに要る）ので括弧で添える。
                 Record(ChosenVariantLogLine(_variant, _variantFromSettings));
-                await AdvanceAsync(FirstRunStep.Download).ConfigureAwait(true);
+                if (await PlanRunAsync().ConfigureAwait(true))
+                {
+                    await AdvanceAsync(FirstRunStep.Download).ConfigureAwait(true);
+                }
+
                 break;
 
             case FirstRunStep.Done:
@@ -1714,6 +2128,62 @@ public sealed class FirstRunViewModel : ObservableObject
                 await AdvanceAsync(Step).ConfigureAwait(true);
                 break;
         }
+    }
+
+    /// <summary>
+    /// <b>この回に何をするか</b>を先に見て、棒の取り分を決める（飛ばす段は 0＝<see cref="FirstRunProgress.Shares"/>）。
+    /// 〔もう一度〕では決め直さない＝棒が戻らないように、始めた時の取り分を最後まで使う。
+    /// </summary>
+    /// <returns>進んでよいか（見ている間に閉じた・前の画面へ戻った回は偽）。</returns>
+    private async Task<bool> PlanRunAsync()
+    {
+        _autoUndecided = false;
+        _planningRun = true;
+        try
+        {
+            _preparation?.BeginRun();
+            _preparation?.CheckNeeds();
+            _shares = await Task.Run(() =>
+                {
+                    var runtime = !RuntimeLooksSound();
+                    return FirstRunProgress.Shares.For(
+                        _variant,
+                        download: runtime && RuntimeDownloadNeeded(),
+                        install: runtime,
+                        models: Services.Models.AcquisitionCheck.NeedsModelDownload(_paths, _variant));
+                })
+                .ConfigureAwait(true);
+        }
+        finally
+        {
+            _planningRun = false;
+        }
+
+        if (_closed)
+        {
+            return false;
+        }
+
+        if (Step is not FirstRunStep.Variant)
+        {
+            PublishWaiting(); // 見ている間に〔戻る〕を押した
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>一式の原檔に、落とす物が在るか（一覧が読めない回は真＝断るのは本番の計画）。</summary>
+    private bool RuntimeDownloadNeeded()
+    {
+        if (TryPlan(_paths, _variant, skipVcRedist: true, out _) is not { } plan)
+        {
+            return true;
+        }
+
+        var meter = new TransferMeter();
+        meter.Expect(FetchPlanner.ToDownloadRequests(plan, _paths.DownloadCacheDir));
+        return meter.HasWork;
     }
 
     /// <summary>
@@ -1761,11 +2231,12 @@ public sealed class FirstRunViewModel : ObservableObject
                 // 起動の確認をやり直して通った回、最後の「使えます。」の画面に、やり直す前の
                 // 「止まりました…」の 1 行が残っていた。
                 Message = string.Empty;
+                _preparation?.Complete();
                 Step = FirstRunStep.Done;
                 return;
             }
 
-            if (step >= FirstRunStep.Done)
+            if (step >= FirstRunStep.Done || _closed)
             {
                 return;
             }
@@ -1835,7 +2306,7 @@ public sealed class FirstRunViewModel : ObservableObject
         }
 
         _cancel.Cancel();
-        Fail(CancelledLine, "中断しました（続きから取り直せます）。");
+        FailCancelled("中断しました（続きから取り直せます）。");
     }
 
     /// <summary>
@@ -1851,6 +2322,10 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </para>
     /// </summary>
     private bool CanGoNext() =>
+        CanGoNextOnceChecked() && !(_startHeld && Step is FirstRunStep.Variant);
+
+    /// <summary>「確かめています」の間かどうかを除いた可否（自動で始めてよいかの判定も、これを見る）。</summary>
+    private bool CanGoNextOnceChecked() =>
         !IsBusy
         && (Step is not FirstRunStep.Notices || (Accepted && CanAcceptNotices))
         && (Step is not FirstRunStep.Variant || !VariantBlocked);
@@ -2013,6 +2488,7 @@ public sealed class FirstRunViewModel : ObservableObject
 
     private void UpdateVariantNotes()
     {
+        PublishWaiting();
         RaisePropertyChanged(nameof(VariantDisplayName));
         RaisePropertyChanged(nameof(VariantNote));
         RaisePropertyChanged(nameof(PlanText));
@@ -2306,14 +2782,20 @@ public sealed class FirstRunViewModel : ObservableObject
         // sha256 を取るので、円盤が初回スキャンで詰まっている最中は窓が応答しなくなる。
         if (await Task.Run(RuntimeLooksSound).ConfigureAwait(true))
         {
-            Record(RuntimeSoundSkipLine, show: true);   // 文言表が画面に出すと決めた行
+            // 声のデータも揃っている回に「声のデータだけをダウンロードします」と言わない。
+            var models = await Task
+                .Run(() => Services.Models.AcquisitionCheck.NeedsModelDownload(_paths, _variant))
+                .ConfigureAwait(true);
+            Record(models ? RuntimeSoundSkipLine : InstallSkipLine, show: true); // 文言表が画面に出すと決めた行
             return true;
         }
 
         var downloader = _downloader();
         if (downloader is null)
         {
-            Fail(NotYetLine, "取得系がまだ組み込まれていません（便 D・取得席の実装待ち）。");
+            Fail(
+                NotYetLine, "取得系がまだ組み込まれていません（便 D・取得席の実装待ち）。",
+                PreparationFailures.Unexpected);
             return false;
         }
 
@@ -2321,14 +2803,53 @@ public sealed class FirstRunViewModel : ObservableObject
         _cancel = new CancellationTokenSource();
         try
         {
-            var progress = new Progress<DownloadProgress>(OnDownloadProgress);
+            // **数えるのは報せが来た糸・見せるのは画面の糸**＝2 檔を並べて落とす報せを 1 本に足してから、
+            // 制御の口と画面の両方へ配る（画面が塞がっていても、口の数は止まらない）。
+            var meter = _meter = new TransferMeter(TransferClock);
+
+            // 分母は最初から全部の合計にする＝Microsoft の部品だけで棒が端まで行かないように、先に並べる
+            // （もう在る檔は数え役が外す＝檔を見に行くので綱の外）。
+            // 読めない回は黙って進む（断るのは、下の本番の計画）。
+            await Task.Run(() =>
+                {
+                    if (TryPlan(_paths, _variant, skipVcRedist: true, out _) is { } ahead)
+                    {
+                        meter.Expect(FetchPlanner.ToDownloadRequests(ahead, _paths.DownloadCacheDir));
+                    }
+                })
+                .ConfigureAwait(true);
+
+            var item = UiStrings.PreparationItemRuntime;
+            var enter = DownloadStage(
+                PreparationStages.DownloadingRuntime, FirstRunStep.Download, meter, () => item, null, meter.HasWork,
+                _cancel.Token);
+            IProgress<DownloadProgress> ui = new Progress<DownloadProgress>(OnDownloadProgress);
+            var progress = new SyncProgress<DownloadProgress>(p =>
+            {
+                if (p.Phase is DownloadPhase.Downloading)
+                {
+                    enter();
+                }
+
+                _preparation?.Transfer(meter, meter.Report(p));
+                ui.Report(p);
+            });
 
             // ⑴ vc_redist＝**判定が先**（在る機体では 1 バイトも落とさない）。
             //    落とした exe を走らせるのもここ＝取得だけして放置しない。
-            if (!await RunVcRedistAsync(progress, _cancel.Token).ConfigureAwait(true))
+            var parts = new SyncProgress<DownloadProgress>(p =>
+            {
+                item = UiStrings.PreparationItemWindowsParts;
+                _preparation?.SetDownloadLabel(item);
+                progress.Report(p);
+            });
+            if (!await RunVcRedistAsync(parts, _cancel.Token).ConfigureAwait(true))
             {
                 return false;
             }
+
+            item = UiStrings.PreparationItemRuntime;
+            _preparation?.SetDownloadLabel(item);
 
             // ⑵ python-embed → runtime-<変種>（vc_redist は判定の結果で計画から外れる）。
             // **台帳を読むのも UI の綱の外**（決裁 137 ⒞）。
@@ -2348,7 +2869,8 @@ public sealed class FirstRunViewModel : ObservableObject
                 Fail(
                     LedgerBrokenLine + "。" + LedgerBrokenWhyLine,
                     "取得台帳が読めないので取得を始められません"
-                        + (planReason is null ? "。" : "（" + planReason + "）。"));
+                        + (planReason is null ? "。" : "（" + planReason + "）。"),
+                    PreparationFailures.LedgerUnreadable);
                 return false;
             }
 
@@ -2360,7 +2882,9 @@ public sealed class FirstRunViewModel : ObservableObject
             if (FreeSpaceShortfall(plan.EstimatedPeakDiskBytes, free) is string shortfall)
             {
                 // W3＝E-09 の 3 部品（`v2-copy.md` §3-2）。**実数（GiB）はログと詳細の中だけ**。
-                Fail(FreeSpaceLineFor(_variant), shortfall + "空けてから「もう一度」を押してください。");
+                Fail(
+                    FreeSpaceLineFor(_variant), shortfall + "空けてから「もう一度」を押してください。",
+                    PreparationFailures.DiskFull);
                 return false;
             }
 
@@ -2369,7 +2893,8 @@ public sealed class FirstRunViewModel : ObservableObject
             {
                 Fail(
                     LedgerBrokenLine + "。" + LedgerBrokenWhyLine,
-                    "取得台帳が読めないので取得を始められません。");
+                    "取得台帳が読めないので取得を始められません。",
+                    PreparationFailures.LedgerUnreadable);
                 return false;
             }
 
@@ -2383,17 +2908,19 @@ public sealed class FirstRunViewModel : ObservableObject
                 // W4＝⑴ ダウンロードできませんでした。 ⑵ E-10 の 1 文 ⑶〔もう一度〕（続きから）。
                 // **取り手の生の 1 行（HTTP 404・sha256・例外）はログへ**（`v2-copy.md` §3-2 の規則）。
                 Fail(
-                    DownloadFailedLine + DownloadFailedWhyLine + ResumeHintLine,
-                    "取得に失敗しました：" + (failed.FailureReason ?? "理由が分かりません。"));
+                    DownloadFailureLine(failed.Failure, _variant),
+                    "取得に失敗しました：" + (failed.FailureReason ?? "理由が分かりません。"),
+                    PreparationFailures.For(failed.Failure, PreparationFailures.DownloadFailed));
                 return false;
             }
 
+            await SettleDownloadAsync(meter, _cancel.Token).ConfigureAwait(true);
             Record("実行系を取得しました（" + results.Count.ToString(CultureInfo.InvariantCulture) + " 件）。");
             return true;
         }
         catch (OperationCanceledException)
         {
-            Fail(CancelledLine, "中断しました（続きから取り直せます）。");
+            FailCancelled("中断しました（続きから取り直せます）。");
             return false;
         }
         finally
@@ -2403,6 +2930,16 @@ public sealed class FirstRunViewModel : ObservableObject
             IsBusy = false;
         }
     }
+
+    /// <summary>
+    /// 一式を落とせなかった回の 1 行（<b>純関数</b>）。空き切れと壊れた檔を「ネットが切れた」と名乗らない。
+    /// </summary>
+    public static string DownloadFailureLine(DownloadFailureKind failure, string? variant) => failure switch
+    {
+        DownloadFailureKind.DiskFull => FreeSpaceLineFor(variant),
+        DownloadFailureKind.HashMismatch => DownloadFailedLine + InstallFailedWhyLine + ResumeHintLine,
+        _ => DownloadFailedLine + DownloadFailedWhyLine + ResumeHintLine,
+    };
 
     private async Task<bool> RunVcRedistAsync(
         IProgress<DownloadProgress> progress, CancellationToken cancellationToken)
@@ -2426,7 +2963,8 @@ public sealed class FirstRunViewModel : ObservableObject
 
             Fail(
                 VcRedistFailedLine,
-                "vc_redist の導入系がまだ組み込まれていません（便 D・取得席の実装待ち）。");
+                "vc_redist の導入系がまだ組み込まれていません（便 D・取得席の実装待ち）。",
+                PreparationFailures.WindowsPartsFailed);
             return false;
         }
 
@@ -2453,7 +2991,15 @@ public sealed class FirstRunViewModel : ObservableObject
         if (result.NeedsUserDecision)
         {
             Record(result.Message);
-            var answer = AskVcRedist?.Invoke(result.Message);
+            bool? answer = null;
+            if (AskVcRedist is { } ask)
+            {
+                using (_preparation?.Prompt(PreparationNeeds.AnswerDialog))
+                {
+                    answer = ask(result.Message);
+                }
+            }
+
             if (answer == false)
             {
                 UacNoticeVisible = false;
@@ -2469,7 +3015,7 @@ public sealed class FirstRunViewModel : ObservableObject
             {
                 // 問う口が無い（または利用者が答えなかった）＝1 巡目と同じ「止まる」。
                 UacNoticeVisible = false;
-                Fail(VcRedistFailedLine, result.Message);
+                Fail(VcRedistFailedLine, result.Message, PreparationFailures.WindowsPartsFailed);
                 return false;
             }
 
@@ -2484,7 +3030,7 @@ public sealed class FirstRunViewModel : ObservableObject
 
         if (!result.Ok)
         {
-            Fail(VcRedistFailedLine, result.Message);
+            Fail(VcRedistFailedLine, result.Message, PreparationFailures.WindowsPartsFailed);
         }
 
         return result.Ok;
@@ -2493,8 +3039,10 @@ public sealed class FirstRunViewModel : ObservableObject
     private void OnDownloadProgress(DownloadProgress progress)
     {
         // 段の中の進みは 1 本のバーへ合成する（段ごとに 0 へ戻さない＝段 B-3）。
-        _stepFraction = progress.Fraction ?? 0;
-        _eta = progress.Eta;
+        // **2 檔を足した数で進める**＝報せ 1 通の割合のままだと、棒が檔の間を行き来して戻った。
+        var reading = _meter?.Read();
+        _stepFraction = Math.Max(_stepFraction, reading?.Fraction ?? progress.Fraction ?? 0);
+        _eta = reading?.Eta ?? progress.Eta;
         ApplyProgress();
 
         // 画面の 1 行＝いま何をしているか（数は添えない＝`v2-spec.md` §1-3）。
@@ -2545,7 +3093,10 @@ public sealed class FirstRunViewModel : ObservableObject
         // 揃っている樹をここへ通してはいけない。**檔読みは UI の綱の外**（決裁 137 ⒞）。
         if (await Task.Run(RuntimeLooksSound).ConfigureAwait(true))
         {
-            Record(InstallSkipLine, show: true);        // 文言表が画面に出すと決めた行
+            // 画面の 1 行は書き換えない＝直前の段が「揃っています。声のデータだけをダウンロードします。」と
+            // 言ったまま、次のダウンロードの段へ入る（ここで短い方に替えると、上の「ダウンロードしています」と
+            // 食い違って読めた＝本体の席の要求・2026-12-30）。
+            Record(InstallSkipLine);
             return true;
         }
 
@@ -2559,13 +3110,16 @@ public sealed class FirstRunViewModel : ObservableObject
             // 実装がまだの方だけ「まだできません。」に落とす。**どちらも内輪の 1 行はログへ**。
             if (installer is null)
             {
-                Fail(NotYetLine, "展開系がまだ組み込まれていません（便 D・取得席の実装待ち）。");
+                Fail(
+                    NotYetLine, "展開系がまだ組み込まれていません（便 D・取得席の実装待ち）。",
+                    PreparationFailures.Unexpected);
             }
             else
             {
                 Fail(
                     LedgerBrokenLine + "。" + LedgerBrokenWhyLine,
-                    "取得台帳が読めないので展開できません。");
+                    "取得台帳が読めないので展開できません。",
+                    PreparationFailures.LedgerUnreadable);
             }
 
             return false;
@@ -2576,7 +3130,8 @@ public sealed class FirstRunViewModel : ObservableObject
         _cancel = new CancellationTokenSource();
         try
         {
-            var progress = new Progress<InstallProgress>(p =>
+            PublishStage(PreparationStages.Installing, FirstRunStep.Install);
+            IProgress<InstallProgress> ui = new Progress<InstallProgress>(p =>
             {
                 _stepFraction = p.Total > 0 ? Math.Clamp((double)p.Done / p.Total, 0, 1) : 0;
                 _eta = null;
@@ -2584,6 +3139,11 @@ public sealed class FirstRunViewModel : ObservableObject
                 PhaseText = PhaseLine(FirstRunStep.Install);
                 ProgressDetailText = p.Phase + "：" + (p.ItemName ?? string.Empty)
                     + "　" + UiText.Progress(p.Done, p.Total);
+            });
+            var progress = new SyncProgress<InstallProgress>(p =>
+            {
+                _preparation?.SetItems(p.Done, p.Total, UiStrings.PreparationCountParts);
+                ui.Report(p);
             });
 
             var result = await installer
@@ -2598,7 +3158,8 @@ public sealed class FirstRunViewModel : ObservableObject
                 // W5＝⑴ 組み立てに失敗しました。 ⑵ 平語 1 文（**展開系の生の理由はログへ**）。
                 Fail(
                     InstallFailedLine + InstallFailedWhyLine,
-                    "展開に失敗しました：" + (result.FailureReason ?? "理由が分かりません。"));
+                    "展開に失敗しました：" + (result.FailureReason ?? "理由が分かりません。"),
+                    PreparationFailures.InstallFailed);
                 return false;
             }
 
@@ -2613,7 +3174,7 @@ public sealed class FirstRunViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            Fail(CancelledLine, "中断しました。");
+            FailCancelled("中断しました。");
             return false;
         }
         finally
@@ -2629,13 +3190,15 @@ public sealed class FirstRunViewModel : ObservableObject
     /// v5＝<c>CpuFastModelFetcher</c> が 1 檔だけ取る）。どちらを使うかは差す側が決める。
     /// 差し替えの口を開けてあるのは、子プロセスの扱いが取得席の管掌だからである。
     /// </summary>
-    public Func<IProgress<ModelFetchProgress>, CancellationToken, Task<bool>>? ModelFetcher { get; set; }
+    public Func<IProgress<ModelFetchProgress>, CancellationToken, Task<ModelFetchOutcome>>? ModelFetcher { get; set; }
 
     private async Task<bool> RunModelsAsync()
     {
         if (ModelFetcher is null)
         {
-            Fail(NotYetLine, "モデルの取得系がまだ組み込まれていません（便 D・取得席の実装待ち）。");
+            Fail(
+                NotYetLine, "モデルの取得系がまだ組み込まれていません（便 D・取得席の実装待ち）。",
+                PreparationFailures.Unexpected);
             return false;
         }
 
@@ -2650,26 +3213,78 @@ public sealed class FirstRunViewModel : ObservableObject
             _stepFraction = 0;
             _eta = null;
             ApplyProgress();
+            _modelsChecking = false;
             PhaseText = ModelsPhaseLine(0);
             LoadingTicker.Start();
 
-            var progress = new Progress<ModelFetchProgress>(OnModelsProgress);
-            var ok = await ModelFetcher(progress, _cancel.Token).ConfigureAwait(true);
+            var stall = RuntimeVariants.IsCpuFast(_variant) ? (int?)null : PreparationTracker.ModelV4StallSeconds;
+            var needed = await Task
+                .Run(() => Services.Models.AcquisitionCheck.NeedsModelDownload(_paths, _variant))
+                .ConfigureAwait(true);
+            _modelsChecking = !needed;
+            PhaseText = ModelsPhaseLine(LoadingTicker.Seconds, _modelsChecking);
+
+            var meter = _meter = new TransferMeter(TransferClock);
+            var enterStage = DownloadStage(
+                PreparationStages.DownloadingModel, FirstRunStep.Models, meter,
+                static () => UiStrings.PreparationItemModels, stall, needed, _cancel.Token);
+            void Enter()
+            {
+                _modelsChecking = false; // 画面の 1 行は、次の刻みで替わる
+                enterStage();
+            }
+
+            IProgress<ModelFetchProgress> ui = new Progress<ModelFetchProgress>(OnModelsProgress);
+            var progress = new SyncProgress<ModelFetchProgress>(p =>
+            {
+                if (p.Download is { } file)
+                {
+                    if (file.Phase is DownloadPhase.Downloading)
+                    {
+                        Enter();
+                    }
+
+                    _preparation?.Transfer(meter, meter.Report(file));
+                }
+                else if (p.DoneBytes is long done)
+                {
+                    if (done > 0)
+                    {
+                        Enter();
+                    }
+
+                    _preparation?.Transfer(meter, meter.Report(UiStrings.PreparationItemModels, done, p.TotalBytes));
+                }
+
+                ui.Report(p);
+            });
+            var outcome = await ModelFetcher(progress, _cancel.Token).ConfigureAwait(true);
+            var ok = outcome.Ok;
             if (ok)
             {
+                await SettleDownloadAsync(meter, _cancel.Token).ConfigureAwait(true);
                 Record("モデルを取得しました。");
+
+                // 「声のデータだけをダウンロードします」は、落とし終えたら残さない（次は確認の段）。
+                if (Message == RuntimeSoundSkipLine)
+                {
+                    Message = string.Empty;
+                }
             }
             else
             {
                 // W6＝⑴ 声のデータをダウンロードできませんでした。 ⑵ 途中で止まりました。
-                Fail(ModelsFailedLine, "モデルの取得に失敗しました。");
+                Fail(
+                    outcome.Failure is DownloadFailureKind.DiskFull ? FreeSpaceLineFor(_variant) : ModelsFailedLine,
+                    "モデルの取得に失敗しました。",
+                    PreparationFailures.For(outcome.Failure, PreparationFailures.ModelDownloadFailed));
             }
 
             return ok;
         }
         catch (OperationCanceledException)
         {
-            Fail(CancelledLine, "中断しました。");
+            FailCancelled("中断しました。");
             return false;
         }
         finally
@@ -2698,15 +3313,20 @@ public sealed class FirstRunViewModel : ObservableObject
             return;
         }
 
+        // バイトの分かる報せは、数え役の数（速さと残りつき）で見せる＝v4 の取り手は残りを言わない。
+        var reading = progress.DoneBytes is not null || progress.Download is not null ? _meter?.Read() : null;
+
         if (progress.Line.Length > 0)
         {
-            ProgressDetailText = progress.Line;
+            ProgressDetailText = progress.DoneBytes is not null && reading?.BytesPerSecond is long speed
+                ? progress.Line + "　" + UiText.Rate(speed) + "　残り " + UiText.Eta(reading.Eta)
+                : progress.Line;
         }
 
-        if (progress.Fraction is { } fraction)
+        if ((reading?.Fraction ?? progress.Fraction) is { } fraction)
         {
-            _stepFraction = Math.Clamp(fraction, 0, 1);
-            _eta = progress.Eta;
+            _stepFraction = Math.Max(_stepFraction, Math.Clamp(fraction, 0, 1));
+            _eta = reading?.Eta ?? progress.Eta;
             ApplyProgress();
         }
     }
@@ -2792,14 +3412,20 @@ public sealed class FirstRunViewModel : ObservableObject
             LoadingTicker.Start();
 
             // **束縛の更新は間引かれて届く**（毎秒 2 回まで＝`NewFileScan.ShouldReport`）。
-            var progress = new Progress<Services.Ledger.NewFileScanProgress>(OnWarmupProgress);
+            PublishStage(PreparationStages.CheckingFiles, FirstRunStep.Warmup);
+            IProgress<Services.Ledger.NewFileScanProgress> ui = new Progress<Services.Ledger.NewFileScanProgress>(OnWarmupProgress);
+            var progress = new SyncProgress<Services.Ledger.NewFileScanProgress>(p =>
+            {
+                _preparation?.SetItems(p.Done, p.Total, UiStrings.PreparationCountFiles);
+                ui.Report(p);
+            });
             var result = await Services.Ledger.NewFileScan
                 .RunAsync(WarmupRoots(), progress, WarmupParallelism, WarmupReader, _cancel.Token)
                 .ConfigureAwait(true);
 
             if (result.Cancelled || _cancel.IsCancellationRequested)
             {
-                Fail(CancelledLine, "中断しました（続きから取り直せます）。");
+                FailCancelled("中断しました（続きから取り直せます）。");
                 return false;
             }
 
@@ -2810,7 +3436,7 @@ public sealed class FirstRunViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            Fail(CancelledLine, "中断しました（続きから取り直せます）。");
+            FailCancelled("中断しました（続きから取り直せます）。");
             return false;
         }
         finally
@@ -2891,12 +3517,13 @@ public sealed class FirstRunViewModel : ObservableObject
             LoadingTicker.Start();
             PhaseText = StartingLine(0);
             ProgressDetailText = UiStrings.WizardVerifyingRun;
+            PublishStage(PreparationStages.StartingServer, FirstRunStep.Start);
             var ok = await _startServer(_cancel.Token).ConfigureAwait(true);
             if (_cancel.IsCancellationRequested)
             {
                 // 起こす側は取消を例外で返さない（IServerProcess.StartAsync の約束＝
                 // ツリー kill して Stopped で返る）ので、ここで「中断」に読み替える。
-                Fail(CancelledLine, "中断しました（続きから取り直せます）。");
+                FailCancelled("中断しました（続きから取り直せます）。");
                 return false;
             }
 
@@ -2913,14 +3540,15 @@ public sealed class FirstRunViewModel : ObservableObject
                 var reason = StartFailureLine?.Invoke();
                 Fail(
                     string.IsNullOrWhiteSpace(reason) ? StartFailedLine : reason.Trim(),
-                    "サーバを起こせませんでした（状態タブの理由を見てください）。");
+                    "サーバを起こせませんでした（状態タブの理由を見てください）。",
+                    failure: StartFailure?.Invoke() ?? PreparationFailures.Of(PreparationFailures.StartFailed));
             }
 
             return ok;
         }
         catch (OperationCanceledException)
         {
-            Fail(CancelledLine, "中断しました（続きから取り直せます）。");
+            FailCancelled("中断しました（続きから取り直せます）。");
             return false;
         }
         finally

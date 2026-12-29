@@ -45,6 +45,7 @@ import importlib.util
 import io
 import json
 import logging
+import math
 import os
 import queue
 import random
@@ -59,6 +60,7 @@ import uuid
 import wave
 from collections import deque
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -72,6 +74,7 @@ EXE_ENV = "YWK_CPU_FAST_EXE"
 MODEL_ENV = "YWK_CPU_FAST_MODEL"
 THREADS_ENV = "YWK_CPU_FAST_THREADS"
 DECODER_ENV = "YWK_CPU_FAST_DECODER"
+FIX_ENV = "YWK_CPU_FAST_FIX_CAPTION_VOICE"
 
 DECODERS = ("original", "w768-48k", "w384-48k")
 #: 既定（司令官が聴いてから見直す）.  Upstream says it sounds like ``original``.
@@ -138,6 +141,22 @@ VOICE_POLL_S = 3.0
 #: A round that failed over something passing is repeated after this long, then
 #: after twice as long, and so on up to the second number.
 VOICE_RETRY_S = (10.0, 600.0)
+
+#: -- Fixed caption voices (docs/design/cpu-fast.md §10) ------------------------
+#: Changes whenever the same description and seed would lead to another voice:
+#: any number or text below.  Part of the stored key and of ``model.sound_key``.
+#: capfix1 took the first candidate that passed and was never released; capfix2
+#: takes the widest of all of them (see ``FixedVoices._search``).
+FIX_RECIPE = "capfix2"
+#: What every candidate says.  Long enough, and with enough s and sh sounds, to
+#: show how high the voice reaches.
+FIX_TEXT = "こんにちは、今日はいい天気ですね。少し涼しい風が吹いていて、過ごしやすい一日になりそうです。"
+FIX_TRIES = 8
+#: From one candidate's seed to the next one's.
+FIX_SEED_STEP = 7919
+#: 12-16 kHz against everything above 50 Hz.  Takes cut at 8 or 12 kHz are far below.
+FIX_LEAST_HIGH_DB = -35.0
+
 #: Windows allows 32,767 characters on a command line.
 _COMMAND_LINE_ROOM = 30000
 
@@ -185,6 +204,7 @@ class Config:
     model: Path
     threads: int
     decoder: str = DEFAULT_DECODER
+    fix_caption_voice: bool = False
 
     @property
     def command(self) -> list[str]:
@@ -225,7 +245,28 @@ def read_config(env: Mapping[str, str]) -> Config:
     if decoder not in DECODERS:
         _note(f"{DECODER_ENV}={decoder!r} is not one of {', '.join(DECODERS)}; using {DEFAULT_DECODER}")
         decoder = DEFAULT_DECODER
-    return Config(exe=paths[0], model=paths[1], threads=threads, decoder=decoder)
+    return Config(
+        exe=paths[0],
+        model=paths[1],
+        threads=threads,
+        decoder=decoder,
+        fix_caption_voice=str(env.get(FIX_ENV, "") or "").strip().lower() in ("1", "true"),
+    )
+
+
+_OUR_MODEL = re.compile(r"Irodori-TTS-1\.3B-PDD-(\d+)step-v(\d+)-(\w+)")
+
+
+def model_label(filename: str) -> tuple[str, str]:
+    """``("v5-pdd4-q8_0", "q8_0")`` for the file we ship; any other file goes by
+    its whole name, so that two files never share a label."""
+    stem = Path(filename).stem
+    known = _OUR_MODEL.fullmatch(stem)
+    if known:
+        steps, version, weights = known.groups()
+        return f"v{version}-pdd{steps}-{weights.lower()}", weights.lower()
+    name = re.sub(r"[^a-z0-9._-]+", "-", stem.lower())
+    return name, name
 
 
 def _note(message: str) -> None:
@@ -508,8 +549,14 @@ class Client:
             child.kill()
 
     def set_voices(self, voices: dict[str, str]) -> bool:
-        """Make the running child know exactly these voices; True if it was replaced."""
+        """Make the running child know exactly these voices; True if it was replaced.
+
+        Fixed caption voices stay on top of them: they belong to no speaker, so
+        the caller does not list them, and dropping one would take a new child.
+        """
         with self._lock:
+            fixed = {n: f for n, f in self._voices.items() if f.startswith(FixedVoices.FOLDER + "/")}
+            voices = {**fixed, **voices}
             child = self._child
             if child is not None and child.alive:
                 missing = {n: f for n, f in voices.items() if child.voices.get(n) != f}
@@ -685,6 +732,10 @@ class Client:
             elif kind == "end":
                 if int(message.get("samples") or 0) * 2 != len(pcm):
                     raise ChildGone("irodori-cpu sent less audio than it announced")
+                if not pcm:
+                    # Only text with words is sent here (``CpuRuntime._speak``),
+                    # so this is a failure and must not pass for silence.
+                    raise ChildGone("irodori-cpu sent no audio")
                 worked = sum(
                     float(message.get(key) or 0.0)
                     for key in ("text_seconds", "sampling_seconds", "codec_seconds")
@@ -852,6 +903,17 @@ class VoiceStore:
             shutil.rmtree(work, ignore_errors=True)
         logger.info("voice file made: %s in %.2fs", target.name, time.perf_counter() - started)
 
+    def make_from_pcm(self, pcm: bytes, target: Path) -> None:
+        """A voice file out of 48 kHz mono samples; raises as :meth:`_make` does."""
+        with self._lock:  # one making at a time, and ``clear_leftovers`` keeps away
+            work = target.parent / f"tmp-{uuid.uuid4().hex[:12]}"
+            work.mkdir(parents=True)
+            try:
+                (work / "take.wav").write_bytes(encode_wav(memoryview(pcm), SAMPLE_RATE, "wav"))
+                self._make([work / "take.wav"], target, self.config.threads)
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+
     def _drop_older(self, target: Path, fingerprint: str) -> None:
         prefix = target.name[: -len(fingerprint + VOICE_SUFFIX)]
         for path in target.parent.glob("*" + VOICE_SUFFIX):
@@ -879,8 +941,9 @@ class VoiceStore:
         if not self._lock.acquire(blocking=False):
             return  # one is in use; its maker removes it
         try:
-            for path in self.folder().glob("tmp-*"):
-                shutil.rmtree(path, ignore_errors=True)
+            for folder in (self.folder(), self.folder() / FixedVoices.FOLDER):
+                for path in folder.glob("tmp-*"):
+                    shutil.rmtree(path, ignore_errors=True)
         finally:
             self._lock.release()
 
@@ -906,6 +969,193 @@ class VoiceStore:
             except OSError:
                 out.append(None)
         return tuple(out)
+
+
+# ---------------------------------------------------------------------------
+# Fixed caption voices (docs/design/cpu-fast.md §10)
+# ---------------------------------------------------------------------------
+
+
+def measure_band(pcm: bytes, rate: int) -> dict[str, Any]:
+    """How high the sound reaches.
+
+    ``high_db`` and ``mid_db`` are the energy of 12-16 kHz and 8-12 kHz against
+    everything above 50 Hz; ``top_khz`` is the highest 1 kHz band that holds more
+    than a hundred thousandth of it.  Silence reaches nowhere.
+    """
+    import numpy as np  # noqa: PLC0415
+
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float64) / 32768
+    if not samples.any():
+        return {"top_khz": 0, "high_db": -200.0, "mid_db": -200.0}
+    power = np.abs(np.fft.rfft(samples * np.hanning(len(samples)))) ** 2
+    pitch = np.fft.rfftfreq(len(samples), 1 / rate)
+    total = power[pitch >= 50].sum() + 1e-30
+
+    def share(low: int, high: int) -> float:
+        return float(power[(pitch >= low) & (pitch < high)].sum() / total)
+
+    def decibels(low: int, high: int) -> float:
+        return round(10 * math.log10(share(low, high) + 1e-20), 1)
+
+    top = max((k + 1 for k in range(1, 24) if share(k * 1000, (k + 1) * 1000) > 1e-5), default=0)
+    return {"top_khz": top, "high_db": decibels(12000, 16000), "mid_db": decibels(8000, 12000)}
+
+
+def wide_enough(measured: Mapping[str, Any]) -> bool:
+    """The one rule a candidate has to pass."""
+    return measured["high_db"] >= FIX_LEAST_HIGH_DB
+
+
+def candidate_seeds(seed: int) -> list[int]:
+    return [(seed + k * FIX_SEED_STEP) & SEED_MASK for k in range(FIX_TRIES)]
+
+
+@dataclass(frozen=True)
+class FixedVoice:
+    #: ``(voice name, file name)``, as :class:`Client` takes it.
+    voice: tuple[str, str]
+    #: What the child had to be told differently while the voice was made.
+    messages: tuple[str, ...] = ()
+
+
+class FixedVoices:
+    """``voices/v5/fixed/cap-<key>.voice.gguf``: a described voice, made once.
+
+    Without a recording the model draws a voice from the description and the
+    seed anew for every text, and often one cut at 8 or 12 kHz.  So one good
+    take is picked and used as if it were a recording from then on.  The search
+    is a function of the key alone, so a lost file comes back as it was.
+
+    A folder of its own, because :meth:`VoiceStore.sweep` removes every voice
+    file in ``v5`` that belongs to no speaker.
+    """
+
+    FOLDER = "fixed"
+
+    def __init__(self, store: VoiceStore) -> None:
+        self.store = store
+        #: One search at a time; whoever waited finds the result.
+        self._lock = threading.Lock()
+        #: Keys of which no candidate was good enough: for good.
+        self._hopeless: set[str] = set()
+        #: key -> (how often fixing failed, no new try before).
+        self._failed: dict[str, tuple[int, float]] = {}
+
+    def key(self, caption: str, seed: int) -> str:
+        config = self.store.config
+        # The decoder counts: it makes the sound that is judged and copied.
+        parts = [FIX_RECIPE, config.model.name, config.decoder, caption, seed]
+        return hashlib.sha256(json.dumps(parts).encode("ascii")).hexdigest()[:16]
+
+    def ensure(
+        self, caption: str, seed: int, speak: Callable[[str, int, list[str]], bytes]
+    ) -> FixedVoice | None:
+        """The voice for this description and seed, searched for now if need be.
+
+        ``None`` = read as without this feature.  Never raises: a request that
+        could be answered before must not fail over an improvement.
+        """
+        key = self.key(caption, seed)
+        try:
+            found = self._stored(key)
+            if found is None:
+                with self._lock:
+                    found = self._stored(key)
+                    if found is None:
+                        if time.monotonic() < self._failed.get(key, (0, 0.0))[1]:
+                            return None
+                        found = self._search(key, caption, seed, speak)
+        except Exception as exc:  # noqa: BLE001
+            reason = _os_reason(exc) if isinstance(exc, OSError) else str(exc)
+            logger.warning(
+                "caption voice %s could not be fixed, reading without: %s", key, " ".join(reason.split())
+            )
+            self.note_failure(key)
+            return None
+        return found or None
+
+    def note_failure(self, key: str, times: int = 1) -> None:
+        """The next request tries again; after two failures only after a rest,
+        or every comment would wait for a search that leads nowhere."""
+        count = self._failed.get(key, (0, 0.0))[0] + times
+        self._failed[key] = (count, time.monotonic() + SPOILED_REST_S if count > 1 else 0.0)
+
+    def _paths(self, key: str) -> tuple[str, Path, Path]:
+        filename = f"{self.FOLDER}/cap-{key}{VOICE_SUFFIX}"  # "/": it is matched against messages
+        folder = self.store.folder()
+        return filename, folder / filename, folder / self.FOLDER / f"cap-{key}.json"
+
+    def _stored(self, key: str) -> FixedVoice | bool | None:
+        """The voice, ``False`` for "it cannot be fixed", ``None`` for "not known"."""
+        if key in self._hopeless:
+            return False
+        filename, target, sidecar = self._paths(key)
+        try:
+            notes = json.loads(sidecar.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            notes = None
+        notes = notes if isinstance(notes, dict) else {}
+        if target.is_file():
+            messages = notes.get("messages")
+            messages = messages if isinstance(messages, list) else []
+            return FixedVoice((f"cap{key}", filename), tuple(map(str, messages)))
+        if notes.get("fixed") is False:
+            self._hopeless.add(key)
+            return False
+        return None
+
+    def _search(
+        self, key: str, caption: str, seed: int, speak: Callable[[str, int, list[str]], bytes]
+    ) -> FixedVoice | bool:
+        started = time.perf_counter()
+        filename, target, sidecar = self._paths(key)
+        tried: list[dict[str, Any]] = []
+        messages: list[str] = []
+        chosen: int | None = None
+        best = b""
+        # All of them, then the widest -- not the first that passes.  Measured
+        # 2026-12-30 on the eight voices the 本体 picks (12 sentences each, the
+        # default decoder): with the first passing take 36 of 84 sentences kept
+        # their highs, with the widest take 65 (19 without this feature).  A take
+        # that barely passes hands on a voice that is cut again in other texts.
+        for k, candidate in enumerate(candidate_seeds(seed)):
+            messages = []  # the same for every candidate
+            pcm = speak(caption, candidate, messages)
+            tried.append({"k": k, "seed": candidate, **measure_band(pcm, SAMPLE_RATE)})
+            if wide_enough(tried[-1]) and (chosen is None or tried[-1]["high_db"] > tried[chosen]["high_db"]):
+                chosen, best = k, pcm
+        if chosen is None:
+            self._hopeless.add(key)
+        else:
+            self.store.make_from_pcm(best, target)
+        notes = {
+            "recipe": FIX_RECIPE,
+            "fixed": chosen is not None,
+            "caption": caption,
+            "seed": seed,
+            "chosen": chosen,
+            "candidates": tried,
+            "model": self.store.config.model.name,
+            "decoder": self.store.config.decoder,
+            "messages": messages,
+        }
+        try:
+            sidecar.parent.mkdir(parents=True, exist_ok=True)
+            work = sidecar.with_suffix(".json.tmp")
+            work.write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
+            _replace_patiently(work, sidecar)
+        except OSError as exc:  # the voice is there, or the verdict is remembered until the end
+            logger.warning("caption voice %s: no note could be written: %s", key, _os_reason(exc))
+        logger.info(
+            "caption voice %s %s: tried=%d high_db=%s elapsed=%.2fs",
+            key,
+            "cannot be fixed" if chosen is None else "fixed",
+            len(tried),
+            "/".join(str(one["high_db"]) for one in tried),
+            time.perf_counter() - started,
+        )
+        return False if chosen is None else FixedVoice((f"cap{key}", filename), tuple(messages))
 
 
 def _unlink(path: Path) -> None:
@@ -1172,6 +1422,9 @@ class SamplingRequest:
     #: *is* the voice, so a new one per chunk would change the speaker midway.
     #: Shared by reference, drawn on first use.
     drawn: dict[str, int] = field(default_factory=dict)
+    #: ``"voice"``: the :class:`FixedVoice` of this request or ``None``, once it
+    #: is known.  Shared by the chunks as well, so that all have the same voice.
+    fixed: dict[str, Any] = field(default_factory=dict)
 
     def effective_seed(self) -> int:
         if self.seed is not None:
@@ -1222,9 +1475,11 @@ class CpuRuntime:
     default_text_max_len = 1024
     default_caption_max_len = 256
 
-    def __init__(self, client: Client, store: VoiceStore) -> None:
+    def __init__(self, client: Client, store: VoiceStore, fixed: FixedVoices | None = None) -> None:
         self.client = client
         self.store = store
+        #: ``None`` = the feature is off.
+        self.fixed = fixed
         self.model_device = self.codec_device = _CpuDevice()
 
     def synthesize(self, request: SamplingRequest, *, log_fn: Any = None) -> SamplingResult:
@@ -1237,12 +1492,15 @@ class CpuRuntime:
         options = request_options(request, seed, has_reference=voice is not None)
         messages: list[str] = []
         text = _clean(request.text)
-        try:
-            pcm, worked = self._speak(text, voice, options, messages)
-        except VoiceUnreadable:
-            # The damaged file is gone by now; make it again and ask once more.
-            voice = self.store.ensure(request.voice)
-            pcm, worked = self._speak(text, voice, options, messages)
+        spoken = self._speak_fixed(request, text, seed, options, messages) if voice is None else None
+        if spoken is None:
+            try:
+                spoken = self._speak(text, voice, options, messages)
+            except VoiceUnreadable:
+                # The damaged file is gone by now; make it again and ask once more.
+                voice = self.store.ensure(request.voice)
+                spoken = self._speak(text, voice, options, messages)
+        pcm, worked = spoken
         if not pcm:  # no words at all; the route answers these before coming here
             pcm = bytes(SAMPLE_RATE // 10 * 2)
         for message in messages:
@@ -1259,6 +1517,48 @@ class CpuRuntime:
             messages=messages,
         )
 
+    def _speak_fixed(
+        self,
+        request: SamplingRequest,
+        text: str,
+        seed: int,
+        options: dict[str, Any],
+        messages: list[str],
+    ) -> tuple[bytes, float] | None:
+        """In the fixed voice of this description and seed; ``None`` = not that way.
+
+        Only for a request that names its seed: that is how a caller says that
+        it wants *this* voice again.  ``instructions`` stay in the options.
+        """
+        if self.fixed is None or request.seed is None or not _speakable(text):
+            return None
+        caption = options.get("voice_caption", "")
+        own = {key: value for key, value in options.items() if key != "voice_caption"}
+        for _ in range(2):  # a damaged file is gone afterwards, and is made again once
+            if "voice" not in request.fixed:
+                request.fixed["voice"] = self.fixed.ensure(caption, seed, self._candidate)
+            found = request.fixed["voice"]
+            if found is None:
+                return None
+            said: list[str] = []
+            try:
+                spoken = self._speak(text, found.voice, own, said)
+            except VoiceUnreadable:
+                del request.fixed["voice"]
+                continue
+            messages += [*found.messages, *said]
+            return spoken
+        logger.warning("caption voice: the child cannot read the file made for it; reading without")
+        self.fixed.note_failure(self.fixed.key(caption, seed), times=2)
+        request.fixed["voice"] = None
+        return None
+
+    def _candidate(self, caption: str, seed: int, messages: list[str]) -> bytes:
+        options: dict[str, Any] = {"seed": seed}
+        if caption:
+            options["voice_caption"] = caption
+        return self._speak(FIX_TEXT, None, options, messages)[0]
+
     def _speak(
         self,
         text: str,
@@ -1267,7 +1567,7 @@ class CpuRuntime:
         messages: list[str],
     ) -> tuple[bytes, float]:
         """One piece of text, refusals absorbed as §4-4 lists them."""
-        if has_words(text) or (ywk_emoji_tags.TAG_ONLY_SPEAKS and ywk_emoji_tags.alone_tag(text)):
+        if _speakable(text):
             tagged = ywk_emoji_tags.emit_tags(text).text
         else:
             return b"", 0.0
@@ -1311,6 +1611,10 @@ class CpuRuntime:
             # Joined as they are: every piece brings 0.35-0.55 s of silence at
             # its two ends (measured), about the pause between two sentences.
             return b"".join(part[0] for part in parts), sum(part[1] for part in parts)
+
+
+def _speakable(text: str) -> bool:
+    return has_words(text) or bool(ywk_emoji_tags.TAG_ONLY_SPEAKS and ywk_emoji_tags.alone_tag(text))
 
 
 def _clean(text: str) -> str:
@@ -1420,6 +1724,12 @@ class _StandIn(types.ModuleType):
         raise StandInUsed(f"{self.__name__}.{name} was used, but cpu-fast runs without {self.__name__}")
 
 
+#: What the route wants to know about the request it is answering: becomes
+#: ``SamplingRequest.fixed``.  A context variable, because the upstream handler
+#: in between takes and returns nothing of ours.
+_request_notes: ContextVar[dict[str, Any] | None] = ContextVar("ywk_request_notes", default=None)
+
+
 class Backend:
     """Everything of one server process; ``ywk_server`` holds the only one."""
 
@@ -1427,6 +1737,7 @@ class Backend:
         self.config = config
         self.client: Client | None = None
         self.store: VoiceStore | None = None
+        self.fixed: FixedVoices | None = None
         self._stop = threading.Event()
         self._keeper: threading.Thread | None = None
 
@@ -1478,8 +1789,10 @@ class Backend:
 
         def build_request(payload: Any, voice: Any) -> SamplingRequest:
             request = build(payload, voice)
+            notes = _request_notes.get()
             return dataclasses.replace(
                 request,
+                fixed={} if notes is None else notes,
                 voice=voice,
                 voice_caption=_extra_of(payload, "voice_caption"),
                 instructions=_extra_of(payload, "instructions"),
@@ -1494,6 +1807,31 @@ class Backend:
         """Hand over the voice files.  Before the first load."""
         self.store = VoiceStore(self.config, hooks)
         self.client = Client(self.config, self.store.folder, on_bad_voice=self.store.spoiled)
+        self.fixed = FixedVoices(self.store) if self.config.fix_caption_voice else None
+
+    def describe(self) -> dict[str, Any]:
+        """What ``model`` says beyond the family: every start-up setting that
+        changes the sound.  Not the threads: the samples are the same with any number."""
+        label, weights = model_label(self.config.model.name)
+        fixing = self.config.fix_caption_voice
+        parts = [label, self.config.decoder, PRECISION, *([FIX_RECIPE] if fixing else [])]
+        return {
+            "sound_key": "/".join(parts),
+            "render": {
+                "decoder": self.config.decoder,
+                "precision": PRECISION,
+                "weights": weights,
+                "caption_voice": "fixed" if fixing else "per_request",
+            },
+        }
+
+    @staticmethod
+    def note_request() -> dict[str, Any]:
+        """From here on this request writes its :attr:`SamplingRequest.fixed` into
+        the returned dict.  Called by the route, once per request."""
+        notes: dict[str, Any] = {}
+        _request_notes.set(notes)
+        return notes
 
     # -- running -------------------------------------------------------------
 
@@ -1508,7 +1846,7 @@ class Backend:
         store.clear_leftovers()
         client.start(self._existing(store.hooks.all() or []))
         self._start_keeper()
-        return CpuRuntime(client, store)
+        return CpuRuntime(client, store, self.fixed)
 
     def _start_keeper(self) -> None:
         # A new event per thread: one that outlived shutdown() keeps its "stop".

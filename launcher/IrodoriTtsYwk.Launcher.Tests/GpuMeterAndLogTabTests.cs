@@ -202,7 +202,9 @@ public sealed class GpuMeterAndLogTabTests
         Assert.Equal("読み上げ", UiStrings.TrySynthesizeButton);
         Assert.Equal("高品質", UiStrings.TryQualityFine);
         Assert.Equal("低品質（高速）", UiStrings.TryQualityFast);
-        Assert.StartsWith("キャプション（演技指示", UiStrings.TryCaptionLabel, StringComparison.Ordinal);
+        // 発話テストの 1 欄は、人物像と演技指示の 2 欄になった（司令官の指示 2026-12-29）。
+        Assert.StartsWith("人物像（", UiStrings.TryVoiceCaptionLabel, StringComparison.Ordinal);
+        Assert.StartsWith("演技指示（", UiStrings.TryInstructionsLabel, StringComparison.Ordinal);
         Assert.StartsWith("キャプション（演技指示", UiStrings.VoicesCaptionLabel, StringComparison.Ordinal);
         Assert.Equal("話者と参照ファイル", UiStrings.TabVoices);
         // 司令官の裁定 2026-12-24 夜＝「発話待機中」を「使えます」に戻した（decisions.md 168-2）。

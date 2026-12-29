@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -210,6 +211,91 @@ public sealed record ModelFetchEvent
             : null;
 }
 
+/// <summary>
+/// 台本の報せから、全体の済んだバイトを組む。<b><c>progress</c> の <c>overall_downloaded</c> だけでは足りない</b>＝
+/// 台本は 0.5 秒ごとの覗きで配るので、小さい檔とキャッシュに在った檔は 1 度も載らない（<c>file_done</c> で足す）。
+/// <para>
+/// <b>もう在る檔は数えない</b>（2026-12-30・本体の席の要求）＝台本の全体は一覧の全部の合計で、もう在る檔も入っている。
+/// そこで、取る前に見た在否（<see cref="AcquisitionCheck.ModelFiles"/>）を渡し、<b>この回に落とす分だけ</b>を分母にする。
+/// 在否が分からない回（一覧が読めない）は、今までどおり台本の数をそのまま使う。
+/// </para>
+/// </summary>
+public sealed class ModelFetchBytes
+{
+    private readonly Dictionary<string, ModelFileState>? _files;
+    private long _finished;
+
+    /// <param name="files">取る前に見た檔ごとの在否（null＝分からない）。</param>
+    public ModelFetchBytes(IReadOnlyList<ModelFileState>? files = null)
+    {
+        if (files is null)
+        {
+            return;
+        }
+
+        _files = new Dictionary<string, ModelFileState>(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            _files[Key(file.Repo, file.Path)] = file;
+        }
+    }
+
+    private static string Key(string? repo, string? path) => repo + ":" + path;
+
+    /// <summary>済んだバイト（戻らない）。</summary>
+    public long Done { get; private set; }
+
+    /// <summary>全体（<c>plan</c> が来るまで null）。</summary>
+    public long? Total { get; private set; }
+
+    /// <summary>落とす分の割合（落とす物が無い・まだ分からない回は null）。</summary>
+    public double? Fraction => Total is > 0 ? Math.Clamp((double)Done / Total.Value, 0, 1) : null;
+
+    private void ObserveKnown(ModelFetchEvent e, Dictionary<string, ModelFileState> files)
+    {
+        Total ??= files.Values.Where(static f => !f.Present).Sum(static f => f.Size);
+        if (!files.TryGetValue(Key(e.Repo, e.Path), out var file))
+        {
+            return;
+        }
+
+        if (e.Event == ModelFetchEvents.Progress)
+        {
+            if (file.Present)
+            {
+                // 在ると思った檔を落としている＝その分を足す。
+                files[Key(e.Repo, e.Path)] = file with { Present = false };
+                Total += file.Size;
+            }
+
+            Done = Math.Max(Done, _finished + Math.Min(e.Downloaded ?? 0, file.Size));
+        }
+        else if (e.Event == ModelFetchEvents.FileDone && !file.Present)
+        {
+            _finished += file.Size;
+            Done = Math.Max(Done, _finished);
+        }
+    }
+
+    public void Observe(ModelFetchEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (_files is not null)
+        {
+            ObserveKnown(e, _files);
+            return;
+        }
+
+        Total ??= e.OverallBytes ?? (e.Event == ModelFetchEvents.Plan ? e.TotalBytes : null);
+        if (e.Event == ModelFetchEvents.FileDone)
+        {
+            _finished += e.Bytes ?? 0;
+        }
+
+        Done = Math.Max(Done, Math.Max(_finished, e.OverallDownloaded ?? 0));
+    }
+}
+
 /// <summary><c>ywk_fetch_models.py</c> の終了コード（檔の docstring の逐語）。</summary>
 public static class ModelFetchExitCodes
 {
@@ -224,6 +310,15 @@ public static class ModelFetchExitCodes
 
     /// <summary>引数か台帳が悪い。</summary>
     public const int BadArguments = 4;
+
+    /// <summary>終了コードを、取れなかった訳の種類に読む（<b>純関数</b>）。</summary>
+    public static DownloadFailureKind KindOf(int exitCode) => exitCode switch
+    {
+        Ok => DownloadFailureKind.None,
+        VerificationFailed => DownloadFailureKind.HashMismatch,
+        BadArguments => DownloadFailureKind.Ledger,
+        _ => DownloadFailureKind.Network,
+    };
 
     /// <summary>UI に出す理由 1 行（<b>純関数</b>）。</summary>
     public static string Describe(int exitCode, string? lastError) => exitCode switch
@@ -253,7 +348,20 @@ public sealed record ModelFetchResult(
     int Files,
     long Bytes,
     IReadOnlyList<string> Failures,
-    string Message);
+    string Message)
+{
+    /// <summary>
+    /// 取れなかった訳の種類。取り手が言えればそれ・でなければ終了コードから
+    /// （<b>3 は回線とディスクの空きを分けない</b>＝<c>Network</c> にまとめる）。
+    /// </summary>
+    public DownloadFailureKind Failure
+    {
+        get => Ok ? DownloadFailureKind.None : _failure ?? ModelFetchExitCodes.KindOf(ExitCode);
+        init => _failure = value;
+    }
+
+    private readonly DownloadFailureKind? _failure;
+}
 
 /// <summary>
 /// 変種の <c>python.exe</c> で <c>&lt;app&gt;/server/ywk_fetch_models.py</c> を子プロセス実行し、

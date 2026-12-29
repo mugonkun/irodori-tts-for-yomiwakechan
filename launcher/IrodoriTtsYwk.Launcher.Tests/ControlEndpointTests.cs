@@ -43,7 +43,7 @@ public sealed class ControlEndpointTests
 
         public Uri? BaseAddress => null;
 
-        public StatusResponse? LatestStatus => null;
+        public StatusResponse? LatestStatus { get; set; }
 
         public IReadOnlyList<OsGpuMemoryRow> LatestOsGpuMemory { get; set; } = [];
 
@@ -208,6 +208,7 @@ public sealed class ControlEndpointTests
                 serverPort: static () => 18088,
                 selectedUuid: () => Host.SelectedUuid);
             Http = new ControlHttpServer(Coordinator);
+            Prep = Coordinator.Preparation;
         }
 
         public DateTimeOffset Now { get; set; } = new(2026, 12, 24, 9, 0, 0, TimeSpan.Zero);
@@ -224,6 +225,9 @@ public sealed class ControlEndpointTests
         public ControlCoordinator Coordinator { get; }
 
         public ControlHttpServer Http { get; }
+
+        /// <summary>準備の段階（はじめの準備の画面が書く側）。</summary>
+        public PreparationTracker Prep { get; }
 
         /// <summary>自動起動で ready まで進めた形。</summary>
         public Rig Running()
@@ -1405,6 +1409,9 @@ public sealed class ControlEndpointTests
         byUser.Server.Move(ServerState.Stopped);
         await Take("control.stopped_by_user", byUser, "GET", "/ywk/control");
 
+        // preparation を段階ごとに（control-samples の名＝prep.<stage> と、利用者待ちは kind も）
+        await TakePreparationAsync(Take);
+
         // エラーを code ごとに
         await Take("error.ywk_stopped_by_user", stopped, "POST", "/ywk/wake", "{}");
         await Take("error.ywk_gpu_unknown", ready, "POST", "/ywk/gpu/select", "{\"id\":\"gpu-nobody\"}");
@@ -1438,6 +1445,109 @@ public sealed class ControlEndpointTests
         Assert.Equal(System.IO.File.ReadAllText(path).ReplaceLineEndings("\n"), actual);
     }
 
+    /// <summary>はじめの準備の画面が書くのと同じ順で書いて、段階ごとの姿を写す。</summary>
+    private static async Task TakePreparationAsync(
+        Func<string, Rig, string, string, string?, string, IDictionary<string, string>?, Task> take)
+    {
+        Task Take(string name, Rig rig, string method = "GET", string path = "/ywk/control", string? json = null) =>
+            take(name, rig, method, path, json, "application/json", null);
+
+        var rig = new Rig();
+        void Pass(int seconds) => rig.Now += TimeSpan.FromSeconds(seconds);
+
+        rig.Prep.WaitForUser(PreparationNeeds.Consent);
+        rig.Prep.WizardOpened();
+        await Take("control.prep_waiting_consent", rig);
+        await Take("error.ywk_preparing", rig, "POST", "/ywk/wake", "{}");
+        Pass(20);
+        rig.Prep.WaitForUser(PreparationNeeds.ConfirmStart);
+        await Take("control.prep_waiting_confirm_start", rig);
+        Pass(10);
+
+        rig.Prep.BeginRun();
+        var runtime = new TransferMeter(() => rig.Now);
+        runtime.Expect([new DownloadRequest("u", null, "a.zip", "00", 11_000_000, "a"), new DownloadRequest("u", null, "b.whl", "00", 17_000_000, "b")]);
+        rig.Prep.BeginStage(PreparationStages.DownloadingRuntime, f => 0.05 * f, runtime, "動かすための一式");
+        foreach (var (file, bytes) in new[] { ("a.zip", 0L), ("b.whl", 0L), ("a.zip", 5_000_000L), ("b.whl", 6_000_000L), ("a.zip", 8_000_000L), ("a.zip", 11_000_000L) })
+        {
+            Pass(1);
+            rig.Prep.Transfer(runtime, runtime.Report(new DownloadProgress(
+                file, DownloadPhase.Downloading, bytes, null, 0, null, 1, null) { FileKey = file }));
+        }
+
+        await Take("control.prep_downloading_runtime", rig);
+        using (rig.Prep.Prompt(PreparationNeeds.WindowsPermission))
+        {
+            await Take("control.prep_waiting_windows_permission", rig);
+        }
+
+        Pass(2);
+        rig.Prep.BeginStage(PreparationStages.Installing, f => 0.05 + (0.05 * f));
+        rig.Prep.SetItems(8, 22, "部品");
+        await Take("control.prep_installing", rig);
+
+        Pass(3);
+        var model = new TransferMeter(() => rig.Now);
+        rig.Prep.BeginStage(PreparationStages.DownloadingModel, f => 0.1 + (0.75 * f), model, "声のデータ");
+        await Take("control.prep_downloading_model_start", rig);
+        for (var i = 0; i <= 100; i++)
+        {
+            Pass(1);
+            rig.Prep.Transfer(model, model.Report("m", 11_000_000L * i, 1_759_757_216));
+        }
+
+        await Take("control.prep_downloading_model", rig);
+        Pass(60);
+        await Take("control.prep_downloading_model_stalled", rig);
+        await Take("error.ywk_preparing_running", rig, "POST", "/ywk/sleep", "{}");
+
+        rig.Prep.Fail(
+            PreparationFailures.Of(PreparationFailures.ModelDownloadFailed), PreparationNeeds.Retry());
+        await Take("control.prep_failed_model_download", rig);
+        rig.Prep.Cancel(PreparationNeeds.Retry());
+        await Take("control.prep_cancelled", rig);
+
+        rig.Prep.BeginStage(PreparationStages.CheckingFiles, f => 0.85 + (0.1 * f));
+        rig.Prep.SetItems(900, 1507, "ファイル");
+        await Take("control.prep_checking_files", rig);
+
+        Pass(5);
+        rig.Prep.BeginStage(PreparationStages.StartingServer, f => 0.95 + (0.05 * f));
+        rig.Tracker.NoteLocalStart(null);
+        await Take("control.prep_starting_server", rig);
+        rig.Server.Move(ServerState.Starting);
+        rig.Server.Move(ServerState.Listening);
+        await Take("control.prep_loading_model", rig);
+        rig.Server.LatestStatus = JsonSerializer.Deserialize<StatusResponse>(
+            """{"precompute":{"state":"running","done":1,"total":2}}""", JsonSettingsStore.JsonOptions);
+        rig.Server.Move(ServerState.Warming);
+        rig.Prep.Complete();
+        await Take("control.prep_preparing_voices", rig);
+        Pass(4);
+        rig.Server.Move(ServerState.Ready);
+        await Take("control.prep_ready", rig);
+
+        // 押さずに始まるかもしれない回＝決まるまでは「押してください」と言わない。
+        var checking = new Rig();
+        checking.Prep.CheckNeeds();
+        checking.Prep.WizardOpened();
+        await Take("control.prep_checking_needs", checking);
+
+        var closed = new Rig();
+        closed.Prep.SetNeeded(PreparationNeeds.OpenPreparation);
+        await Take("control.prep_waiting_open_preparation", closed);
+
+        var manual = new Rig();
+        manual.Prep.WaitForUser(PreparationNeeds.StartManually(heldAfterFailure: false));
+        await Take("control.prep_waiting_start_manually", manual);
+
+        var broken = new Rig();
+        broken.Tracker.NoteLocalStart(null);
+        broken.Server.Move(ServerState.Starting);
+        broken.Server.Move(ServerState.Failed, "モデルの読込に失敗＝out of memory");
+        await Take("control.prep_failed_start", broken);
+    }
+
     private static async Task WaitFor(Func<bool> condition)
     {
         for (var i = 0; i < 400; i++)
@@ -1451,6 +1561,67 @@ public sealed class ControlEndpointTests
         }
 
         Assert.Fail("条件が満たされませんでした。");
+    }
+
+    [Fact]
+    public async Task 前に要ると言った準備が残っていても_起きた後の休止と復帰は断らない()
+    {
+        var rig = new Rig();
+        rig.Prep.SetNeeded(PreparationNeeds.OpenPreparation);
+
+        // 窓は開いていない＝この欄が無かった頃と同じ答え。
+        Assert.Equal("ywk_stopped_by_user", Code(await rig.Send("POST", "/ywk/wake", "{}")));
+
+        rig.Running();
+        Assert.Equal(202, (await rig.Send("POST", "/ywk/sleep", "{}")).Status);
+        await rig.Coordinator.LastRun;
+        var body = Json(await rig.Send("GET", "/ywk/control"));
+        Assert.Equal("sleeping", body.GetProperty("state").GetString());
+        Assert.Equal("idle", body.GetProperty("preparation").GetProperty("stage").GetString());
+        Assert.Equal(202, (await rig.Send("POST", "/ywk/wake", "{}")).Status);
+        await rig.Coordinator.LastRun;
+    }
+
+    /// <summary>準備の窓で失敗した後＝開いている間は 3 つとも断り、閉じれば今までどおり答える。</summary>
+    [Fact]
+    public async Task 準備の窓で止まった後は_閉じるまで3つとも断り_閉じれば受ける()
+    {
+        var rig = new Rig().Running();
+        Assert.Equal(202, (await rig.Send("POST", "/ywk/sleep", "{}")).Status);
+        await rig.Coordinator.LastRun;
+
+        (string Path, string Body)[] asks =
+        [
+            ("/ywk/wake", "{}"),
+            ("/ywk/gpu/select", JsonSerializer.Serialize(new { id = GpuCatalog.IdForUuid(Rtx) })),
+            ("/ywk/sleep", "{}"),
+        ];
+        rig.Prep.WizardOpened();
+        rig.Prep.BeginStage(PreparationStages.DownloadingModel);
+        foreach (var (path, json) in asks)
+        {
+            Assert.Equal("ywk_preparing", Code(await rig.Send("POST", path, json)));
+        }
+
+        rig.Prep.Fail(
+            PreparationFailures.Of(PreparationFailures.ModelDownloadFailed), PreparationNeeds.Retry());
+        foreach (var (path, json) in asks)
+        {
+            var refused = await rig.Send("POST", path, json);
+            Assert.Equal((409, "ywk_preparing"), (refused.Status, Code(refused)));
+        }
+
+        rig.Prep.SetNeeded(PreparationNeeds.OpenPreparation);
+        rig.Prep.WizardClosed();
+        Assert.Equal(
+            "open_preparation",
+            Json(await rig.Send("GET", "/ywk/control")).GetProperty("preparation")
+                .GetProperty("needs_user").GetProperty("kind").GetString());
+        Assert.Equal(200, (await rig.Send("POST", "/ywk/sleep", "{}")).Status);
+        Assert.Equal(200, (await rig.Send("POST", asks[1].Path, asks[1].Body)).Status);
+        Assert.Equal(202, (await rig.Send("POST", "/ywk/wake", "{}")).Status);
+        await rig.Coordinator.LastRun;
+        Assert.Equal(ServerState.Ready, rig.Server.State);
     }
 
     [Fact]

@@ -10,18 +10,26 @@ traps.  Words in the text switch on the failures:
 ``HANG``    never answer
 ``LATE``    ``internal`` error after a piece of audio
 ``GAP``     a missing ``seq``
+``ZERO1``   ``end`` with zero samples and no audio, the first time only
+``ZERO``    the same, every time
 
 ``FAKE_LOG`` names a file that gets every command line and every request.
 ``FAKE_ADD_VOICE=1`` makes it our own build, which takes ``add_voice``
 (patches/irodori-cpu/0002); without it, it is the original, which does not.
 ``FAKE_VOICE_SAYS`` makes ``voice`` end with exit code 1 and that message.
+``FAKE_WIDE`` = seeds, with commas: without a voice, these seeds sound up to
+24 kHz (noise) and all others stop at 1 kHz (a tone).  ``FAKE_FAIR`` = seeds that
+reach as high but far more quietly (the tone with a little noise on it): wide
+enough to pass, not as wide as ``FAKE_WIDE``.
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import math
 import os
+import random
 import re
 import sys
 import time
@@ -98,6 +106,21 @@ def lengths(request: dict):
         yield seconds_of({**request, "text": sentence})
 
 
+def piece(request: dict, level: int, size: int) -> bytes:
+    wide = os.environ.get("FAKE_WIDE")
+    if wide is None or request["voice"] != "none":
+        return level.to_bytes(2, "little") * size
+    if str(request.get("seed")) in wide.split(","):
+        return random.Random(size).randbytes(size * 2)
+    hiss = random.Random(size) if str(request.get("seed")) in os.environ.get("FAKE_FAIR", "").split(",") else None
+    return b"".join(
+        (round(9000 * math.sin(2 * math.pi * i / 48)) + (hiss.randint(-2000, 2000) if hiss else 0)).to_bytes(
+            2, "little", signed=True
+        )
+        for i in range(size)
+    )
+
+
 def answer(request: dict, voices: dict[str, str]) -> None:
     for key in request:
         if key not in OPTIONS | {"type", "id", "text"}:
@@ -124,12 +147,16 @@ def answer(request: dict, voices: dict[str, str]) -> None:
     sent = seq = 0
     # A sample value that tells the requests apart when they are joined.
     level = 1000 + sum(text.encode("utf-8")) % 1000
+    marker = Path("zero-once")
+    zero = "ZERO" in text and not ("ZERO1" in text and marker.exists())
+    if zero:
+        marker.touch()
     for size in (
         min(RATE, total - at)
-        for total in (int(length * RATE) for length in lengths(request))
+        for total in (int(length * RATE) for length in ([] if zero else lengths(request)))
         for at in range(0, total, RATE)
     ):
-        pcm = level.to_bytes(2, "little") * size
+        pcm = piece(request, level, size)
         say({"type": "chunk", "id": request["id"], "seq": seq, "pcm": base64.b64encode(pcm).decode()})
         sent += size
         seq += 2 if "GAP" in text else 1

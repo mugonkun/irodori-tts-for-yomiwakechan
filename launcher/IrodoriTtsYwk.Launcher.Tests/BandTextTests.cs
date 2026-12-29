@@ -170,7 +170,7 @@ public sealed class BandTextTests
 
         Assert.StartsWith("選んである GPU が見つかりません。", band.Reason, StringComparison.Ordinal);
         Assert.Contains("NVIDIA GeForce RTX 3090", band.Reason, StringComparison.Ordinal);
-        Assert.Equal(BandActionKind.OpenSettings, band.Action);
+        Assert.Equal(BandActionKind.PickGpu, band.Action);
     }
 
     [Fact]

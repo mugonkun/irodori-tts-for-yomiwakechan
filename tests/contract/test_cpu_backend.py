@@ -45,14 +45,14 @@ NO_REF = spec("デフォルト", no_ref=True)
 class World:
     """A data folder, a fake program, and the backend objects on top of them."""
 
-    def __init__(self, tmp: Path, monkeypatch) -> None:
+    def __init__(self, tmp: Path, monkeypatch, **config) -> None:
         self.root = tmp / "声 voices"
         self.root.mkdir()
         self.log = tmp / "log.jsonl"
         monkeypatch.setenv("FAKE_LOG", str(self.log))
         self.model = tmp / "model.gguf"
         self.model.write_bytes(b"GGUF....")
-        self.config = cpu.Config(FAKE, self.model, threads=4)
+        self.config = cpu.Config(FAKE, self.model, threads=4, **config)
         self.voices = [NO_REF]
         self.backend = cpu.Backend(self.config)
         self.backend.connect(
@@ -66,7 +66,7 @@ class World:
         )
         self.client = self.backend.client
         self.store = self.backend.store
-        self.runtime = cpu.CpuRuntime(self.client, self.store)
+        self.runtime = cpu.CpuRuntime(self.client, self.store, self.backend.fixed)
 
     def recording(self, name="ref.wav", seconds=1.0, level=0.1):
         path = self.root / name
@@ -215,6 +215,21 @@ def test_audio_before_an_error_is_not_returned(world):
 def test_a_gap_in_the_audio_is_noticed(world):
     with pytest.raises(RuntimeError, match="skipped a piece"):
         world.speak("GAP" + "あ" * 30)
+
+
+def test_an_answer_without_audio_is_retried_once(world):
+    result = world.speak("ZERO1です")
+    assert len(world.requests()) == 2
+    assert world.client.starts == 2, "the child is replaced, as after a crash"
+    assert result.audio.shape[1] == int(len("ZERO1です") * 0.1 * 48000)
+    assert result.audio.any()
+
+
+def test_no_audio_twice_is_a_failure_and_not_silence(world):
+    with pytest.raises(RuntimeError, match="sent no audio.*twice"):
+        world.speak("ZEROです")
+    assert len(world.requests()) == 2
+    assert world.speak().audio.any()
 
 
 def test_only_listed_options_can_leave(world):
@@ -940,6 +955,334 @@ def test_the_command_line_has_a_limit(world, monkeypatch):
     assert all(entry["worker"].count("--add-voice") == 1 for entry in world.workers())
 
 
+# --------------------------------------------------- fixed caption voices (§10)
+
+RATE = cpu.SAMPLE_RATE
+CAPTION = "年配の男性。"
+
+
+def noise(below=None, seconds=2.0):
+    samples = np.random.default_rng(3).normal(0, 3000, int(RATE * seconds))
+    if below is not None:
+        spectrum = np.fft.rfft(samples)
+        spectrum[np.fft.rfftfreq(len(samples), 1 / RATE) >= below] = 0
+        samples = np.fft.irfft(spectrum, len(samples))
+    return samples.clip(-32768, 32767).astype("<i2").tobytes()
+
+
+@pytest.mark.parametrize(("below", "wide", "top"), [(None, True, 24), (15900, True, 16), (11900, False, 12), (7900, False, 8)])
+def test_the_band_of_a_take(below, wide, top):
+    measured = cpu.measure_band(noise(below), RATE)
+    assert cpu.wide_enough(measured) is wide
+    assert measured["top_khz"] == top
+    assert (measured["mid_db"] > -35) is (below != 7900)
+
+
+def test_silence_is_not_wide_and_the_limit_is():
+    assert not cpu.wide_enough(cpu.measure_band(bytes(9600), RATE))
+    assert not cpu.wide_enough(cpu.measure_band(b"", RATE))
+    assert cpu.wide_enough({"high_db": -35.0}) and not cpu.wide_enough({"high_db": -35.1})
+
+
+def test_the_candidate_seeds():
+    assert cpu.candidate_seeds(14) == [14 + k * 7919 for k in range(8)]
+    top = cpu.candidate_seeds(2**53 - 1)
+    assert top[:2] == [2**53 - 1, 7918] and all(0 <= seed < 2**53 for seed in top)
+
+
+@pytest.mark.parametrize(("raw", "want"), [("1", True), (" TRUE ", True), ("0", False), ("", False), ("yes", False), (None, False)])
+def test_the_switch_is_off_unless_it_says_on(tmp_path, raw, want):
+    file = tmp_path / "x"
+    file.touch()
+    env = {cpu.EXE_ENV: str(file), cpu.MODEL_ENV: str(file)}
+    assert cpu.read_config(env if raw is None else {**env, cpu.FIX_ENV: raw}).fix_caption_voice is want
+
+
+def test_the_sound_key_names_what_changes_the_sound(world):
+    def key(**changes):
+        described = cpu.Backend(dataclasses.replace(world.config, model=ours, **changes)).describe()
+        return described["sound_key"], described["render"]["caption_voice"]
+
+    ours = Path("Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf")
+    assert key() == key(threads=1) == ("v5-pdd4-q8_0/w768-48k/int8", "per_request")
+    assert key(fix_caption_voice=True) == ("v5-pdd4-q8_0/w768-48k/int8/capfix2", "fixed")
+    assert key(decoder="original")[0] == "v5-pdd4-q8_0/original/int8"
+    assert cpu.model_label("Irodori-TTS-2B-PDD-4step-v5-Q8_0.gguf")[0] == "irodori-tts-2b-pdd-4step-v5-q8_0"
+    assert cpu.model_label("私の 声.gguf")[0].isascii()
+
+
+@pytest.fixture()
+def fixing(tmp_path, monkeypatch):
+    """The feature on, our own build of the child, and seed 14's third candidate wide."""
+    monkeypatch.setenv("FAKE_ADD_VOICE", "1")
+    monkeypatch.setenv("FAKE_WIDE", str(14 + 2 * 7919))
+    made = World(tmp_path, monkeypatch, fix_caption_voice=True)
+    yield made
+    made.backend.shutdown()
+
+
+def takes(world):
+    """The candidates that were asked for."""
+    return [r for r in world.requests() if r["text"] == cpu.FIX_TEXT]
+
+
+def spoken(world):
+    return [r for r in world.requests() if r["text"] != cpu.FIX_TEXT]
+
+
+def notes(world):
+    return [json.loads(p.read_text(encoding="utf-8")) for p in (world.store.folder() / "fixed").glob("*.json")]
+
+
+def test_off_asks_the_child_what_it_always_asked(world, monkeypatch):
+    monkeypatch.setenv("FAKE_WIDE", "14")
+    world.speak(seed=14, voice_caption=CAPTION, instructions="小声で")
+    sent = world.requests()
+    assert len(sent) == 1 and world.made() == [] and not (world.store.folder() / "fixed").exists()
+    assert (sent[0]["voice"], sent[0]["voice_caption"], sent[0]["instructions"]) == ("none", CAPTION, "小声で")
+
+
+def test_the_widest_take_becomes_the_voice(fixing):
+    result = fixing.speak(seed=14, voice_caption=CAPTION, instructions="小声で")
+    asked = takes(fixing)
+    assert [r["seed"] for r in asked] == cpu.candidate_seeds(14), "all of them, not only up to the first that passes"
+    for request in asked:
+        assert set(request) == {"type", "id", "text", "voice", "seed", "voice_caption"}
+        assert (request["voice"], request["voice_caption"]) == ("none", CAPTION)
+    assert len(fixing.made()) == 1
+    (last,) = spoken(fixing)
+    assert last["voice"].startswith("cap") and last["voice"].isascii()
+    assert (last["seed"], last["instructions"]) == (14, "小声で") and "voice_caption" not in last
+    assert (result.used_seed, result.messages) == (14, [])
+    (note,) = notes(fixing)
+    assert (note["fixed"], note["chosen"], note["caption"], note["seed"], note["recipe"]) == (True, 2, CAPTION, 14, "capfix2")
+    assert [one["high_db"] >= -35 for one in note["candidates"]] == [False, False, True] + [False] * 5
+    assert sorted(p.suffix for p in (fixing.store.folder() / "fixed").iterdir()) == [".gguf", ".json"], "nothing left over"
+
+
+def test_a_take_that_only_just_passes_loses_to_a_wider_one(fixing, monkeypatch):
+    # The first candidate passes, the fourth is wider: a voice made from a take that
+    # only just passes is cut again in other texts (measured 2026-12-30: 36 -> 65 of 84).
+    monkeypatch.setenv("FAKE_FAIR", "14")
+    monkeypatch.setenv("FAKE_WIDE", str(14 + 3 * 7919))
+    fixing.speak(seed=14, voice_caption=CAPTION)
+    (note,) = notes(fixing)
+    highs = [one["high_db"] for one in note["candidates"]]
+    assert cpu.wide_enough(note["candidates"][0]) and highs[3] > highs[0]
+    assert (note["chosen"], len(highs), len(fixing.made())) == (3, 8, 1)
+
+
+def test_a_known_voice_costs_nothing_also_after_a_restart(fixing):
+    fixing.speak(seed=14, voice_caption=CAPTION)
+    fixing.speak("つぎ。", seed=14, voice_caption=CAPTION, instructions="元気に")
+    assert (len(takes(fixing)), len(fixing.made()), len(fixing.workers())) == (8, 1, 1)
+    fixing.backend.shutdown()
+    again = cpu.Backend(fixing.config)
+    again.connect(fixing.store.hooks)
+    runtime = again._load(None)
+    try:
+        runtime.synthesize(cpu.SamplingRequest(text="また。", voice=NO_REF, seed=14, voice_caption=CAPTION))
+    finally:
+        again.shutdown()
+    assert (len(takes(fixing)), len(fixing.made())) == (8, 1)
+    assert len({r["voice"] for r in spoken(fixing)}) == 1
+
+
+def test_no_wide_take_means_as_before_and_is_not_tried_again(fixing):
+    for _ in range(2):
+        fixing.speak(seed=3, voice_caption=CAPTION, instructions="淡々と")
+    assert [r["seed"] for r in takes(fixing)] == cpu.candidate_seeds(3)
+    assert fixing.made() == []
+    for request in spoken(fixing):
+        assert (request["voice"], request["voice_caption"], request["instructions"]) == ("none", CAPTION, "淡々と")
+    assert [(note["fixed"], note["chosen"], len(note["candidates"])) for note in notes(fixing)] == [(False, None, 8)]
+    fresh = cpu.FixedVoices(fixing.store)  # what a restart leaves: the note
+    assert fresh.ensure(CAPTION, 3, lambda *_: pytest.fail("searched again")) is None
+
+
+def test_the_key(fixing):
+    key = fixing.backend.fixed.key
+    assert len({key(CAPTION, 1), key(CAPTION, 2), key("", 1), key(CAPTION + "1", 1)}) == 4
+    original = cpu.VoiceStore(dataclasses.replace(fixing.config, decoder="original"), fixing.store.hooks)
+    assert cpu.FixedVoices(original).key(CAPTION, 1) != key(CAPTION, 1)
+
+
+def test_requests_that_are_left_alone(fixing):
+    fixing.speak(voice_caption=CAPTION)  # no seed
+    fixing.speak(voice=fixing.speaker(), seed=14, voice_caption=CAPTION)  # a recording
+    with pytest.raises(ValueError, match="not supported by the running model"):
+        fixing.speak(voice=spec("潜在だけ"), seed=14)
+    fixing.speak("\U0001F62D", seed=14)  # nothing to say
+    assert takes(fixing) == [] and notes(fixing) == []
+    assert spoken(fixing)[0]["voice_caption"] == CAPTION
+
+
+def test_an_empty_description_and_a_single_caption_are_fixed_too(fixing):
+    fixing.speak(seed=14, instructions="小声で")
+    assert not any("voice_caption" in r for r in fixing.requests())
+    fixing.speak(seed=14, caption=CAPTION)  # goes to both places, as without the feature
+    assert [r["voice_caption"] for r in takes(fixing)[8:]] == [CAPTION] * 8
+    assert not any("instructions" in r for r in takes(fixing))
+    assert spoken(fixing)[-1]["instructions"] == CAPTION and spoken(fixing)[-1]["voice"] != "none"
+
+
+def test_all_the_chunks_share_one_decision(fixing):
+    request = cpu.SamplingRequest(text="", voice=NO_REF, seed=14, voice_caption=CAPTION)
+    for text in ("一。", "二。", "三。"):
+        fixing.runtime.synthesize(dataclasses.replace(request, text=text))
+    assert [r["text"] for r in fixing.requests()] == [cpu.FIX_TEXT] * 8 + ["一。", "二。", "三。"]
+    assert request.fixed["voice"].voice[0] == spoken(fixing)[0]["voice"]
+
+
+def test_two_requests_at_once_search_once(fixing):
+    threads = [
+        threading.Thread(target=fixing.speak, kwargs=dict(seed=14, voice_caption=CAPTION), daemon=True) for _ in range(3)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert (len(takes(fixing)), len(fixing.made()), len(spoken(fixing))) == (8, 1, 3)
+    assert "none" not in {r["voice"] for r in spoken(fixing)}
+
+
+def test_a_failure_costs_the_improvement_and_not_the_request(fixing, monkeypatch, caplog):
+    monkeypatch.setenv("FAKE_VOICE_SAYS", "bad allocation")
+    for _ in range(3):
+        assert fixing.speak(seed=14, voice_caption=CAPTION).audio.any()
+    assert {(r["voice"], r["voice_caption"]) for r in spoken(fixing)} == {("none", CAPTION)}
+    assert len(fixing.made()) == 2, "tried again once, then only after a rest"
+    lines = [r.getMessage() for r in caplog.records if "could not be fixed" in r.getMessage()]
+    assert len(lines) == 2 and all("\n" not in x and str(fixing.root) not in x and CAPTION not in x for x in lines)
+    assert notes(fixing) == [], "no verdict about the voice"
+    monkeypatch.delenv("FAKE_VOICE_SAYS")
+    rest = time.monotonic() + cpu.SPOILED_REST_S + 1
+    monkeypatch.setattr(cpu.time, "monotonic", lambda: rest)
+    fixing.speak(seed=14, voice_caption=CAPTION)
+    assert spoken(fixing)[-1]["voice"] != "none"
+
+
+def test_a_note_that_cannot_be_written_does_not_matter(fixing, monkeypatch):
+    replace = os.replace
+
+    def refuse(source, target):
+        if str(target).endswith(".json"):
+            raise PermissionError(13, "Access is denied", str(source), 5, str(target))
+        replace(source, target)
+
+    monkeypatch.setattr(cpu.os, "replace", refuse)
+    monkeypatch.setattr(cpu.time, "sleep", lambda seconds: None)
+    for seed in (14, 14, 3, 3):
+        fixing.speak(seed=seed, voice_caption=CAPTION)
+    assert len(takes(fixing)) == 8 + 8
+    assert [r["voice"] == "none" for r in spoken(fixing)] == [False, False, True, True]
+
+
+def test_a_damaged_fixed_voice_is_made_again(fixing):
+    fixing.speak(seed=14, voice_caption=CAPTION)
+    (file,) = (fixing.store.folder() / "fixed").glob("*.gguf")
+    file.write_bytes(b"junk")
+    fixing.client._child.kill()
+    fixing.speak(seed=14, voice_caption=CAPTION)
+    assert len(fixing.made()) == 2 and spoken(fixing)[-1]["voice"] != "none"
+
+
+def test_a_fixed_voice_the_child_never_accepts_is_given_up_for_now(fixing, monkeypatch):
+    def junk(recordings, target, threads):
+        target.write_bytes(b"junk")
+
+    monkeypatch.setattr(fixing.store, "_make", junk)
+    for _ in range(2):
+        assert fixing.speak(seed=14, voice_caption=CAPTION).audio.any()
+    assert [r["voice"] for r in spoken(fixing)] == ["none", "none"]
+    assert len(takes(fixing)) == 16
+
+
+def test_the_other_voices_and_the_fixed_ones_keep_out_of_each_others_way(fixing):
+    fixing.speak(seed=14, voice_caption=CAPTION)
+    voice = fixing.speaker()
+    fixing.backend.sync_voices()
+    assert len(fixing.workers()) == 1, "a new speaker takes no new child"
+    left = fixing.store.folder() / "fixed" / "tmp-0123456789ab"
+    left.mkdir()
+    fixing.store.clear_leftovers()
+    assert not left.exists()
+    fixing.voices.remove(voice)
+    fixing.backend.sync_voices()
+    fixing.speak(seed=14, voice_caption=CAPTION)
+    assert len(takes(fixing)) == 8, "no sweep takes it"
+
+
+def test_a_description_over_the_limit_is_shortened_and_said_every_time(fixing):
+    results = [fixing.speak(seed=14, voice_caption="声" * 2048) for _ in range(2)]
+    assert [len(result.messages) for result in results] == [1, 1]
+    assert spoken(fixing)[-1]["voice"] != "none"
+
+
+FIXED_WHOLE = r'''
+import json, os, sys, time
+import ywk_server as ywk
+from fastapi.testclient import TestClient
+
+out = {}
+def speech(**body):
+    r = c.post("/v1/audio/speech", json={"model": "irodori-tts", "input": "こんにちは。", **body})
+    return {"status": r.status_code, "fixed": r.headers.get("x-ywk-voice-fixed"), "ignored": r.headers.get("x-ywk-ignored"),
+            "seed": r.headers.get("x-irodori-seed"), "text": r.text if "event-stream" in r.headers["content-type"] else None}
+with TestClient(ywk.app, raise_server_exceptions=False) as c:
+    while not c.get("/ywk/status").json()["runtime"]["loaded"]:
+        time.sleep(0.05)
+    out["status"], out["params"] = c.get("/ywk/status").json()["model"], c.get("/params").json()["model"]
+    long = "あいうえおかきくけこ。" * 20
+    hit = {"seed": 14, "voice_caption": "声", "instructions": "話"}
+    out["sse"] = speech(input=long, stream_format="sse", irodori=hit)
+    out["first"] = speech(irodori={**hit, "num_steps": 40, "caption": "x"})
+    out["default"] = speech(voice="デフォルト", irodori=hit)
+    out["long"] = speech(input=long, irodori=hit)
+    out["no_seed"] = speech(irodori={"voice_caption": "声"})
+    out["hopeless"] = speech(irodori={"seed": 3, "voice_caption": "声"})
+    out["hopeless_sse"] = speech(stream_format="sse", irodori={"seed": 3, "voice_caption": "声"})
+    out["emoji"] = speech(input="\U0001F62D", irodori=hit)
+    out["broken_sse"] = speech(input="ZEROです", stream_format="sse", irodori=hit)
+    out["synthesis"] = c.get("/ywk/status").json()["synthesis"]
+sys.stdout.reconfigure(encoding="utf-8")
+print("RESULT" + json.dumps(out, ensure_ascii=False))
+'''
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_whole_fixed_caption_voices(tmp_path, on):
+    env = whole_env(
+        tmp_path, FAKE_ADD_VOICE="1", FAKE_WIDE=str(14 + 7919), **({cpu.FIX_ENV: "1"} if on else {})
+    )
+    done = subprocess.run(
+        [sys.executable, "-B", "-c", FIXED_WHOLE], cwd=str(ROOT), env=env, capture_output=True, encoding="utf-8", timeout=120,
+    )  # fmt: skip
+    lines = [line for line in done.stdout.splitlines() if line.startswith("RESULT")]
+    assert lines, done.stderr[-4000:]
+    out = json.loads(lines[0][6:])
+    log = [json.loads(x) for x in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    searched = [e["seed"] for e in log if e.get("text") == cpu.FIX_TEXT]
+
+    assert out["status"] == out["params"]
+    assert out["status"]["sound_key"] == "model/w768-48k/int8" + ("/capfix2" if on else "")
+    assert out["status"]["render"] == {
+        "decoder": "w768-48k", "precision": "int8", "weights": "model", "caption_voice": "fixed" if on else "per_request",
+    }  # fmt: skip
+    mark = "1" if on else None
+    assert all(out[name]["status"] == 200 for name in out if name not in ("status", "params", "synthesis"))
+    assert {name: out[name]["fixed"] for name in ("sse", "first", "default", "long")} == dict.fromkeys(
+        ("sse", "first", "default", "long"), mark
+    )
+    assert [out[name]["fixed"] for name in ("no_seed", "hopeless", "hopeless_sse", "emoji")] == [None] * 4
+    assert (out["first"]["ignored"], out["first"]["seed"]) == ("caption,num_steps", "14")
+    assert out["default"]["ignored"] is None
+    assert searched == ([*cpu.candidate_seeds(14), *cpu.candidate_seeds(3)] if on else [])
+    assert out["sse"]["text"].count("event: audio_chunk") == 3 and "event: done" in out["sse"]["text"]
+    # A failure in the first piece is still a frame of the stream, counted once.
+    assert "sent no audio" in out["broken_sse"]["text"] and out["synthesis"]["consecutive_failures"] == 1
+
+
 # --------------------------------------------------------- stand-ins and audio
 
 
@@ -1014,6 +1357,12 @@ with TestClient(ywk.app, raise_server_exceptions=False) as c:
     out["crash"] = [speech(input="CRASHです")["status"] for _ in range(3)]
     out["after"] = c.get("/ywk/status").json()
     out["recovered"] = speech()["status"]
+    out["zero"] = speech(input="ZEROです")
+    out["zero_after"] = c.get("/ywk/status").json()
+    out["zero_once"] = speech(input="ZERO1です")
+    out["zero_sse"] = speech(input="ZEROです", stream_format="sse")
+    out["zero_sse_after"] = c.get("/ywk/status").json()
+    out["recovered_again"] = speech()["status"]
     out["warmup"] = c.post("/ywk/warmup", json={}).json()
     time.sleep(1)
     out["precompute"] = c.post("/ywk/voices/precompute", json={"all": True}).status_code
@@ -1208,6 +1557,25 @@ def test_whole_a_dead_child_is_a_synthesis_failure_not_a_load_failure(whole):
     assert whole["after"]["synthesis"]["broken"] is True
     assert whole["recovered"] == 200
     assert whole["end"]["synthesis"]["consecutive_failures"] == 0
+
+
+def test_whole_no_audio_for_real_text_is_a_500_and_not_a_silent_200(whole):
+    zero = whole["zero"]
+    assert zero["status"] == 500
+    error = json.loads(zero["text"])["error"]
+    assert "sent no audio" in error["message"] and error["code"] == "ywk_server_error"
+    assert whole["zero_after"]["synthesis"]["consecutive_failures"] == 1
+    assert whole["zero_after"]["runtime"] == {"loaded": True, "loading": False, "error": None}
+    # In a stream the 200 is already out; the failure is a frame, and counted.
+    assert "sent no audio" in whole["zero_sse"]["text"] and "audio_chunk" not in whole["zero_sse"]["text"]
+    assert whole["zero_sse_after"]["synthesis"]["consecutive_failures"] == 1
+    assert whole["recovered_again"] == 200
+
+
+def test_whole_no_audio_once_is_repaired_without_a_word(whole):
+    once = whole["zero_once"]
+    assert once["status"] == 200 and "x-ywk-silent" not in once["headers"]
+    assert once["size"] == 44 + int(len("ZERO1です") * 0.1 * 48000) * 2
 
 
 def test_whole_warmup_and_precompute_end_well(whole):

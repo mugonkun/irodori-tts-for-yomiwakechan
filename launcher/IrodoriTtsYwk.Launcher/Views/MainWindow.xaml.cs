@@ -47,8 +47,16 @@ public partial class MainWindow : Window
     private ReleaseFlavor _flavor = ReleaseFlavor.Cuda;
     private bool _firstRunShown;
 
-    public MainWindow()
+    /// <summary>読み分けちゃん2 に起こされた回に、前へ出るかの決まり。</summary>
+    private readonly Services.QuietLaunch _quiet;
+
+    /// <summary>開いている準備の窓（前へ出す時は、主窓ではなくこちら）。</summary>
+    private FirstRunWizard? _wizard;
+
+    public MainWindow(Services.QuietLaunch quiet)
     {
+        ArgumentNullException.ThrowIfNull(quiet);
+        _quiet = quiet;
         InitializeComponent();
 
         // 起きた個体を叩く口の開け閉めは起動席（Services/LauncherComposition）の手を借りる。
@@ -169,11 +177,130 @@ public partial class MainWindow : Window
         AppServices.Server.StatusSampled += OnStatusSampled;
         _model.ApplyServerState(AppServices.Server.State, AppServices.Server.FailureReason);
         _model.ApplyStatusSample(
-            AppServices.Server.LatestStatus, AppServices.Server.LatestOsGpuMemory);
+            AppServices.Server.LatestStatus, AppServices.Server.LatestOsGpuMemory,
+            AppServices.Server.LatestMainMemory);
 
         StartControl();
 
+        WatchActivation(this);
         Loaded += OnLoaded;
+    }
+
+    // ===================== 前へ出るか・後ろに控えるか（docs/design/preparation-status.md §6） =====================
+
+    /// <summary>
+    /// 起動の 1 度だけ＝窓を出す。読み分けちゃん2 に起こされて、利用者の手がまだ要らない回は、
+    /// 動く窓にせず、いま前に在る窓の後ろへ置く。
+    /// </summary>
+    public void ShowAtLaunch()
+    {
+        if (!_quiet.OpensBehind(_model.Preparation.Snapshot()))
+        {
+            _quiet.BeginOwnActivation();
+            EndOwnActivationSoon();
+            Show();
+            return;
+        }
+
+        _model.LogFile.Append("読み分けちゃん2 から開かれたので、操作が要るまで窓を後ろに置きます。");
+        ShowActivated = false;
+
+        // **描かれる前に後ろへ置く**＝出してから送ると、1 コマだけ前に見える。窓の実体を先に作り、
+        // 並びを決めてから出す（動く窓にしない出し方は、並びを変えない）。
+        _ = new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
+        ForegroundWindows.SendBehind(this);
+
+        // **Show の中で Loaded が上がり、準備の窓が閉じるまで返らない回が在る**＝準備の窓を出す時には、
+        // 主窓も一緒に後ろへ送る（ShowFirstRun）。返った後のここは、準備の窓が要らない回と、自分で閉じた後の分。
+        Show();
+        if (_quiet.Active && IsVisible)
+        {
+            ForegroundWindows.SendBehind(this);
+        }
+    }
+
+    /// <summary>利用者がこのアプリを開いた（2 個目の起動）。</summary>
+    public void UserCame() => _quiet.UserCame();
+
+    /// <summary>利用者が自分でこの窓に触ったら、控えるのを終える。</summary>
+    private void WatchActivation(Window window)
+    {
+        window.Activated += (_, _) =>
+        {
+            if (_quiet.Active && !_quiet.ActivatingOurselves)
+            {
+                // 本当に前へ来たかは、切り替わりが済んでから見る。
+                Dispatcher.BeginInvoke(() => _quiet.WindowActivated(ForegroundWindows.IsOursInFront()));
+            }
+        };
+        window.PreviewMouseDown += (_, _) => _quiet.UserCame();
+        window.PreviewKeyDown += (_, _) => _quiet.UserCame();
+    }
+
+    private void EndOwnActivationSoon() => Dispatcher.BeginInvoke(
+        _quiet.EndOwnActivation, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+    /// <summary>
+    /// 利用者の手が要る事か失敗が、立った（書いた糸から来る）。Windows の確認の窓の前だけは<b>待ってから返す</b>＝
+    /// 後ろに居るアプリが頼むと、確認の窓がタスクバーで光るだけになる。
+    /// </summary>
+    private void OnAttentionChanged(object? sender, EventArgs e)
+    {
+        if (!_quiet.Active)
+        {
+            return;
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            ComeForwardIfNeeded();
+            return;
+        }
+
+        if (_model.Preparation.Snapshot().NeedsUser?.Kind != Services.Control.PreparationNeeds.KindWindowsPermission)
+        {
+            Dispatcher.BeginInvoke(ComeForwardIfNeeded);
+            return;
+        }
+
+        try
+        {
+            Dispatcher.Invoke(
+                ComeForwardIfNeeded, System.Windows.Threading.DispatcherPriority.Send,
+                System.Threading.CancellationToken.None, TimeSpan.FromSeconds(1));
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            // 画面が塞がっている・終わりかけ＝前へ出られなくても、確認の窓は出す。
+        }
+    }
+
+    private void ComeForwardIfNeeded()
+    {
+        if (_quiet.ShouldComeForward(_model.Preparation.Snapshot()))
+        {
+            ComeForward();
+        }
+    }
+
+    /// <summary>
+    /// 前へ出る（控えている回だけ）。Windows が断った回は、タスクバーのアイコンが光る。
+    /// </summary>
+    private void ComeForward()
+    {
+        if (!_quiet.Active || !IsVisible)
+        {
+            return;
+        }
+
+        _quiet.BeginOwnActivation();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        (_wizard is { IsVisible: true } wizard ? wizard : (Window)this).Activate();
+        EndOwnActivationSoon();
     }
 
     /// <summary>
@@ -193,7 +320,8 @@ public partial class MainWindow : Window
             tracker,
             AppVersion.Display,
             serverPort: static () => AppServices.Settings.Port,
-            selectedUuid: static () => AppServices.Settings.GpuUuid);
+            selectedUuid: static () => AppServices.Settings.GpuUuid,
+            preparation: _model.Preparation);
 
         var server = new Services.Control.ControlHttpServer(coordinator);
         AppServices.Control = coordinator;
@@ -204,7 +332,7 @@ public partial class MainWindow : Window
         _model.Status.SleepAction = RequestSleepAsync;
         _model.Status.ApplyControl(tracker.State);
 
-        // 設定の「使う GPU」＝一覧も切り替えも、制御の口と同じ 1 本を通る。終わりの「CPU（高速）」の行だけは
+        // 帯の「使う GPU」＝一覧も切り替えも、制御の口と同じ 1 本を通る。終わりの「CPU（高速）」の行だけは
         // この窓が足す＝口の一覧には載らない。
         _model.GpuPicker.Attach(
             coordinator.EntriesAsync, SwitchGpuAsync,
@@ -212,6 +340,9 @@ public partial class MainWindow : Window
         _model.GpuPicker.ReportAction = CopyGpuReport;
         _model.Settings.Applied += OnSettingsApplied;
         _ = RefreshGpuPickerAsync(refresh: false);
+
+        // **口を開ける前に**、この後どうするか（はじめの準備・自動で起こす・押すのを待つ）を準備の段階へ写す。
+        _model.PublishLaunchDecision();
 
         if (!server.TryStart(Services.Control.ControlContract.DefaultPort, out _))
         {
@@ -264,6 +395,14 @@ public partial class MainWindow : Window
             {
                 // 落ちた・起こせなかった回＝一覧を数え直す（選んである板が居なくなった回に、残った板を見せる）。
                 _ = RefreshGpuPickerAsync(refresh: true);
+            }
+            else if (state == Services.Control.ControlContract.StateReady
+                     && _lastControlState != state
+                     && _model.GpuPicker.CpuFastRowIsStale(_model.Status.RunsOnCpu))
+            {
+                // CPU（高速）の準備が済んで使えるようになった＝「はじめに、動かすための一式の取得が要ります」と
+                // 〔準備して切り替える〕のままの行を引き直す（板は数え直さない＝行の中身は置き場を見て決まる）。
+                _ = RefreshGpuPickerAsync(refresh: false);
             }
             else if (state == Services.Control.ControlContract.StateReady
                      && _lastControlState != state
@@ -401,7 +540,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 設定の〔切り替える〕。返りは画面に出す 1 行。
+    /// 「使う GPU」の〔切り替える〕。返りは画面に出す 1 行。
     /// <para>
     /// 動かすための一式がもう在る板＝制御の口と同じ切り替え（止めてから起こす）。
     /// まだ無い板＝設定をその板に書き換え、いまの読み上げを止めて、はじめの準備（取得）を開く。
@@ -557,6 +696,9 @@ public partial class MainWindow : Window
     private async System.Threading.Tasks.Task<string?> StopAndAcquireAsync(
         string name, string variant, string? driverVersion, Action<LauncherSettings> apply)
     {
+        // 止めた後の「何も無い」姿を見せない＝この後すぐ準備の窓が開く。
+        _model.AnnounceWizard();
+
         // いまの読み上げを止める（画面から止めた扱い＝取得が済めば、はじめの準備が起こす）。
         await _model.StopServerAsync().ConfigureAwait(true);
 
@@ -629,6 +771,12 @@ public partial class MainWindow : Window
     {
         ArgumentNullException.ThrowIfNull(e);
 
+        // 後ろに控えたまま閉じるよう頼まれた回に、確かめの箱を隠れた所へ出さない。
+        if (!_closingForUpdate && _model.Status.HostBusy)
+        {
+            ComeForward();
+        }
+
         // 確かめは**片づけより先**（片づけたあとで取り消すと、窓は生きているのに標本が届かない）。
         if (!_closingForUpdate
             && _model.Status.HostBusy
@@ -646,6 +794,9 @@ public partial class MainWindow : Window
 
         _player.Stop();
 
+        // 発話テストの 2 欄を残す。書くのは別の糸＝書き終わりは App.OnExit が上限つきで待つ。
+        App.PendingSettingsSave = _model.Try.SaveCaptionsAsync();
+
         // 制御の口を先に閉じる＝終わりかけのアプリが新しい頼み事を受けない。
         _control?.Dispose();
         _control = null;
@@ -660,6 +811,7 @@ public partial class MainWindow : Window
         _model.Status.PropertyChanged -= OnStatusPropertyChanged;
         _model.WizardRequested -= OnWizardRequested;
         _model.Settings.Applied -= OnSettingsApplied;
+        _model.Preparation.AttentionChanged -= OnAttentionChanged;
         _player.Dispose();
         _updater.Dispose();
         base.OnClosing(e);
@@ -668,6 +820,10 @@ public partial class MainWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
+
+        // ここから先に立った用件で前へ出る。もう立っている用件（同意待ち など）も、ここで 1 度見る。
+        _model.Preparation.AttentionChanged += OnAttentionChanged;
+        ComeForwardIfNeeded();
 
         // 初回取得を通していなければ、まずウィザードを出す（設計書 §6）。
         if (_model.NeedsFirstRun && !_firstRunShown)
@@ -741,12 +897,54 @@ public partial class MainWindow : Window
             firstRun.Preselect(preselect, driverVersion);
         }
 
-        var wizard = new FirstRunWizard(firstRun) { Owner = this };
-        wizard.ShowDialog();
+        try
+        {
+            var wizard = new FirstRunWizard(firstRun) { Owner = this, BeforeAsking = ComeForward };
+            WatchActivation(wizard);
+            _wizard = wizard;
+            if (_quiet.OpensBehind(_model.Preparation.Snapshot()))
+            {
+                // 主窓の時と同じ＝後ろへ出す。ShowDialog は閉じるまで返らないので、出た直後の 1 手として積んでおく。
+                wizard.ShowActivated = false;
+
+                // 主窓と同じ＝描かれる前に並びを決めておく（下の 1 手は、出た後の念押し）。
+                _ = new System.Windows.Interop.WindowInteropHelper(wizard).EnsureHandle();
+                ForegroundWindows.SendBehind(this);
+                ForegroundWindows.SendBehind(wizard);
+                _ = Dispatcher.BeginInvoke(
+                    () =>
+                    {
+                        // 出している間に用件が立って、もう前へ出た回は戻さない。
+                        if (_quiet.OpensBehind(_model.Preparation.Snapshot()))
+                        {
+                            ForegroundWindows.SendBehind(this);
+                            ForegroundWindows.SendBehind(wizard);
+                        }
+                    },
+                    System.Windows.Threading.DispatcherPriority.Send);
+            }
+            else
+            {
+                _quiet.BeginOwnActivation();
+                EndOwnActivationSoon();
+            }
+
+            wizard.ShowDialog();
+        }
+        catch
+        {
+            _model.WizardClosed(firstRun); // 窓を出せなかった＝利用者待ちのまま残さない
+            throw;
+        }
+        finally
+        {
+            _wizard = null;
+        }
 
         // ウィザードで変種・場所が変わりうる＝状態帯と話者を引き直す
         // （GPU メモリ欄の可否は状態帯の束縛が拾う＝low 6 の ⑸）。
         _model.ReapplySettings();
+        _model.WizardClosed(firstRun);
         _model.Voices.Reload();
     }
 
@@ -839,6 +1037,10 @@ public partial class MainWindow : Window
                 OpenSettingsAdvanced();
                 break;
 
+            case BandActionKind.PickGpu:
+                FocusGpuPicker();
+                break;
+
             case BandActionKind.OpenLog:
                 OpenLog();
                 break;
@@ -879,6 +1081,22 @@ public partial class MainWindow : Window
         DetailOverlay.Visibility = Visibility.Collapsed;
         MainTabs.SelectedItem = SettingsTab;
         SettingsPage.OpenAdvanced();
+    }
+
+    /// <summary>
+    /// 帯の「使う GPU」の一覧を開く（v2.2.1 で設定のタブから主窓へ移った）。
+    /// 板が 1 枚だけで一覧を出していない回は、選び直せる所が 設定 › 詳細 にしか無いので、そちらへ連れて行く。
+    /// </summary>
+    private void FocusGpuPicker()
+    {
+        if (!GpuPickerCombo.IsVisible || !GpuPickerCombo.IsEnabled)
+        {
+            OpenSettingsAdvanced();
+            return;
+        }
+
+        GpuPickerCombo.Focus();
+        GpuPickerCombo.IsDropDownOpen = true;
     }
 
     /// <summary>
@@ -1111,6 +1329,7 @@ public partial class MainWindow : Window
     private void OnStatusSampled(object? sender, StatusResponse e)
     {
         var osGpuMemory = AppServices.Server.LatestOsGpuMemory;
-        Dispatcher.BeginInvoke(() => _model.ApplyStatusSample(e, osGpuMemory));
+        var mainMemory = AppServices.Server.LatestMainMemory;
+        Dispatcher.BeginInvoke(() => _model.ApplyStatusSample(e, osGpuMemory, mainMemory));
     }
 }

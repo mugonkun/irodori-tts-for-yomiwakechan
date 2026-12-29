@@ -12,7 +12,7 @@ using Xunit;
 namespace IrodoriTtsYwk.Launcher.Tests;
 
 /// <summary>
-/// 設定の「使う GPU」と、はじめに選んでおく GPU の決まり（両対応版・司令官の裁定 2026-12-24）。
+/// 主窓の「使う GPU」と、はじめに選んでおく GPU の決まり（両対応版・司令官の裁定 2026-12-24）。
 /// </summary>
 public sealed class GpuPickerTests
 {
@@ -278,7 +278,7 @@ public sealed class GpuPickerTests
         Assert.False(FirstRunViewModel.OffersBothFamilies(["rocm-gfx1151", "cpu"]));
     }
 
-    // ---- 設定の「使う GPU」 ----------------------------------------------------
+    // ---- 主窓の「使う GPU」 ----------------------------------------------------
 
     [Fact]
     public void 一行の字は名前とメモリと添え書き()
@@ -875,7 +875,7 @@ public sealed class GpuPickerTests
     }
 
     [Fact]
-    public void 選んである板が居ない回の帯は_板の名前で言い_設定を開く()
+    public void 選んである板が居ない回の帯は_板の名前で言い_使うGPUの一覧を開く()
     {
         var line = BandText.For(
             ServerState.Failed,
@@ -886,6 +886,6 @@ public sealed class GpuPickerTests
         Assert.DoesNotContain("CUDA", line.Headline + line.Reason, StringComparison.Ordinal);
         Assert.DoesNotContain("ROCm", line.Headline + line.Reason, StringComparison.Ordinal);
         Assert.Equal(BandText.GpuReselectButton, line.ActionLabel);
-        Assert.Equal(BandActionKind.OpenSettings, line.Action);
+        Assert.Equal(BandActionKind.PickGpu, line.Action);
     }
 }

@@ -136,7 +136,8 @@ public sealed class SleepWakeScreenTests
         var line = BandText.For(ServerState.Ready, null, new BandContext(AudioBroken: true));
         Assert.Equal(BandSeverity.Bad, line.Severity);
         Assert.Equal(BandText.AudioBrokenHeadline, line.Headline);
-        Assert.Equal(BandActionKind.OpenSettings, line.Action);
+        Assert.Equal(BandActionKind.PickGpu, line.Action);
+        Assert.Equal(BandText.GpuReselectButton, line.ActionLabel);
         Assert.Contains("使う GPU", line.Reason, System.StringComparison.Ordinal);
 
         // 載っていない間は、その状態の字が勝つ。
