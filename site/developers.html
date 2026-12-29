@@ -416,6 +416,38 @@ Content-Type: application/json
   <p>細かい決まり（応答の形・エラーの一覧・待ち時間の目安）は
     <a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/docs/contract.md">API の仕様書</a>の ⑽ にあります。</p>
 
+  <h3 id="preparation">はじめの準備の進み（v2.2.1 から）</h3>
+  <p>はじめて使うときは、数 GB のダウンロードと、声の読み込みがあります。<code>GET /ywk/control</code> の <code>preparation</code> を読むと、
+    <strong>いま何をしているか・どこまで進んだか・人の操作を待っているか</strong>が分かります。この欄が無ければ、v2.2.0 以前です。</p>
+<pre><code>"preparation": {
+  "active": true, "stage": "downloading_model", "label": "声のデータをダウンロードしています",
+  "started_at": "2026-12-24T09:00:00Z", "stage_since": "2026-12-24T09:00:40Z", "overall": 0.569,
+  "download": {"label": "声のデータ", "done_bytes": 1100000000, "total_bytes": 1759757216,
+               "bytes_per_second": 11000000, "eta_seconds": 60},
+  "items": null, "progress_seq": 111, "last_progress_at": "2026-12-24T09:02:21Z",
+  "stall_after_seconds": 90, "failure": null, "needs_user": null}</code></pre>
+  <p>人の操作を待っているときと、失敗して止まったときは、こうなります（<code>message</code> は、いまの版の実際の文です）。</p>
+<pre><code>"needs_user": {"kind": "consent", "message": "irodori-TTS の画面で、お知らせに同意して〔次へ〕を押してください。", "action_label": "次へ"}
+
+"failure": {"code": "model_download_failed", "message": "irodori-TTS の声のデータをダウンロードできませんでした。", "retryable": true},
+"needs_user": {"kind": "retry", "message": "irodori-TTS の画面で、〔もう一度〕を押してください。", "action_label": "もう一度"}</code></pre>
+  <ul>
+    <li><code>stage</code> は <code>idle</code>・<code>waiting_user</code>・<code>downloading_runtime</code>・<code>installing</code>・<code>downloading_model</code>・<code>checking_files</code>・<code>starting_server</code>・<code>loading_model</code>・<code>preparing_voices</code>・<code>ready</code>・<code>failed</code>・<code>cancelled</code> のどれかです。知らない値は「進行中」と読んでください。</li>
+    <li><strong><code>needs_user</code> があるときは、人がこのアプリの画面で操作するまで進みません。</strong><code>message</code>（何をすればよいか）と <code>action_label</code>（押すボタンの名前）を見せて、待ち時間は数えないでください。お知らせへの同意を、外から代わりに済ませることはできません。同意済みで、足りないのが声のデータだけのときは、押さなくても始まります（始まるまでの短い間だけ <code>confirm_start</code> が見えます）。</li>
+    <li><code>failure</code> があるときは止まっています。</li>
+    <li><code>message</code> は、どちらも「irodori-TTS …」で始まる 1 行の文で、自分のアプリの画面にそのまま出せます。文は後の版で変わることがあるので、判定には <code>kind</code> と <code>code</code> を使ってください。</li>
+    <li><strong>全体の秒数で打ち切らないでください。</strong><code>last_progress_at</code> から <code>stall_after_seconds</code> 秒を過ぎても動かないときに、はじめて「止まっているかもしれない」と見ます。<code>progress_seq</code> は、本当に進んだときだけ変わります。</li>
+    <li>読み上げてよいかどうかは、これまでどおり <code>GET /ywk/status</code>（<code>18088</code>）の <code>runtime.loaded</code> で決めてください。</li>
+    <li>準備の間の <code>POST /ywk/sleep</code>・<code>/ywk/wake</code>・<code>/ywk/gpu/select</code> は 409（<code>ywk_preparing</code>）です。断るのは、準備の画面が開いている間と、準備が進んでいる間だけです（準備が失敗しても、画面を閉じたあとは、これまでどおり答えます）。</li>
+  </ul>
+
+  <h3 id="retry">休止・切り替えで断られた読み上げを、送り直すとき（v2.2.1 から）</h3>
+  <p>休止や GPU の切り替えのために断った 503 には、<code>Retry-After: 5</code> と <code>X-Ywk-Quiesced: 1</code> が付きます（混み合っているときなどの、ほかの 503 には付きません）。
+    そのあと読み上げの口はいったん閉じるので、つながらないこともあります。どちらのときも <code>GET /ywk/control</code> を読み、
+    <code>state</code> が <code>switching</code>・<code>suspending</code>・<code>loading</code> の間は文を取っておいて、<code>GET /ywk/status</code> の
+    <code>runtime.loaded</code> が <code>true</code> で <code>requests.quiesced</code> が <code>true</code> でなくなったら送り直してください。
+    <code>sleeping</code>・<code>stopped</code>・<code>failed</code> になったら、待っても戻りません。</p>
+
   <h3 id="gpu-pressure">グラフィックスのメモリの取り合いで遅くなったとき（v2.1.4 から）</h3>
   <p>ゲームや配信ソフトがグラフィックスのメモリをほとんど使い切ると、読み上げは失敗せずに、とても遅くなります（手元の GeForce RTX 3090 でわざと埋めたとき、0.8 秒の短い文が 3〜12 秒）。このアプリは、その読み上げを数えて、次の 3 か所で知らせます。</p>
   <ul>
