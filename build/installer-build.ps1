@@ -166,7 +166,9 @@ $ExpectedAppFiles = 122
 # ywk_cpu_backend.py grew (headers on the quiesced 503, the zero-sample guard). Ledgers and notices unchanged.
 # v2.2.1, third measurement (2026-12-30, decisions.md 175-2): 6,396,879 -> 6,399,875 B. ywk_params.py grew by 2,996 B
 # (end-user descriptions on the exposed rows, the developer text moved to note). Ledgers and notices unchanged.
-$ExpectedAppBytes = @([int64]6399875)
+# v2.2.1, fourth measurement (2026-12-30, decisions.md 176): 6,399,875 -> 6,416,878 B. ywk_cpu_backend.py (+14,625 B, the fixed
+# caption voice) and ywk_server.py (+2,378 B, model.sound_key / model.render). Ledgers and notices unchanged.
+$ExpectedAppBytes = @([int64]6416878)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --
