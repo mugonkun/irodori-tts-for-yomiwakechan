@@ -687,6 +687,32 @@ public sealed class CpuFastTests : IDisposable
     }
 
     [Fact]
+    public async System.Threading.Tasks.Task 準備が済んだCPU高速の行は_引き直すまで取得が要るのまま_引き直すと直る()
+    {
+        // 読み分けちゃん2 に起こされて、押さずに最後まで通った回＝窓が開いた時の行は「取得が要ります」。
+        var ready = false;
+        var vm = new GpuPickerViewModel();
+        vm.Attach(
+            (_, _) => System.Threading.Tasks.Task.FromResult<IReadOnlyList<GpuEntry>>([]),
+            _ => System.Threading.Tasks.Task.FromResult<string?>(null),
+            () => new CpuFastPick(NeedsAcquisition: !ready, Selected: true));
+        await vm.RefreshAsync();
+        Assert.Contains(vm.Rows, static r => r is { RunsOnCpuFast: true, NeedsAcquisition: true });
+        Assert.False(vm.CpuFastRowIsStale(runsOnCpu: false)); // GPU で動いている回は、まだ取得していないだけ
+
+        // 準備が済んで CPU（高速）で動き出した＝行は古い。
+        ready = true;
+        Assert.True(vm.CpuFastRowIsStale(runsOnCpu: true));
+
+        await vm.RefreshAsync();
+        Assert.False(vm.CpuFastRowIsStale(runsOnCpu: true));
+        var row = Assert.Single(vm.Rows);
+        Assert.False(row.NeedsAcquisition);
+        Assert.DoesNotContain(UiStrings.GpuPickerNeedsAcquisitionSuffix, row.Label, StringComparison.Ordinal);
+        Assert.Equal(UiStrings.GpuPickerSwitchButton, vm.SwitchText);
+    }
+
+    [Fact]
     public async System.Threading.Tasks.Task 板が1枚でもCPUの回は切り替える欄を出す()
     {
         IReadOnlyList<GpuEntry> boards = [Board("nvidia", "cu130")];

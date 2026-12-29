@@ -398,6 +398,14 @@ public partial class MainWindow : Window
             }
             else if (state == Services.Control.ControlContract.StateReady
                      && _lastControlState != state
+                     && _model.GpuPicker.CpuFastRowIsStale(_model.Status.RunsOnCpu))
+            {
+                // CPU（高速）の準備が済んで使えるようになった＝「はじめに、動かすための一式の取得が要ります」と
+                // 〔準備して切り替える〕のままの行を引き直す（板は数え直さない＝行の中身は置き場を見て決まる）。
+                _ = RefreshGpuPickerAsync(refresh: false);
+            }
+            else if (state == Services.Control.ControlContract.StateReady
+                     && _lastControlState != state
                      && !_model.Status.RunsOnCpu
                      && !_model.GpuPicker.Rows.Any(static r => r.Entry is { Current: true }))
             {

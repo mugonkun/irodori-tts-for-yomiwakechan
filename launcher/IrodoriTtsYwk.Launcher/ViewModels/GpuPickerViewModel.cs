@@ -350,6 +350,13 @@ public sealed class GpuPickerViewModel : ObservableObject
             : label + "　— " + (entry.Reason ?? UiStrings.GpuPickerUnusable);
     }
 
+    /// <summary>
+    /// CPU（高速）で動いているのに、その行がまだ「取得が要ります」のまま＝準備が済む前に作った行
+    /// （読み分けちゃん2 に起こされて、押さずに最後まで通った回。本体の席の実機の通し・2026-12-30）。
+    /// </summary>
+    public bool CpuFastRowIsStale(bool runsOnCpu) =>
+        runsOnCpu && Rows.Any(static r => r is { RunsOnCpuFast: true, NeedsAcquisition: true });
+
     /// <summary>一覧を読み直す（<paramref name="refresh"/>＝板を数え直す）。</summary>
     public async Task RefreshAsync(bool refresh = false)
     {
