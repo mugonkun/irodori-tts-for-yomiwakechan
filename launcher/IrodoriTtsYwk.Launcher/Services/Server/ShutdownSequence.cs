@@ -36,6 +36,25 @@ public static class ShutdownSequence
     /// <summary>終了時にサーバの後始末を待つ上限。</summary>
     public static readonly TimeSpan DefaultStopTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>終了時に、設定の書き終わりを待つ上限（ふだんは一瞬＝書けない円盤のために終われない、を作らない）。</summary>
+    public static readonly TimeSpan SettingsSaveTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// 閉じぎわに始めた設定の保存を上限つきで待つ。<b>投げない</b>＝落ちた保存で終了の残りを止めない。
+    /// </summary>
+    /// <returns>期限までに書き終えたか（頼まれていなければ真）。</returns>
+    public static bool WaitForSettingsSave(Task? saving, TimeSpan timeout)
+    {
+        try
+        {
+            return saving is null || saving.Wait(timeout);
+        }
+        catch (AggregateException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// 2 個目の起動が単一起動の錠を待つ上限（後始末の上限＋余裕）。
     /// </summary>

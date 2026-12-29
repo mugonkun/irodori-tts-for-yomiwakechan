@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace IrodoriTtsYwk.Launcher.Contracts;
@@ -348,6 +349,40 @@ public sealed class LauncherSettings
     [JsonPropertyName("lastTestNumSteps")]
     public int LastTestNumSteps { get; set; } = 40;
 
+    /// <summary>
+    /// 発話テストの「人物像」に残してあった文（司令官の指示 2026-12-29）。
+    /// <b>null＝まだ 1 度も保存していない</b>（画面は初期の文を出す）・<b>空文字＝空にして保存した</b>（空のまま戻す）。
+    /// このアプリの発話テストだけの覚えで、読み上げ側にも読み分けちゃん2 にも渡らない。
+    /// </summary>
+    [JsonPropertyName("lastTestVoiceCaption")]
+    [JsonConverter(typeof(LenientStringConverter))]
+    public string? LastTestVoiceCaption { get; set; }
+
+    /// <summary>発話テストの「演技指示」に残してあった文（null と空文字の意味は <see cref="LastTestVoiceCaption"/> と同じ）。</summary>
+    [JsonPropertyName("lastTestInstructions")]
+    [JsonConverter(typeof(LenientStringConverter))]
+    public string? LastTestInstructions { get; set; }
+
+    /// <summary>発話テストの 2 欄を檔に残すときの上限（送るときの上限と同じ値）。</summary>
+    public const int MaxTestCaptionLength = ViewModels.SpeechRequestBuilder.MaxCaptionLength;
+
+    /// <summary>
+    /// 長すぎる文を上限で切る（<b>純関数</b>・null は null のまま）。
+    /// 絵文字などの 2 つ組の真ん中では切らない＝壊れた字を檔に残さない。
+    /// </summary>
+    public static string? CutTestCaption(string? text)
+    {
+        if (text is null || text.Length <= MaxTestCaptionLength)
+        {
+            return text;
+        }
+
+        var end = char.IsHighSurrogate(text[MaxTestCaptionLength - 1])
+            ? MaxTestCaptionLength - 1
+            : MaxTestCaptionLength;
+        return text[..end];
+    }
+
     /// <summary>既定ポート（裁定 2）。本体の接続先と同じ値でなければならない。</summary>
     public const int DefaultPort = 18088;
 
@@ -382,6 +417,9 @@ public sealed class LauncherSettings
     public LauncherSettings Clone() => new()
     {
         Schema = Schema,
+        // 是正（2026-12-29）＝この欄が写しから抜けていて、設定の下書きがいつも既定（入）で始まり、
+        // 保存してあった「切」が次の〔適用〕で「入」に戻っていた。
+        DifferentialUpdate = DifferentialUpdate,
         GpuUuid = GpuUuid,
         GpuName = GpuName,
         Variant = Variant,
@@ -412,5 +450,39 @@ public sealed class LauncherSettings
         ShowMemoryPanel = ShowMemoryPanel,
         LastTestVoice = LastTestVoice,
         LastTestNumSteps = LastTestNumSteps,
+        LastTestVoiceCaption = LastTestVoiceCaption,
+        LastTestInstructions = LastTestInstructions,
     };
+}
+
+/// <summary>
+/// 文字列でない値を <c>null</c>（＝保存していない）と読む。手で書き換えた 1 欄のために
+/// <c>settings.json</c> の全部が既定値へ落ちる、を作らない。
+/// </summary>
+public sealed class LenientStringConverter : JsonConverter<string>
+{
+    public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            reader.Skip();
+            return null;
+        }
+
+        try
+        {
+            return reader.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            // 片割れだけの \uD83D など、文字列に戻せない綴り
+            return null;
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.WriteStringValue(value);
+    }
 }

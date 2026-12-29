@@ -1012,7 +1012,8 @@ public sealed class SettingsViewModel : ObservableObject
     /// ⑴ 次の起動でウィザードがまた開く ⑵ 通知同意を撃ち直させる ⑶ 焼き印が消えて
     /// 裁定 90 の掃除と「実行系を組み直す」の検知が両方死ぬ、という壊れ方をした（実射で再現）。
     /// <b>設定頁はこれらの欄を 1 つも編集しないので、写しに載せる理由が無い</b>。
-    /// 「試し撃ちの記憶」（<c>lastTestVoice</c>／<c>lastTestNumSteps</c>＝<c>TryViewModel</c> が書く）と
+    /// 「試し撃ちの記憶」（<c>lastTestVoice</c>／<c>lastTestNumSteps</c>／<c>lastTestVoiceCaption</c>／
+    /// <c>lastTestInstructions</c>＝<c>TryViewModel</c> が書く）と
     /// 話者の並びも同じ理由で外す。
     /// </para>
     /// </summary>
@@ -1051,6 +1052,6 @@ public sealed class SettingsViewModel : ObservableObject
 
         // **ここから下は写さない**（上の註）＝ウィザード（firstRunCompleted・
         // acceptedNoticesSha256・runtimeLedgers・installedAppVersions）・話者一覧（voiceOrder）・
-        // 試し撃ち（lastTestVoice・lastTestNumSteps）が持ち主の欄である。
+        // 試し撃ち（lastTestVoice・lastTestNumSteps・lastTestVoiceCaption・lastTestInstructions）が持ち主の欄である。
     }
 }

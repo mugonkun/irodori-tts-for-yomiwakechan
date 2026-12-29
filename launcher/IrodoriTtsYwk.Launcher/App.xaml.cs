@@ -120,6 +120,9 @@ public partial class App : Application
     /// </summary>
     public static string? PendingSetupPath { get; set; }
 
+    /// <summary>主窓が閉じぎわに始めた設定の保存（<see cref="OnExit"/> が書き終わりを上限つきで待つ）。null＝無い。</summary>
+    public static System.Threading.Tasks.Task? PendingSettingsSave { get; set; }
+
     protected override void OnExit(ExitEventArgs e)
     {
         _shuttingDown = true;
@@ -139,6 +142,9 @@ public partial class App : Application
         ShutdownSequence.StopServerTree(AppServices.Server, ShutdownSequence.DefaultStopTimeout);
 
         AppServices.Wrapper?.Dispose();
+
+        // 錠を返すより前に待つ＝次に起きた個体が、書きかけの前の設定を読まない。
+        ShutdownSequence.WaitForSettingsSave(PendingSettingsSave, ShutdownSequence.SettingsSaveTimeout);
 
         _singleInstance?.ReleaseMutex();
         _singleInstance?.Dispose();

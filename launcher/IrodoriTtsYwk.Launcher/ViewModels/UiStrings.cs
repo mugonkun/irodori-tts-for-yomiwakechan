@@ -405,6 +405,12 @@ public static class UiStrings
     /// <summary>どう話すか（<c>irodori.instructions</c>）。</summary>
     public const string TryInstructionsLabel = "演技指示（任意・例：明るく／ゆっくりと）";
 
+    /// <summary>人物像の欄に、まだ何も保存していない回に入れておく文（司令官の指示 2026-12-29 の逐語）。</summary>
+    public const string TryVoiceCaptionDefault = "若い女性";
+
+    /// <summary>演技指示の欄に、まだ何も保存していない回に入れておく文（同上）。</summary>
+    public const string TryInstructionsDefault = "ハキハキしゃべる";
+
     /// <summary>人物像を送ったのに使われなかった回の 1 行（応答ヘッダ <c>X-Ywk-Ignored</c> に名が在る回だけ）。</summary>
     public const string TryVoiceCaptionIgnored =
         "「人物像」は使われませんでした（いまの動かし方では、音声ファイルから作った声には効きません）。";

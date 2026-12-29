@@ -147,7 +147,11 @@ public sealed class MainViewModel : ObservableObject
             Log = line => Status.AppendLog(line),
         };
 
-        Try = new TryViewModel(static () => AppServices.Wrapper, player, settings);
+        Try = new TryViewModel(static () => AppServices.Wrapper, player, settings, store)
+        {
+            // 別の糸から来る＝画面（Status）を通さず、檔へ直に落とす。
+            Log = LogFile.Append,
+        };
 
         // 辞書（decisions.md 166）＝<データ樹>\dictionary.json の唯一の書き手。読み手は wrapper。
         Dictionary = new DictionaryViewModel(

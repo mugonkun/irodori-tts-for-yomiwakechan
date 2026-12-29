@@ -973,3 +973,22 @@ dotnet test launcher -c Debug --nologo    # 1029 合格・1 skip・1 失敗（�
 **設計と manifest の型と公開の順序は `docs/design/app-update.md` が正本**である（写しをここに作らない）。
 置き場＝`Services/Update/`（`AppUpdateService`・`AppDistributionContract`）・画面＝`ViewModels/AboutViewModel.cs`
 ＋`Views/AboutView.xaml`・配線は `Views/MainWindow.xaml.cs` の 1 箇所・文言は `ViewModels/UiStrings.cs`。
+
+## 18. 発話テストの 2 欄を覚える（2026-12-29・司令官の指示・v2.2.1）
+
+`settings.json` に 2 欄足した（契約 ⑻＝**schema は 1 のまま**）。
+
+```json
+{ "lastTestVoiceCaption": "若い女性", "lastTestInstructions": "ハキハキしゃべる" }
+```
+
+- **無い・`null`**＝まだ保存していない＝画面は初期の文（上の 2 つ・`UiStrings.TryVoiceCaptionDefault`／
+  `TryInstructionsDefault`）を出す。**`""`**＝空にして保存した＝次の起動も空のまま。
+- 書くのは ⑴〔しゃべらせる〕を押した ⑵ 発話テストのタブから離れた ⑶ 窓を閉じた、の 3 つで、
+  **文が変わった回だけ**（`TryViewModel.SaveCaptionsAsync`）。檔は別の糸で書く（`ISettingsStore.SaveAsync`）。
+  書けなくても読み上げと終了は止めない（理由は記録の檔へ）。終了は書き終わりを最長 2 秒待つ。
+- 2048 字を超えた文は切って残す。文字列でない値は「保存していない」と読む（ほかの欄は生きる）。
+- 設定の〔適用〕はこの 2 欄に触らない（`SettingsViewModel.CopyInto`）。
+- このアプリの発話テストだけの覚えである＝読み上げ側にも読み分けちゃん2 にも渡らない。
+- **前の版に戻すと**、前の版は 2 欄を読み飛ばして普通に動くが、**次に設定を保存した時に 2 欄は檔から消える**
+  （知らない欄を持ち越さない）。また上げると初期の文に戻る。

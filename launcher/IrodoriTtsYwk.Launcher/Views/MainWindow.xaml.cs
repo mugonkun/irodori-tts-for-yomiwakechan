@@ -647,6 +647,9 @@ public partial class MainWindow : Window
 
         _player.Stop();
 
+        // 発話テストの 2 欄を残す。書くのは別の糸＝書き終わりは App.OnExit が上限つきで待つ。
+        App.PendingSettingsSave = _model.Try.SaveCaptionsAsync();
+
         // 制御の口を先に閉じる＝終わりかけのアプリが新しい頼み事を受けない。
         _control?.Dispose();
         _control = null;

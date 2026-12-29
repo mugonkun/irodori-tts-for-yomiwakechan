@@ -401,6 +401,9 @@ public sealed class Decision126WizardCorrectionTests : IDisposable
         public LauncherSettings Load() => new();
 
         public void Save(LauncherSettings settings) => throw new IOException("settings.json を書けません");
+
+        public Task SaveAsync(LauncherSettings settings) =>
+            Task.FromException(new IOException("settings.json を書けません"));
     }
 }
 

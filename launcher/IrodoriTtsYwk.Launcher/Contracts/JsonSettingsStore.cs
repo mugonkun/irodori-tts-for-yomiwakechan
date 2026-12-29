@@ -3,6 +3,8 @@ using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Unicode;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace IrodoriTtsYwk.Launcher.Contracts;
 
@@ -20,6 +22,13 @@ public interface ISettingsStore
 
     /// <summary>原子的に書く（<c>.tmp</c> へ書いてから差し替え）。</summary>
     void Save(LauncherSettings settings);
+
+    /// <summary>
+    /// <see cref="Save"/> と同じ檔を、<b>呼び手の糸を檔で待たせずに</b>書く。中身は呼んだ瞬間の値で固める
+    /// （書いている間に呼び手が設定を動かしてよい）。後から呼ばれた保存が先に済んでいたら、古い中身では上書きしない。
+    /// 書けなければ返した Task が失敗する。
+    /// </summary>
+    Task SaveAsync(LauncherSettings settings);
 
     /// <summary>直前の <see cref="Load"/> が既定値に落ちた理由（正常なら null）。</summary>
     string? LastLoadError { get; }
@@ -46,6 +55,12 @@ public sealed class JsonSettingsStore : ISettingsStore
     };
 
     private readonly object _gate = new();
+
+    /// <summary>保存を頼まれた順の番号（最後に配った分）。</summary>
+    private long _lastTicket;
+
+    /// <summary>檔に載っている中身の番号（<see cref="_gate"/> の中でだけ触る）。</summary>
+    private long _writtenTicket;
 
     public JsonSettingsStore(string path)
     {
@@ -106,8 +121,28 @@ public sealed class JsonSettingsStore : ISettingsStore
     public void Save(LauncherSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        var ticket = Interlocked.Increment(ref _lastTicket);
+        Write(JsonSerializer.Serialize(Sanitize(settings), JsonOptions), ticket);
+    }
+
+    public Task SaveAsync(LauncherSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var ticket = Interlocked.Increment(ref _lastTicket);
+        var json = JsonSerializer.Serialize(Sanitize(settings), JsonOptions);
+        return Task.Run(() => Write(json, ticket));
+    }
+
+    private void Write(string json, long ticket)
+    {
         lock (_gate)
         {
+            // 後から頼まれた保存がもう済んでいる＝こちらの中身は古い。
+            if (ticket < _writtenTicket)
+            {
+                return;
+            }
+
             var dir = System.IO.Path.GetDirectoryName(Path);
             if (!string.IsNullOrEmpty(dir))
             {
@@ -117,9 +152,9 @@ public sealed class JsonSettingsStore : ISettingsStore
             // 原子的な着地＝別檔に全部書き切ってから 1 手で差し替える（途中で落ちても
             // 元の settings.json は無傷）。取得台帳の .part→Rename と同じ作法。
             var temp = Path + ".tmp";
-            var json = JsonSerializer.Serialize(Sanitize(settings), JsonOptions);
             File.WriteAllText(temp, json);
             File.Move(temp, Path, overwrite: true);
+            _writtenTicket = ticket;
         }
     }
 
@@ -180,6 +215,10 @@ public sealed class JsonSettingsStore : ISettingsStore
         {
             settings.LastTestNumSteps = 40;
         }
+
+        // 発話テストの 2 欄＝長すぎる文は上限で切る（null＝未保存と、空＝空で保存した、は区別したまま通す）。
+        settings.LastTestVoiceCaption = LauncherSettings.CutTestCaption(settings.LastTestVoiceCaption);
+        settings.LastTestInstructions = LauncherSettings.CutTestCaption(settings.LastTestInstructions);
 
         settings.WarmupStages ??= [];
         settings.WarmupVoices ??= [];
