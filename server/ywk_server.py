@@ -403,6 +403,36 @@ def variant_is_rocm(variant: str | None = None) -> bool:
     return name.strip().lower().startswith("rocm")
 
 
+def current_model_family() -> str:
+    """``"v4"`` / ``"v5"`` for the configured variant (``ywk_params.model_family``).
+
+    Usable from the first line of start-up on: ``ywk_params`` imports neither
+    torch nor the upstream.
+    """
+    from ywk_params import model_family  # noqa: PLC0415
+
+    return model_family(current_variant())
+
+
+def _torch_or_none() -> Any:
+    """``torch``, or ``None`` where this process has no use for it.
+
+    The v5 family runs in a child process and its runtime ships without torch.
+    The family is asked *first*, on purpose: a stand-in ``torch`` may sit in
+    ``sys.modules`` there so that the upstream package imports, and a stand-in
+    must never be reported as the real thing.
+    """
+    from ywk_params import FAMILY_V5  # noqa: PLC0415
+
+    if current_model_family() == FAMILY_V5:
+        return None
+    try:
+        import torch  # noqa: PLC0415
+    except ImportError:
+        return None
+    return torch
+
+
 def apply_variant_defaults() -> dict[str, str]:
     """The Radeon variant's two rules.  Runs **before** the upstream import.
 
@@ -744,8 +774,38 @@ def apply_allocator_defaults(effective: dict[str, str]) -> dict[str, Any]:
 
 apply_env_defaults()
 VARIANT_ENV = apply_variant_defaults()
-EFFECTIVE_DEVICES = resolve_devices_and_precision()
-ALLOCATOR_FLAGS = apply_allocator_defaults(EFFECTIVE_DEVICES)
+
+
+def install_cpu_backend() -> Any:
+    """The v5 family runs in a child process and without torch (docs/design/cpu-fast.md §2).
+
+    Chosen here and nowhere later: everything below this line imports torch,
+    the upstream package included.  A missing executable or model file ends in
+    exit code 2 and one line, like a bad device setting.  Returns ``None`` for
+    every other variant.
+    """
+    from ywk_params import FAMILY_V5 as _FAMILY_V5  # noqa: PLC0415
+
+    if current_model_family() != _FAMILY_V5:
+        return None
+    import ywk_cpu_backend  # noqa: PLC0415
+
+    try:
+        backend = ywk_cpu_backend.install(os.environ)
+    except ywk_cpu_backend.ConfigError as exc:
+        _die(str(exc))
+    # Not ``setdefault``: "auto" is already in there, and only one answer is true.
+    os.environ.update(backend.environment())
+    return backend
+
+
+CPU_BACKEND = install_cpu_backend()
+if CPU_BACKEND is None:
+    EFFECTIVE_DEVICES = resolve_devices_and_precision()
+    ALLOCATOR_FLAGS = apply_allocator_defaults(EFFECTIVE_DEVICES)
+else:
+    EFFECTIVE_DEVICES = {"model": "cpu", "codec": "cpu"}
+    ALLOCATOR_FLAGS = {}
 
 # --------------------------------------------------------------------------
 # 2. upstream import (settings freeze here)
@@ -771,19 +831,26 @@ from irodori_tts.text_normalization import normalize_text as _upstream_normalize
 
 import ywk_dictionary  # noqa: E402
 import ywk_emoji  # noqa: E402
+import ywk_emoji_tags  # noqa: E402
 import ywk_gpu_pressure  # noqa: E402
 import ywk_params  # noqa: E402
 from ywk_params import (  # noqa: E402
+    CAPTION_PAIR,
     DEFAULT_VOICE_ID,
     EMPTY_STRING_MEANS_UNSET,
     EXPLICIT_NULL_WINS,
+    FAMILY_V5,
     IRODORI_KEYS,
     LITERAL_NESTED_ONLY,
     NO_REF_VOICE_IDS,
     REFERENCE_KEYS,
     RESPONSE_FORMATS,
     TOP_LEVEL_KEYS,
+    UNSUPPORTED_ON_V5,
 )
+
+if CPU_BACKEND is not None:
+    CPU_BACKEND.bind_upstream(upstream)
 
 app = upstream.app
 settings = upstream.settings
@@ -947,6 +1014,8 @@ _UPSTREAM_CODES: tuple[tuple[str, str], ...] = (
     ("Unsupported model", "ywk_unknown_model"),
     ("input must contain", "ywk_empty_input"),
     ("voice_id must contain only", "ywk_invalid_voice_id"),
+    # Ours, from ``ywk_cpu_backend``: a speaker that has only a v4 latent.
+    ("is not supported by the running model", "ywk_unsupported_on_model"),
 )
 
 #: status code -> fallback ``code`` when the message says nothing we know.
@@ -1212,7 +1281,8 @@ def normalize_speech_body(body: Any) -> Any:
     ⑶ **The ``""`` defaults.**  ``/params`` reports ``caption`` and ``seed`` with
     ``default: ""`` (design §4-2 ⑵ forbids a ``null`` default on an exposed
     field), so ``""`` must mean the same as "omitted" -- upstream 400s an empty
-    caption and would never accept an empty seed.
+    caption and would never accept an empty seed.  ``voice_caption`` and
+    ``instructions`` follow ``caption``.
 
     Returns the same object, mutated; a non-dict body is handed straight back
     for :func:`validate_speech_body` to reject.
@@ -1242,6 +1312,91 @@ def normalize_speech_body(body: Any) -> Any:
             if isinstance(value, str) and value.strip() == "":
                 del holder[key]
     return body
+
+
+def _given(body: dict[str, Any], key: str) -> tuple[Any, str] | None:
+    """An ``irodori`` field as sent, and where: ``(value, param)`` or ``None``.
+
+    ``null`` is "not sent", and ``irodori.X`` beats a top-level ``X`` -- the
+    upstream's own priority (contract ⑶ 3-1).
+    """
+    options = body.get("irodori")
+    if isinstance(options, dict) and options.get(key) is not None:
+        return options[key], f"irodori.{key}"
+    if body.get(key) is not None:
+        return body[key], key
+    return None
+
+
+def _both_caption_forms(body: dict[str, Any]) -> bool:
+    """``caption`` *and* at least one of the pair were really given."""
+    return _given(body, "caption") is not None and any(
+        _given(body, key) is not None for key in CAPTION_PAIR
+    )
+
+
+def _forget(body: dict[str, Any], *keys: str) -> None:
+    for holder in (body, body.get("irodori")):
+        if isinstance(holder, dict):
+            for key in keys:
+                holder.pop(key, None)
+
+
+def bind_captions(body: dict[str, Any], family: str) -> dict[str, Any]:
+    """Leave the one caption form the running model uses.
+
+    A caller may send ``caption`` and the v5-style pair together without knowing
+    which model runs (裁定 10): v4 then takes ``caption`` alone, v5 the pair
+    alone, and :func:`ignored_fields` has already named the other.  A pair on its
+    own is folded into ``caption`` for v4.
+
+    Runs on a checked body, before the upstream request is built: the upstream
+    models are ``extra="allow"``, so a pair left in place would be dropped
+    without a word.  On v5 the pair stays in the body for ``ywk_cpu_backend`` --
+    which slot gets which text depends on the voice there, and that is not
+    resolved yet.
+
+    Each half was checked against 2048 characters, so the joined text can be up
+    to 4097.  That is let through on purpose: the limit is ours, not the
+    model's.  v4 cuts the caption at its own *token* limit whatever the length
+    (``irodori_tts/tokenizer.py``), and it cuts from the end -- an overlong
+    voice part costs the way-of-speaking part, never the other way round.
+    """
+    both = _both_caption_forms(body)
+    if family == FAMILY_V5:
+        if both:
+            _forget(body, "caption")
+        return body
+    given = [_given(body, key) for key in CAPTION_PAIR]
+    _forget(body, *CAPTION_PAIR)
+    if both or not any(given):
+        return body
+    options = body.get("irodori")
+    if not isinstance(options, dict):
+        options = {}
+        body["irodori"] = options
+    options["caption"] = ywk_params.join_captions(
+        *(None if item is None else item[0] for item in given)
+    )
+    return body
+
+
+def ignored_fields(body: dict[str, Any], family: str) -> list[str]:
+    """The fields the caller sent that the running model has no use for.
+
+    Table order, each name once.  Goes out as ``X-Ywk-Ignored`` so that "it had
+    no effect" is never silent (``docs/design/cpu-fast.md`` §4-3).  Asked before
+    :func:`bind_captions` rewrites the body.
+    """
+    losing: tuple[str, ...] = ()
+    if _both_caption_forms(body):
+        losing = ("caption",) if family == FAMILY_V5 else CAPTION_PAIR
+    return [
+        spec["key"]
+        for spec in ywk_params.IRODORI_PARAMS
+        if (spec["key"] in losing or not ywk_params.is_effective(spec["key"], family))
+        and _given(body, spec["key"]) is not None
+    ]
 
 
 def validate_speech_body(body: Any) -> None:
@@ -1283,6 +1438,18 @@ def validate_speech_body(body: Any) -> None:
             code="ywk_unsupported_response_format",
             param="response_format",
         )
+
+    # (6) what the v5 model cannot do and must not pretend to have done.  Ahead
+    # of (4): "send voice or the reference" is no help where only one can work.
+    if current_model_family() == FAMILY_V5:
+        for key in UNSUPPORTED_ON_V5:
+            if _given(body, key) is not None:
+                raise YwkRequestError(
+                    f"irodori.{key} is not supported by the running model (v5); "
+                    "choose the speaker with voice",
+                    code="ywk_unsupported_on_model",
+                    param=f"irodori.{key}",
+                )
 
     # (4) voice is exclusive with every reference field.
     #
@@ -1644,6 +1811,8 @@ class PreparedInput:
     #: length the text had after that step (the emoji step counts from there).
     dictionary_hits: int = 0
     chars_worded: int = 0
+    #: The speaker has a recording behind it (v5 then has no use for a voice caption).
+    has_reference: bool = False
 
     @property
     def changed(self) -> bool:
@@ -1692,6 +1861,13 @@ def prepare_speech_input(payload: Any) -> PreparedInput:
     The one input that still reaches the upstream's 400 ``ywk_empty_input`` is
     whitespace as .NET defines it (the 本体 never sends it; Q18).
 
+    On v5 two things differ (docs/design/cpu-fast.md §4-5).  Brackets the viewer
+    typed are made harmless right after the clip, because ``[…]`` and ``<…>`` are
+    directions to that model.  And an emoji counts as nothing to pronounce: it
+    only becomes a direction there, chunk by chunk, in ``ywk_cpu_backend`` --
+    after this function has cut the text and asked its question, both of which a
+    tag in the text would spoil (a tag is made of letters and commas).
+
     Raises the upstream's own ``HTTPException`` for the 400s in ⑵.
     """
     text = payload.input
@@ -1704,6 +1880,9 @@ def prepare_speech_input(payload: Any) -> PreparedInput:
     worded, hits = ywk_dictionary.apply(text, ywk_dictionary.load_table(_dictionary_file()))
     filtered = ywk_emoji.filter_text(worded)
     new_text = ywk_emoji.clip_graphemes(filtered.text, ywk_emoji.INPUT_MAX_CHARS)
+    v5 = current_model_family() == FAMILY_V5
+    if v5:
+        new_text = ywk_emoji_tags.neutralise_brackets(new_text)
     has_text = bool(new_text.strip())
 
     # ``input`` is ``min_length=1`` upstream and ``_validate_speech_payload``
@@ -1720,11 +1899,15 @@ def prepare_speech_input(payload: Any) -> PreparedInput:
     except (ValueError, TypeError) as exc:  # the upstream's own wrap (app.py:339-342)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    kept = [
-        chunk
-        for chunk in chunks
-        if ywk_emoji.is_pronounceable(_upstream_normalize_text(chunk).strip())
-    ]
+    def speaks(chunk: str) -> bool:
+        if v5:
+            if ywk_emoji_tags.TAG_ONLY_SPEAKS and ywk_emoji_tags.alone_tag(chunk):
+                return True
+            chunk = ywk_emoji_tags.strip_for_speech_check(chunk)
+        return ywk_emoji.is_pronounceable(_upstream_normalize_text(chunk).strip())
+
+    has_reference = not voice.no_ref
+    kept = [chunk for chunk in chunks if speaks(chunk)]
     dropped = len(chunks) - len(kept)
     if not kept:
         return PreparedInput(
@@ -1738,6 +1921,7 @@ def prepare_speech_input(payload: Any) -> PreparedInput:
             seed=sampling_request.seed,
             dictionary_hits=hits,
             chars_worded=len(worded),
+            has_reference=has_reference,
         )
 
     out_text = "".join(kept) if dropped else new_text
@@ -1752,6 +1936,7 @@ def prepare_speech_input(payload: Any) -> PreparedInput:
         seed=sampling_request.seed,
         dictionary_hits=hits,
         chars_worded=len(worded),
+        has_reference=has_reference,
     )
 
 
@@ -1827,7 +2012,9 @@ async def _create_speech(request: Request):  # noqa: ANN202
         validate_speech_body(body)
     except YwkRequestError as exc:
         return ywk_error(exc.message, code=exc.code, param=exc.param)
-    body = resolve_default_voice(body)
+    family = current_model_family()
+    ignored = ignored_fields(body, family)
+    body = bind_captions(resolve_default_voice(body), family)
 
     try:
         payload = upstream.SpeechRequest(**body)
@@ -1847,8 +2034,12 @@ async def _create_speech(request: Request):  # noqa: ANN202
         logger.info("dictionary applied: %s", prepared.describe_dictionary())
     if prepared.changed:
         logger.info("emoji filtered: %s", prepared.describe())
+    if family == FAMILY_V5 and prepared.has_reference and _given(body, "voice_caption") is not None:
+        # The recording is the voice; the model refuses a description beside it
+        # (§4-2).  Last in the table but for ``instructions``, which is never here.
+        ignored.append("voice_caption")
     if prepared.silent:
-        return _silent_speech_response(prepared)
+        return _mark_ignored(_silent_speech_response(prepared), ignored)
     payload = prepared.payload
 
     timings: list[_SynthesisTiming] = []
@@ -1892,7 +2083,14 @@ async def _create_speech(request: Request):  # noqa: ANN202
         elif status < 400:
             note_synthesis_ok()
             await _mark_gpu_pressure(response, timings)
-    return _scrub_sse(response)
+    return _scrub_sse(_mark_ignored(response, ignored))
+
+
+def _mark_ignored(response: Any, ignored: list[str]) -> Any:
+    """Name the fields that had no effect; no header when there were none."""
+    if ignored:
+        response.headers["X-Ywk-Ignored"] = ",".join(ignored)
+    return response
 
 
 # --------------------------------------------------------------------------
@@ -2212,7 +2410,7 @@ def note_device_once() -> str | None:
         _device_logged = True
     device_obj = getattr(runtime, "model_device", None)
     model = getattr(runtime, "model", None)
-    dtype = None
+    dtype = getattr(runtime, "precision", None)  # ``ywk_cpu_backend`` says "int8"
     if model is not None:
         try:
             parameter = next(model.parameters())
@@ -2346,9 +2544,10 @@ def release_load_reserve() -> str:
     """
     if os.environ.get("YWK_RELEASE_LOAD_RESERVE", "1").strip() == "0":
         return "off"
+    torch = _torch_or_none()
+    if torch is None:
+        return "no-torch"
     try:
-        import torch
-
         if not torch.cuda.is_available():
             return "no-gpu"
         before = int(torch.cuda.memory_reserved())
@@ -2517,6 +2716,8 @@ if _upstream_lifespan is not None:
             # 裁定 160・検分の是正 2＝上流の run_in_executor(None, …) が使う既定の pool を 2 本に絞る
             # （スレッドごとの BLAS 作業領域＝ROCm 76 MiB／CUDA 8 MiB が積み上がるのを止める＝bounded_executor）。
             _warmup_loop.set_default_executor(bounded_executor())
+            if CPU_BACKEND is not None:
+                CPU_BACKEND.resume()
             reset_runtime_loader()
             start_runtime_loader()
             try:
@@ -2533,6 +2734,10 @@ if _upstream_lifespan is not None:
                 _precompute_cancel.set()
                 with _pending_cond:
                     _pending_cond.notify_all()
+                if CPU_BACKEND is not None:
+                    # The child would follow this process anyway (job object);
+                    # this ends it without waiting for that.
+                    CPU_BACKEND.shutdown()
                 _warmup_loop = None
 
     app.router.lifespan_context = ywk_lifespan
@@ -2543,20 +2748,27 @@ def ywk_get_params() -> dict[str, Any]:
     """Design §4-2.  200 with no model loaded; checkpoint-dependent欄 are null."""
     live = upstream.settings
     runtime = _live_runtime()
+    model = ywk_params.model_info(current_variant())
+    family = model["family"]
     return {
         "schema": ywk_params.SCHEMA,
         "engine": ywk_params.ENGINE,
         "version": YWK_VERSION,
+        # The same object as ``/ywk/status.model``, next to the fields it governs.
+        "model": model,
         "model_loaded": bool(getattr(upstream.runtime_manager, "is_loaded", False)),
         "checkpoint": {
-            "hf": live.hf_checkpoint,
+            # On v5 the setting still names the v4 checkpoint, on purpose: the
+            # baked v4 latents are compared against it (``_params_match``) and
+            # must not all turn stale.  Only what is shown differs.
+            "hf": model["name"] if family == FAMILY_V5 else live.hf_checkpoint,
             "max_text_len": getattr(runtime, "default_text_max_len", None),
             "max_caption_len": getattr(runtime, "default_caption_max_len", None),
             "ref_max_seconds": getattr(runtime, "default_max_ref_seconds", None),
         },
-        "request": ywk_params.build_request_params(live, runtime),
-        "irodori": ywk_params.build_irodori_params(live, runtime),
-        "rules": ywk_params.build_rules(),
+        "request": ywk_params.build_request_params(live, runtime, family),
+        "irodori": ywk_params.build_irodori_params(live, runtime, family),
+        "rules": ywk_params.build_rules(family),
         "prefetch": {"available": False, "planned": "/ywk/prefetch"},
     }
 
@@ -2724,7 +2936,7 @@ def memory_snapshot(device: Any = None, voice_ids: Any = None) -> dict[str, Any]
 @app.get("/ywk/status")
 def ywk_status() -> dict[str, Any]:
     """Design §4-3.  ``device.actual`` is read from the model, not echoed."""
-    import torch  # noqa: PLC0415
+    torch = _torch_or_none()
 
     live = upstream.settings
     manager = upstream.runtime_manager
@@ -2744,10 +2956,9 @@ def ywk_status() -> dict[str, Any]:
             try:
                 parameter = next(model.parameters())
                 device_obj = parameter.device
-                precision = {
-                    torch.float32: "fp32",
-                    torch.bfloat16: "bf16",
-                }.get(parameter.dtype, str(parameter.dtype))
+                # By name, so that this line needs no torch to compare against.
+                dtype = str(parameter.dtype)
+                precision = {"torch.float32": "fp32", "torch.bfloat16": "bf16"}.get(dtype, dtype)
             except (StopIteration, AttributeError):
                 pass
         if device_obj is not None:
@@ -2762,6 +2973,10 @@ def ywk_status() -> dict[str, Any]:
         "version": YWK_VERSION,
         "variant": current_variant(),
         "upstream": {"irodori_tts": UPSTREAM_IRODORI_TTS, "server": UPSTREAM_SERVER},
+        # Which model family answers (docs/design/cpu-fast.md §4-1).  From the
+        # configuration, so it is right before the load as well; an absent field
+        # means v4.
+        "model": ywk_params.model_info(current_variant()),
         "host": live.host,
         "port": live.port,
         # Whose answer this is.  Under decisions.md 105 the port opens in under
@@ -2800,9 +3015,10 @@ def ywk_status() -> dict[str, Any]:
         # keeps ``schema`` (契約 ⑻); its absence is how an older build is told.
         "control": {"port": control_port_from_env()},
         "torch": {
-            "version": torch.__version__,
-            "cuda": getattr(torch.version, "cuda", None),
-            "hip": getattr(torch.version, "hip", None),
+            # All three ``null`` where there is no torch (the v5 family).
+            "version": None if torch is None else torch.__version__,
+            "cuda": None if torch is None else getattr(torch.version, "cuda", None),
+            "hip": None if torch is None else getattr(torch.version, "hip", None),
         },
         # Only the last path segment: design §4-3 forbids absolute paths here.
         "voices": {
@@ -2867,6 +3083,8 @@ def ywk_status() -> dict[str, Any]:
 #: three stages cost 6.25 s together and cover the everyday range).
 WARMUP_STAGES: tuple[float, ...] = (4.0, 8.0, 12.0)
 WARMUP_TEXT = "暖機です。"
+#: The one shot of a v5 warmup.
+WARMUP_V5_SECONDS = 1.5
 
 #: How long a shot waits for the real requests to drain before it fires anyway.
 #: 設計書 §2-3: "最大 30 s・以後 1 射だけ撃って再確認".
@@ -3039,7 +3257,13 @@ def _wait_until_quiet(timeout: float, *, cancel: threading.Event | None = None) 
 
 
 def warmup_plan(stages: Any, voices: Any) -> list[dict[str, Any]]:
-    """The shot list: every ``seconds`` stage first, then one shot per speaker."""
+    """The shot list: every ``seconds`` stage first, then one shot per speaker.
+
+    One short shot on v5, whatever was asked: there are no kernels to search for
+    per length or per speaker, only pages to touch for the first time.
+    """
+    if current_model_family() == FAMILY_V5:
+        return [{"kind": "no_ref", "key": f"{WARMUP_V5_SECONDS:g}s", "seconds": WARMUP_V5_SECONDS}]
     shots: list[dict[str, Any]] = []
     for seconds in stages:
         value = float(seconds)
@@ -3246,10 +3470,25 @@ def audio_fault(audio: Any) -> str | None:
     one synthesis that runs before any listener hears anything -- so it is
     where the result is looked at.  Two questions only: is every sample a
     finite number, and is there any signal at all.  Nothing about quality.
-    """
-    try:
-        import torch  # noqa: PLC0415
 
+    Without torch the same two questions go to numpy: skipping them there would
+    switch the check off without anybody noticing.
+    """
+    torch = _torch_or_none()
+    try:
+        if torch is None:
+            if audio is None:  # numpy would read it as NaN, i.e. as a fault
+                return None
+            import numpy as np  # noqa: PLC0415
+
+            samples = np.asarray(audio, dtype=np.float32)
+            if samples.size == 0:
+                return "出た音が空でした"
+            if not bool(np.isfinite(samples).all()):
+                return "出た音に、数ではない値が混じっていました"
+            if float(np.abs(samples).max()) < _AUDIO_CHECK_MIN_PEAK:
+                return "出た音が無音でした"
+            return None
         tensor = audio if isinstance(audio, torch.Tensor) else torch.as_tensor(audio)
         if tensor.numel() == 0:
             return "出た音が空でした"
@@ -3309,8 +3548,9 @@ def _fire_warmup_shot(shot: dict[str, Any], text: str) -> None:
         if warmup_audio_check_enabled():
             fault = audio_fault(getattr(result, "audio", None)) if result is not None else None
             if fault is not None:
+                where = "PC" if current_model_family() == FAMILY_V5 else "GPU"
                 raise WarmupAudioBroken(
-                    f"{AUDIO_CHECK_MARKER}: {fault}（この GPU では、正しく計算できていない恐れがあります）"
+                    f"{AUDIO_CHECK_MARKER}: {fault}（この {where} では、正しく計算できていない恐れがあります）"
                 )
         return
     raise RuntimeError(f"synthesis slot was busy for {_WARMUP_SLOT_ATTEMPTS} attempts: {last_error}")
@@ -4230,10 +4470,18 @@ def precompute_one(voice_id: str, *, force: bool = False) -> dict[str, Any]:
     Returns ``{"id", "state": "built"|"reused"|"skipped", "reason", …}``.
     Raises on a real failure (unknown speaker, unreadable wav, broken
     ``voices.json``); the runner turns that into a ``failed`` item.
-    """
-    import torch  # noqa: PLC0415
 
+    On v5 every speaker is ``skipped``: the ``.pt`` this writes is a v4 latent,
+    and pointing the alias at one would take the wav the v5 voice file is made
+    from away from that speaker.
+    """
     voice = upstream.voice_registry.resolve(voice_id)
+    if current_model_family() == FAMILY_V5:
+        return {
+            "id": voice_id,
+            "state": "skipped",
+            "reason": "この動かし方では、参照音声の事前計算は要らない",
+        }
     sidecar = read_sidecar(voice_id)
     wav_paths, reason, why = _wav_sources_for(voice, sidecar)
     if not wav_paths:
@@ -4304,6 +4552,10 @@ def precompute_one(voice_id: str, *, force: bool = False) -> dict[str, Any]:
 
     pt_path.parent.mkdir(parents=True, exist_ok=True)
     temp = pt_path.with_name(pt_path.name + ".ywk-tmp")
+    # Imported here and not at the top: a speaker that is reused or skipped
+    # needs no torch.
+    import torch  # noqa: PLC0415
+
     torch.save(latent, str(temp))
     _replace_atomically(temp, pt_path)
 
@@ -4700,8 +4952,11 @@ def precompute_on_start_enabled() -> bool:
     CUDA GPU the saving is 40..115 ms and not worth the moving parts.  decisions
     65 granted it to the Radeon build, where the same switch costs 0.95..1.44 s.
     So the route exists on every variant and only the Radeon variants fire it by
-    themselves.  ``YWK_PRECOMPUTE_ON_START`` overrides in both directions.
+    themselves.  ``YWK_PRECOMPUTE_ON_START`` overrides in both directions,
+    except on v5, where there is nothing to precompute.
     """
+    if current_model_family() == FAMILY_V5:
+        return False
     raw = os.environ.get("YWK_PRECOMPUTE_ON_START")
     if raw is None or str(raw).strip() == "":
         return variant_is_rocm()
@@ -5195,6 +5450,40 @@ def ywk_import_status(import_id: str):  # noqa: ANN201
         "error": error if isinstance(error, str) and error else None,
         "received_at": record.get("received_at"),
     }
+
+
+# --------------------------------------------------------------------------
+# 8-3. voices for the v5 backend (docs/design/cpu-fast.md §5)
+# --------------------------------------------------------------------------
+
+
+def _v5_voice_sources(voice: Any) -> tuple[list[str], str | None]:
+    """The recordings behind a speaker -- also behind one that ``voices.json``
+    points at a baked v4 latent, which v5 cannot read (Radeon PCs have only those)."""
+    paths, reason, _why = _wav_sources_for(voice, read_sidecar(str(getattr(voice, "voice_id", ""))))
+    return paths, reason
+
+
+def _v5_all_voices() -> list[Any] | None:
+    try:
+        return list(upstream.voice_registry.list())
+    except (OSError, ValueError):
+        return None
+
+
+if CPU_BACKEND is not None:
+    from ywk_cpu_backend import VoiceHooks  # noqa: E402
+
+    CPU_BACKEND.connect(
+        VoiceHooks(
+            root=_voices_root,
+            sources=_v5_voice_sources,
+            stem=latent_stem,
+            digest=file_digest,
+            all=_v5_all_voices,
+            wait_quiet=lambda: _wait_until_quiet(PRECOMPUTE_QUIET_WAIT_S),
+        )
+    )
 
 
 # --------------------------------------------------------------------------

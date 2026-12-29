@@ -55,11 +55,14 @@ def test_params_answers_in_under_100ms(client, unloaded):
     assert elapsed < 0.100, f"/params took {elapsed * 1000:.1f} ms"
 
 
-def test_params_lists_all_44_irodori_fields(params):
+def test_params_lists_the_upstream_44_and_our_2(params):
+    """上流の 44 欄＋配布版の 2 欄（docs/design/cpu-fast.md §4-2）."""
     keys = [item["key"] for item in params["irodori"]]
-    assert len(keys) == 44
-    assert len(set(keys)) == 44
+    assert len(keys) == len(set(keys)) == 46
     assert keys == [spec["key"] for spec in ywk_params.IRODORI_PARAMS]
+    ours = [spec["key"] for spec in ywk_params.IRODORI_PARAMS if spec.get("wrapper_only")]
+    assert ours == ["voice_caption", "instructions"]
+    assert keys[44:] == ours
 
 
 def test_exposed_fields_declare_themselves(params):
@@ -100,7 +103,12 @@ def test_the_two_empty_string_defaults_round_trip(client, baseline):
     by_key = {item["key"]: item for item in payload["irodori"]}
     assert by_key["caption"]["default"] == ""
     assert by_key["seed"]["default"] == ""
-    assert payload["rules"]["empty_string_means_unset"] == ["caption", "seed"]
+    assert payload["rules"]["empty_string_means_unset"] == [
+        "caption",
+        "seed",
+        "voice_caption",
+        "instructions",
+    ]
 
     response = client.post(
         "/v1/audio/speech", json=speech_body(irodori={"caption": "", "seed": ""})
@@ -188,6 +196,25 @@ def test_types_match_the_upstream_openapi(client):
     """腐り検知: the table and ``IrodoriOptions`` must not drift apart."""
     schema = client.get("/openapi.json").json()
     assert ywk_params.openapi_mismatches(schema) == []
+
+
+def test_the_drift_check_still_bites(client):
+    """The two rows of ours are excused; nothing else is, in either direction."""
+    import copy
+
+    schema = client.get("/openapi.json").json()
+
+    def problems(edit):
+        broken = copy.deepcopy(schema)
+        edit(broken["components"]["schemas"]["IrodoriOptions"]["properties"])
+        return ywk_params.openapi_mismatches(broken)
+
+    assert any("seed" in line for line in problems(lambda p: p.pop("seed")))
+    assert any("brand_new" in line for line in problems(lambda p: p.update(brand_new={"type": "string"})))
+    # The upstream growing a field of the same name must be noticed too.
+    assert problems(lambda p: p.update(instructions={"type": "string"})) == [
+        "配布版だけの欄が openapi にも在る: instructions"
+    ]
 
 
 def test_startup_drift_check_is_clean(ywk):
