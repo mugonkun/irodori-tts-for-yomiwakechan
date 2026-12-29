@@ -125,7 +125,7 @@
   <h2 id="how">しくみ</h2>
   <ul class="plain">
     <li>アプリを開くと、<code>http://127.0.0.1:18088</code> に HTTP の口が立ちます。<strong>アプリを閉じると止まります。</strong>
-      あなたのアプリは、利用者にこのアプリを開いておいてもらうだけで済みます（自分で <code>IrodoriTtsYwk.Launcher.exe</code> を起動してもかまいません。窓が出たまま残ります）。</li>
+      あなたのアプリは、利用者にこのアプリを開いておいてもらうだけで済みます（自分で <code>IrodoriTtsYwk.Launcher.exe</code> を起動してもかまいません。窓が出たまま残ります。窓を前に出さない起こし方は<a href="#from-host">こちら</a>）。</li>
     <li><strong>宛先は必ず <code>127.0.0.1</code></strong> にしてください。<code>localhost</code> だと IPv6 を先に試す分、毎回 1〜2 秒遅くなります。</li>
     <li><strong>API キーは要りません。</strong>パソコンの外からは届かない作り（ループバック限定）なので、鍵を持ちません。<code>Authorization</code> ヘッダを付けても無視されます。</li>
     <li>もとになった <a href="https://github.com/Aratako/Irodori-TTS-Server">Irodori-TTS-Server</a> の OpenAI 互換 API を、そのまま通しています。
@@ -136,13 +136,15 @@
   </ul>
 
   <h2 id="quick">最短の例</h2>
+  <p>先に、このアプリを<a href="./">インストール</a>して開き、はじめの準備を終わらせておきます。ブラウザで <code>http://127.0.0.1:18088/ywk/status</code> を開いて <code>"loaded":true</code> と出れば、使えます。</p>
   <p>本文を送ると、wav（48 kHz・モノラル）が返ります。</p>
 
-  <h3>curl</h3>
+  <h3>curl（コマンドプロンプト用）</h3>
 <pre><code>curl -X POST http://127.0.0.1:18088/v1/audio/speech ^
   -H "Content-Type: application/json" ^
   -d "{\"model\":\"irodori-tts\",\"input\":\"こんにちは。\",\"voice\":\"デフォルト\",\"response_format\":\"wav\"}" ^
   -o out.wav</code></pre>
+  <p class="aside"><code>out.wav</code> が鳴らないときは、メモ帳で開いてみてください。失敗したときは、音の代わりにエラーの文が入っています。PowerShell では、次の例を使ってください。</p>
 
   <h3>PowerShell</h3>
 <pre><code>$body = @{
@@ -174,7 +176,7 @@ res.EnsureSuccessStatusCode();
 await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync());</code></pre>
 
   <p class="aside">OpenAI の公式クライアントも使えます。<code>base_url</code> を <code>http://127.0.0.1:18088/v1</code> に向け、<code>api_key</code> は何でもよく、
-    <code>model="irodori-tts"</code>・<code>response_format="wav"</code> を必ず指定してください（既定の mp3 は 400 になります）。</p>
+    <code>model="irodori-tts"</code> と <code>response_format="wav"</code> を指定してください（mp3 など、<code>wav</code> 以外を指定すると 400 になります）。</p>
 
   <h2 id="endpoints">口の一覧</h2>
   <div class="tbl">
@@ -191,7 +193,7 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     <tr><td><code>GET /ywk/voices/import/{id}</code></td><td>上で送った 1 件が登録できたか（<code>queued</code>／<code>registering</code>／<code>done</code>／<code>failed</code>）。</td></tr>
   </table>
   </div>
-  <p class="aside"><code>/ywk/warmup</code> と <code>/ywk/voices/precompute</code> はアプリの内部が使う口です。呼ばないでください。
+  <p class="aside"><code>/ywk/warmup</code>・<code>/ywk/voices/precompute</code>・<code>/ywk/quiesce</code> はアプリの内部が使う口です。呼ばないでください（休止させたいときは、下の「<a href="#control">休止・再開</a>」の口を使います）。
     もとの Irodori-TTS-Server の声の登録・削除の口（<code>POST/PUT/DELETE /v1/audio/voices</code>）は閉じてあります。
     自分のアプリから声を増やしたいときは <code>POST /ywk/voices/import</code> を使ってください（下の「声」を参照）。
     <code>/docs</code>（Swagger UI）はもとの Irodori-TTS-Server のまま開けます。</p>
@@ -202,7 +204,8 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
   <ul class="plain">
     <li><code>GET /health</code> が 200 でも、モデルはまだ裏で読み込み中のことがあります。<strong><code>GET /ywk/status</code> の <code>runtime.loaded</code> が <code>true</code> になってから</strong>読み上げを送ってください。
       アプリを開いてから 20〜70 秒ほどかかります（GPU によります）。「CPU（高速）」はずっと短く、口が開くのとほぼ同時です。2 秒おきに見るのがちょうどよいです。</li>
-    <li><code>runtime</code> は <code>{loaded, loading, error}</code> の 3 つで、<code>error</code> に文が入ったら「読み込めなかった」です。理由の 1 行をそのまま利用者に見せてかまいません（パスは入りません）。</li>
+    <li><code>runtime</code> は <code>{loaded, loading, error}</code> の 3 つで、<code>error</code> に文が入ったら「読み込めなかった」です。理由の 1 行をそのまま利用者に見せてかまいません（パスは入りません）。
+      ただし、読み込めなかったときは、このアプリがまもなくこの口を閉じます（v2.2.1 から）。つながらなくなったら、<code>18089</code> の <code>preparation.failure</code> を読んでください（<a href="#preparation">はじめの準備の進み</a>）。</li>
     <li>読み込み前に読み上げを送っても、エラーにはならず、読み込みが終わるまで待たされてから 200 が返ります。タイムアウトは長めに（120 秒以上）取ってください。</li>
   </ul>
 
@@ -222,7 +225,8 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     <li><code>speed</code>（0.25〜4.0）と <code>irodori.duration_scale</code> は<strong>どちらか一方</strong>だけ送ってください（両方送ると掛け合わさります）。</li>
     <li><code>irodori.seconds</code> を指定すると、長い本文の自動分割が切れて、出力がその秒数ちょうどに引き伸ばされます。ふつうは送らないでください。</li>
     <li>返る wav のヘッダには <code>X-Irodori-Seed</code>（使われた乱数の種）が付きます。同じ音を再現したいときは <code>irodori.seed</code> に入れて送り直してください
-      （送った値がそのまま返るとは限りません。「CPU（高速）」ではとても大きい種を小さく直すので、<strong>返ってきた値の方</strong>を控えてください。モデルの系統が違えば、同じ種でも同じ音にはなりません）。</li>
+      （送った値がそのまま返るとは限りません。「CPU（高速）」ではとても大きい種を小さく直すので、<strong>返ってきた値の方</strong>を控えてください。モデルの系統が違えば、同じ種でも同じ音にはなりません）。
+      ただし GPU で動いているとき（v4）は、長い本文を分けて読むと部分ごとに種が変わり、ヘッダには最初の 1 つしか出ません。<strong>あとで同じ音を出したいときは、はじめから <code>seed</code> を決めて送ってください。</strong></li>
     <li><strong>キャプションは 2 通りの書き方</strong>ができます（v2.2.0 から）。1 本で書く <code>irodori.caption</code> と、
       <code>irodori.voice_caption</code>（どんな声か）・<code>irodori.instructions</code>（どう話すか）に分けて書く形です。<strong>両方を同時に送ってかまいません</strong>（下の「<a href="#model">モデルの系統</a>」を参照）。</li>
     <li>送ったけれど、いまのモデルでは使わなかった項目があると、応答ヘッダ <code>X-Ywk-Ignored</code> にその名前が並びます（例：<code>X-Ywk-Ignored: num_steps,cfg_scale_text</code>・v2.2.0 から）。
@@ -237,7 +241,8 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
 
   <h3>3. 間違いは 400 で止まる</h3>
   <p>もとの Irodori-TTS-Server は、知らない項目名や範囲外の値を<strong>黙って無視</strong>します（綴りを間違えると「なぜか効かない」になります）。
-    このアプリはそれを <strong>400</strong> で止めます。エラーの本文は必ずこの形で、<code>code</code> で機械的に見分けられます。</p>
+    このアプリはそれを <strong>400</strong> で止めます。エラーの本文は必ずこの形で、<code>code</code> で機械的に見分けられます。
+    <code>irodori</code> の中の項目なら、<code>param</code> は <code>irodori.num_step</code> の形です。</p>
 <pre><code>{"error": {"message": "unknown field: num_step",
            "type": "invalid_request_error",
            "param": "num_step",
@@ -254,8 +259,9 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     <tr><td><code>ywk_unknown_voice</code></td><td>一覧に無い声の名前</td></tr>
     <tr><td><code>ywk_unsupported_on_model</code></td><td>いまのモデルでは使えない物を送った（v2.2.0 から・「CPU（高速）」のときだけ）＝参照音声を直接指す項目（<code>ref_wav</code> など）・<code>lora_adapter</code>。元の録音が見つからない声を選んだときも、これです</td></tr>
     <tr><td><code>ywk_unknown_model</code>・<code>ywk_empty_input</code></td><td><code>model</code> が違う・本文が空白だけ</td></tr>
-    <tr><td><code>ywk_runtime_unavailable</code>（503）</td><td>読み込み中に待ちきれなかった・読み込みに失敗している</td></tr>
-    <tr><td><code>ywk_upstream_error</code>・<code>ywk_server_error</code></td><td>そのほかの失敗（GPU のメモリ不足・声の録音が壊れている、など）</td></tr>
+    <tr><td><code>ywk_invalid_body</code></td><td>本文を JSON として読めない（かっこの閉じ忘れ・UTF-8 ではない、など）</td></tr>
+    <tr><td><code>ywk_runtime_unavailable</code>（503）</td><td>いまは受け付けられない＝読み込みや順番を待ちきれなかった（どちらも 300 秒）・休止や GPU の切り替えの途中（<a href="#retry">送り直し方</a>）。読み込みに失敗したときは 500（<code>ywk_server_error</code>）です</td></tr>
+    <tr><td><code>ywk_upstream_error</code>（400 番台）・<code>ywk_server_error</code>（500 番台）</td><td>そのほかの失敗（GPU のメモリ不足・声の録音が壊れている、など）。「CPU（高速）」で、読む文字があるのに音が作れなかったときも 500 です（v2.2.1 から）</td></tr>
   </table>
   </div>
   <p class="aside">エラーの本文に、利用者のパソコンのパスは入りません。<code>message</code> はそのまま記録に残して構いませんが、利用者に見せる文は <code>code</code> から組んでください。</p>
@@ -271,12 +277,13 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
 
   <h2 id="params">パラメータの探し方</h2>
   <p><code>GET /params</code> が、指定できる項目を<strong>既定値・範囲・説明つき</strong>で返します。既定値はアプリの設定を反映した「いま効いている値」なので、
-    固定表を持たず、この応答から画面を組んでください。よく使うのはこのあたりです。</p>
+    固定表を持たず、この応答から画面を組んでください。ブラウザで <code>http://127.0.0.1:18088/params</code> を開くと、実物を見られます。
+    <code>irodori</code> は <code>key</code> の付いた項目の並び、<code>request</code>（<code>speed</code>・<code>voice</code> など）は項目の名前で引く形です（<code>effective</code> は <code>irodori</code> の側にだけあります）。よく使うのはこのあたりです。</p>
   <div class="tbl">
   <table>
     <tr><th>項目（<code>irodori</code> の中）</th><th>意味</th><th>既定</th></tr>
     <tr><td><code>caption</code></td><td>キャプション（演技指示）。「明るく」「落ち着いて」など自由文。空なら未指定。</td><td><code>""</code></td></tr>
-    <tr><td><code>voice_caption</code>・<code>instructions</code></td><td>キャプションを「どんな声か」と「どう話すか」に分けて書く形（v2.2.0 から）。空なら未指定。</td><td><code>""</code></td></tr>
+    <tr><td><code>voice_caption</code>・<code>instructions</code></td><td>キャプションを「どんな声か」と「どう話すか」に分けて書く形（v2.2.0 から）。アプリの「発話テスト」の「人物像」と「演技指示」に当たります。空なら未指定。</td><td><code>""</code></td></tr>
     <tr><td><code>num_steps</code></td><td>品質。少ないほど速く、多いほど丁寧（アプリの「低品質（高速）」は 10・「高品質」は 40）。</td><td>40</td></tr>
     <tr><td><code>cfg_scale_text</code></td><td>本文への追従の強さ（発音・滑舌が弱いときに少し上げる）。</td><td>3.0</td></tr>
     <tr><td><code>cfg_scale_caption</code></td><td>キャプションの効きの強さ。</td><td>3.0</td></tr>
@@ -298,8 +305,8 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     GPU を使う動かし方（RTX（CUDA）・Radeon（ROCm））は、今までどおり <strong>v4</strong> です。
     <strong>v4 のために書いたアプリは、何も変えなくても動きます。</strong></p>
   <p>いまどちらで動いているかは、<code>GET /ywk/status</code> と <code>GET /params</code> の <code>model</code> で分かります（同じ物が両方に載ります）。</p>
-<pre><code>"model": {"family": "v4", "name": "Aratako/Irodori-TTS-v4.1-Small"}
-"model": {"family": "v5", "name": "dena-ai/Irodori-TTS-v5-Small-PDD-4step"}</code></pre>
+<pre><code>"model": {"family": "v4", "name": "Aratako/Irodori-TTS-v4.1-Small", "sound_key": "…", …}
+"model": {"family": "v5", "name": "dena-ai/Irodori-TTS-v5-Small-PDD-4step", "sound_key": "v5-pdd4-q8_0/w768-48k/int8", …}</code></pre>
   <ul class="plain">
     <li><strong><code>model</code> が無ければ v4</strong> です（v2.1.4 までの版）。<strong>知らない値が来たときも v4 と同じに</strong>扱ってください。</li>
     <li>モデルを読み込む前でも、正しい値が入っています。</li>
@@ -338,7 +345,7 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     <li><strong>効かない項目</strong>＝<code>num_steps</code>・<code>cfg_scale_text</code>・<code>cfg_scale_caption</code>・<code>cfg_scale_speaker</code> などは、受け取りますが使いません。
       どれが効くかは <code>/params</code> の <code>effective</code> を見てください。<code>num_steps</code> の既定値は 40 と返りますが、v5 では意味を持ちません。</li>
     <li><strong>使えない項目</strong>＝<code>ref_wav</code>・<code>ref_wavs</code>・<code>ref_latent</code>・<code>ref_latents</code>・<code>ref_embed</code>・<code>lora_adapter</code> は 400（<code>ywk_unsupported_on_model</code>）です。声は <code>voice</code> で選んでください。</li>
-    <li><strong>絵文字</strong>＝v5 は絵文字を知らないので、対応する 45 種は、気持ちや音の指示に置き換えてから読みます。
+    <li><strong>絵文字</strong>＝v5 は絵文字を知らないので、対応する 45 種は、気持ちや音の指示に置き換えてから読みます。合う指示の無いもの（📢）と、一度に多すぎる分は取り除きます（<code>X-Ywk-Emoji-Removed</code> に数えます）。
       <strong>絵文字だけの本文は、200 の無音</strong>になります（v4 では音が出ます）※。</li>
     <li><strong>括弧</strong>＝v5 は <code>[ ]</code> と <code>&lt; &gt;</code> を演技の指示として読むので、本文にあるものは無害にしてから読みます ※。<code>[お知らせ]</code> は「（お知らせ）」として読み、<code>&lt;whisper&gt;</code> のような綴りは消します。
       v5 の指示を本文に直接書くことはできません。</li>
@@ -346,8 +353,8 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     <li><strong>速さ</strong>＝<code>speed</code> を 1.2 より上げると、文の終わりが落ちることがあります。エラーにはなりません。</li>
     <li><strong>音声ファイルを使わない声（「デフォルト」）</strong>＝言葉（<code>voice_caption</code>）と <code>seed</code> だけで作る声は、文によって、高い音が出ない、こもった音になることがあります。
       同じ言葉と <code>seed</code> でも、文が変わると声の高さも少し変わります。v5 のモデルの性質です。
-      v2.2.1 から、アプリの「設定」→「詳細（上級者向け）」に<strong>「人物像の声を固定する」</strong>があります（はじめは切）。入れると、言葉と <code>seed</code> の組ごとに声を 1 度作って使い続けます。
-      その声で読んだ応答には <code>X-Ywk-Voice-Fixed: 1</code> が付きます。はじめて使う組は、1 度だけ数秒から十数秒長くかかります。<code>seed</code> の無い要求と、音声ファイルから作った声は変わりません。
+      v2.2.1 から、アプリの「設定」→「詳細（上級者向け）」に<strong>「人物像の声を固定する」</strong>があります（はじめは切。変えたあと〔適用〕を押し、アプリを開き直すと効きます）。入れると、言葉と <code>seed</code> の組ごとに声を 1 度作って使い続けます。
+      その声で読んだ応答には <code>X-Ywk-Voice-Fixed: 1</code> が付きます。はじめて使う組は、1 度だけ数秒から十数秒長くかかります。うまく固定できない組もあります。そのときは今までどおりに読み、このヘッダは付きません（エラーにはなりません）。<code>seed</code> の無い要求と、音声ファイルから作った声は変わりません。
       入れると、同じ言葉と <code>seed</code> でも今までとは別の声になります（<code>model.sound_key</code> が変わります）。まだ少ししか聴き比べていない機能です。入れると、ささやき声の指示（<code>instructions</code>）が効かなくなる声がありました。</li>
   </ul>
   <p class="aside">※ の付いた所は、いまの仮の決めです。聞き比べて、あとの版で変えることがあります（項目の名前と形は変えません）。</p>
@@ -364,7 +371,7 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
 
   <h3 id="voices-import">自分のアプリから声を増やす（v2.0.7 から）</h3>
   <p>お手本の音声（参照音声）を<strong>ファイルの中身ごと</strong>送ると、このアプリがそれを声として登録します。
-    パスではなく中身を送るので、<strong>別のパソコンで動いているこのアプリにも送れます</strong>。</p>
+    ファイルの場所（パス）を送る形ではありません。ほかの口と同じで、<strong>同じパソコンの中からだけ</strong>送れます。</p>
 <pre><code>POST /ywk/voices/import
 Content-Type: application/json
 
@@ -380,13 +387,14 @@ Content-Type: application/json
  "display_name": "私の声", "error": null, "received_at": "2026-09-24T12:34:56Z"}</code></pre>
   <ul class="plain">
     <li><code>done</code> までは<strong>数秒</strong>です。Radeon（ROCm）では、声ごとの下ごしらえをするぶん<strong>もう数秒〜十数秒</strong>かかります。</li>
-    <li>このアプリを開いていない（または画面を閉じている）間は <code>queued</code> のまま止まります。<strong>自分の側でも期限を持って</strong>ください。</li>
+    <li>登録が終わる前にこのアプリが閉じられると、つながらなくなります（送った分は残っていて、次に開いたときに続きから登録されます）。<strong>いつまでも待たないように、自分の側でも期限を決めて</strong>ください。</li>
     <li><code>format</code> は <code>wav</code>・<code>mp3</code>・<code>flac</code>・<code>ogg</code>・<code>opus</code> のどれかです。中身と食い違うと 400 になります。</li>
     <li><code>display_name</code> が<strong>そのまま声の名前</strong>（読み上げの <code>voice</code> に送る id）になります。64 字まで・日本語可。「デフォルト」など参照なしを指す名前は使えません。</li>
-    <li><code>caption</code>（演技指示の既定）と <code>client</code>（送った側の名乗り）は省けます。<code>client</code> は「どのアプリから来たか」として、このアプリの声の説明に残ります。</li>
+    <li><code>caption</code>（演技指示の既定）と <code>client</code>（送った側の名乗り）は省けます（<code>caption</code> は 200 字、<code>client</code> は 64 字まで）。<code>client</code> は「どのアプリから来たか」として、このアプリの声の説明に残ります。</li>
     <li><strong>失敗すると <code>state</code> が <code>failed</code> になり、<code>error</code> に理由が 1 行入ります。</strong>その場合は同じ名前で送り直せます。</li>
     <li><strong>削除の口はありません。</strong>消すときはこのアプリの画面から消してください。</li>
   </ul>
+  <p>項目の名前・型・長さの間違いは、読み上げと同じ <code>code</code>（<code>ywk_unknown_field</code>・<code>ywk_type_error</code>・<code>ywk_invalid_enum</code>・<code>ywk_out_of_range</code>）の 400 です。この口だけの物は次のとおりです。</p>
   <div class="tbl">
   <table>
     <tr><th>番号</th><th><code>code</code></th><th>意味</th></tr>
@@ -412,18 +420,22 @@ Content-Type: application/json
     <tr><th>口</th><th>何をするか</th></tr>
     <tr><td><code>GET /ywk/control</code></td><td>いまの状態（<code>state</code>＝<code>ready</code>／<code>loading</code>／<code>warming</code>／<code>switching</code>／<code>suspending</code>／<code>sleeping</code>／<code>stopped</code>／<code>failed</code>）・使っている GPU・進んでいる操作・GPU メモリ。</td></tr>
     <tr><td><code>GET /ywk/gpus</code></td><td>このパソコンで選べる GPU の一覧（<code>id</code>・名前・使えるか・実機で確かめた世代か）。<code>?refresh=true</code> で数え直します。</td></tr>
-    <tr><td><code>POST /ywk/gpu/select</code></td><td>使う GPU を切り替えます（<code>{"id": "…"}</code>）。30 秒ほどかかり、その間は読み上げが止まります。</td></tr>
-    <tr><td><code>POST /ywk/sleep</code></td><td><strong>休止。</strong>読み上げの用意を片づけて、GPU メモリを空けます。</td></tr>
-    <tr><td><code>POST /ywk/wake</code></td><td><strong>再開。</strong>30 秒ほどで <code>ready</code> に戻ります。</td></tr>
+    <tr><td><code>POST /ywk/gpu/select</code></td><td>使う GPU を切り替えます（<code>{"id": "…"}</code>）。30 秒〜1 分かかり、その間は読み上げが止まります。</td></tr>
+    <tr><td><code>POST /ywk/sleep</code></td><td><strong>休止。</strong>読み上げの用意を片づけて、GPU メモリを空けます。読み上げの途中なら、15 秒まで待ってから止めます（<code>{"drain_seconds": 60}</code> のように、60 秒まで延ばせます）。</td></tr>
+    <tr><td><code>POST /ywk/wake</code></td><td><strong>再開。</strong>30 秒〜1 分で <code>ready</code> に戻ります。</td></tr>
   </table>
   </div>
+<pre><code>curl -X POST http://127.0.0.1:18089/ywk/sleep -H "Content-Type: application/json" -d "{}"</code></pre>
   <ul>
     <li>POST は <code>Content-Type: application/json</code> だけを受けます。ブラウザのページからは呼べません（<code>Origin</code> の付いた要求は 403）。</li>
     <li>操作は <strong>1 度に 1 つ</strong>です。進んでいる間のもう 1 つは 409（<code>ywk_control_busy</code>）で返ります。済んだかどうかは <code>GET /ywk/control</code> の <code>state</code> と <code>last_operation</code> で見てください。</li>
+    <li>受け付けると 202、もうその状態なら 200（<code>"changed": false</code>）です。</li>
+    <li>利用者がアプリの画面で止めたとき（<code>stopped</code>）は、<code>/ywk/wake</code> では起きません（409・<code>ywk_stopped_by_user</code>）。アプリの画面から動かしてもらってください。</li>
+    <li>休止中に <code>/ywk/gpu/select</code> を送ると、次に使う GPU を選ぶだけです（200・<code>"changed": true</code>）。動かすには、続けて <code>/ywk/wake</code> を送ってください。</li>
     <li>休止・切り替えの間、読み上げの口は 503 を返すか、つながりません。<strong>壊れたのではなく、止めてあるだけ</strong>かどうかは <code>state</code> で見分けられます。</li>
     <li>アプリの画面で人が休止・切り替えをしたときも、同じ <code>state</code> に出ます（<code>changed_by</code> が <code>launcher_ui</code>）。</li>
     <li><strong>CPU で動いているとき</strong>は、<code>GET /ywk/control</code> の <code>gpu.current</code> が <code>null</code> です。<code>GET /ywk/gpus</code> は GPU だけの一覧で、CPU は並びません。
-      GPU を選んで切り替えることはできますが（モデルも v4 に変わります）、<strong>CPU へ戻すのはアプリの設定から</strong>です。</li>
+      GPU を選んで切り替えることはできますが（モデルも v4 に変わります）、<strong>CPU へ戻す口はありません</strong>。アプリの画面の上の「使う GPU」で「CPU（高速）」を選んで〔切り替える〕を押してもらってください。</li>
     <li>2 つの GPU が入っているパソコンで確かめたのは、Radeon 8060S（内蔵）＋ GeForce RTX 3090（OCuLink の外付け） の 1 台だけです。</li>
   </ul>
   <p>細かい決まり（応答の形・エラーの一覧・待ち時間の目安）は
@@ -446,14 +458,16 @@ Content-Type: application/json
 "needs_user": {"kind": "retry", "message": "irodori-TTS の画面で、〔もう一度〕を押してください。", "action_label": "もう一度"}</code></pre>
   <ul>
     <li><code>stage</code> は <code>idle</code>・<code>waiting_user</code>・<code>downloading_runtime</code>・<code>installing</code>・<code>downloading_model</code>・<code>checking_files</code>・<code>starting_server</code>・<code>loading_model</code>・<code>preparing_voices</code>・<code>ready</code>・<code>failed</code>・<code>cancelled</code> のどれかです。知らない値は「進行中」と読んでください。</li>
-    <li><strong><code>needs_user</code> があるときは、人がこのアプリの画面で操作するまで進みません。</strong><code>message</code>（何をすればよいか）と <code>action_label</code>（押すボタンの名前）を見せて、待ち時間は数えないでください。お知らせへの同意を、外から代わりに済ませることはできません。同意済みで、足りないのが声のデータだけのときは、押さなくても始まります（始まるまでの短い間だけ <code>confirm_start</code> が見えます）。</li>
-    <li><code>failure</code> があるときは止まっています。</li>
-    <li><code>overall</code>（0〜1）は、<strong>その回にやる仕事のうち、どこまで進んだか</strong>です。声のデータだけを取り直す回も、0 の近くから始まります。
+    <li><code>active</code> が <code>false</code> になるのは <code>idle</code> と <code>ready</code> のときだけです。<strong>失敗や中断で止まっている間も <code>true</code> のまま</strong>なので、<code>failure</code> と <code>needs_user</code> を先に見てください。</li>
+    <li><strong><code>needs_user</code> があるときは、人がこのアプリの画面で操作するまで進みません。</strong><code>message</code>（何をすればよいか）と <code>action_label</code>（押すボタンの名前）を見せて、待ち時間は数えないでください。お知らせへの同意を、外から代わりに済ませることはできません。同意済みで、足りないのが声のデータだけのときは、押さなくても始まります（始めるかを決めるまでの短い間は <code>checking_files</code> です。<code>confirm_start</code> が出たら、押してもらう必要があります）。</li>
+    <li><code>failure</code> があるときは止まっています。<code>retryable</code> が <code>false</code> なら、待っても、もう一度試しても直りません（<code>message</code> を見せてください）。</li>
+    <li><code>overall</code>（0〜1）は、<strong>その回にやる仕事のうち、どこまで進んだか</strong>です。声のデータだけを取り直す回も、0 の近くから始まります。ふだんの起動などでは <code>null</code> です。
       <code>download.total_bytes</code> は、その回に実際に落とす量です（もうあるファイルは数えません）。</li>
     <li><code>download.eta_seconds</code>（残りの見込み）と <code>download.bytes_per_second</code>（速さ）は、<strong>測りが落ち着くまでの数秒と、進みが止まっている間は <code>null</code></strong> です。
       大きな声のデータ（GPU 用・3.5 GB）は、まとまった量が間をあけて届くので、<code>null</code> の間が長く続きます。その間は <code>overall</code> と量を見せてください。</li>
     <li><code>items</code>（<code>done</code>・<code>total</code>・<code>label</code>）は、ファイルや部品を 1 つずつ数えている段で出ます。<code>label</code> が、何を数えているかです。</li>
-    <li><code>message</code> は、どちらも「irodori-TTS …」で始まる 1 行の文で、自分のアプリの画面にそのまま出せます。文は後の版で変わることがあるので、判定には <code>kind</code> と <code>code</code> を使ってください。</li>
+    <li><code>message</code> は、どちらも「irodori-TTS …」で始まる 1 行の文で、自分のアプリの画面にそのまま出せます。文は後の版で変わることがあるので、判定には <code>kind</code> と <code>code</code> を使ってください。
+      <code>kind</code> と <code>code</code> の一覧は<a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/docs/contract.md">API の仕様書</a>の ⑽ にあります。知らない値が来たら <code>message</code> を見せてください。<code>action_label</code> は <code>null</code> のこともあります。</li>
     <li><strong>全体の秒数で打ち切らないでください。</strong><code>last_progress_at</code> から <code>stall_after_seconds</code> 秒を過ぎても動かないときに、はじめて「止まっているかもしれない」と見ます。<code>progress_seq</code> は、本当に進んだときだけ変わります。</li>
     <li>読み上げてよいかどうかは、これまでどおり <code>GET /ywk/status</code>（<code>18088</code>）の <code>runtime.loaded</code> で決めてください。</li>
     <li>準備の間の <code>POST /ywk/sleep</code>・<code>/ywk/wake</code>・<code>/ywk/gpu/select</code> は 409（<code>ywk_preparing</code>）です。断るのは、準備の画面が開いている間と、準備が進んでいる間だけです（準備が失敗しても、画面を閉じたあとは、これまでどおり答えます）。</li>
@@ -463,6 +477,8 @@ Content-Type: application/json
   <p>このアプリの実行ファイルを <code>--from-host</code> を付けて起こすと、<strong>人の操作が要るまで、このアプリの窓が前に出ません</strong>。
     窓は、いま手前にある窓の後ろに開きます。お知らせへの同意など、押してもらう物ができたとき（<code>needs_user</code>）と、うまくいかなかったとき（<code>failure</code>）にだけ前に出ます。
     利用者がこのアプリの窓にさわったあとは、ふつうの動きに戻ります。</p>
+<pre><code>"%LOCALAPPDATA%\Programs\irodori-tts-ywk-cuda\IrodoriTtsYwk.Launcher.exe" --from-host</code></pre>
+  <p>コマンドプロンプトでの例です。場所は、変えずにインストールしたときの物です（前の版の Radeon（ROCm）から使っている方は、フォルダーの名前が <code>irodori-tts-ywk-radeon</code> です）。見つからないときのために、利用者が場所を選べるようにしてください。起こした直後は <code>18089</code> もまだつながりません。少し待って、つなぎ直してください。</p>
   <ul>
     <li>もう動いているところへ <code>--from-host</code> を付けて起こすと、動いている窓を前に出さずに、すぐ終わります（付けずに起こすと、動いている窓が前に出ます）。</li>
     <li>v2.2.0 以前は、この指定を読まずに、ふつうに開きます。版を見分けずに、いつも付けてかまいません。</li>
