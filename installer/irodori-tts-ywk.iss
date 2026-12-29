@@ -1,9 +1,11 @@
-﻿; installer/irodori-tts-ywk.iss -- 便 E。per-user・非昇格・第三者バイナリ 0（decisions.md 8）。
+﻿; installer/irodori-tts-ywk.iss -- 便 E。per-user・非昇格・取得物の同梱 0（decisions.md 8）。
+; 例外 2 つ＝.NET の実行時の部品（裁定 51）と、自分たちで組んだ irodori-cpu.exe（docs/design/cpu-fast.md §1 の 7・§8）。
 ; 設計＝docs/design/ben-e-installer.md §1・§2・§5・§6-3。裁定＝decisions.md 89・90・91。
 ; 是正＝同 §11-8（敵対検分の medium 6 件・low 4 件・2026-09-05・是正席 opus）。
-; 呼び方＝build/installer-build.ps1 が ISCC に /D を 7 本渡す。この檔に版・路・上流 pin を書き写さない。
+; 呼び方＝build/installer-build.ps1 が ISCC に /D を 8 本渡す。この檔に版・路・上流 pin を書き写さない。
 ;   /DAppVersion=v2.0.9 /DAppVersionNumeric=2.0.9 /DFlavor=cuda|radeon
 ;   /DSrcApp=<build/out/app> /DSrcExe=<build/out/launcher/win-x64> /DRepo=<リポの根> /DOutDir=<出力先>
+;   /DSrcCpuFast=<build/out/cpu-fast>
 ; 檔の形＝UTF-8 BOM 付き・CRLF（.gitattributes:7 の *.iss text eol=crlf）。日本語はこの檔にだけ置く。
 
 #ifndef AppVersion
@@ -17,6 +19,9 @@
 #endif
 #ifndef SrcExe
   #error SrcExe is not defined (build/out/launcher/win-x64)
+#endif
+#ifndef SrcCpuFast
+  #error SrcCpuFast is not defined (build/out/cpu-fast)
 #endif
 #ifndef Repo
   #error Repo is not defined (the repository root; docs are copied from here)
@@ -213,6 +218,16 @@
 #if !FileExists(SrcApp + "\ledger\runtime-cpu.json")
   #error ledger/runtime-cpu.json is missing (both releases ship every runtime ledger since the dual release)
 #endif
+; CPU（高速）（docs/design/cpu-fast.md §8）＝台帳 2 檔と、自分たちで組んだ実行ファイル 1 檔。
+#if !FileExists(SrcApp + "\ledger\runtime-cpu-fast.json")
+  #error ledger/runtime-cpu-fast.json is missing (both releases ship every runtime ledger since the dual release)
+#endif
+#if !FileExists(SrcApp + "\ledger\models-v5.json")
+  #error ledger/models-v5.json is missing (the voice data of the cpu-fast runtime)
+#endif
+#if !FileExists(SrcCpuFast + "\irodori-cpu.exe")
+  #error irodori-cpu.exe is missing (run build/build-irodori-cpu.ps1 first)
+#endif
 #if !FileExists(SourcePath + "\release-flavor-" + Flavor + ".txt")
   #error installer/release-flavor-<flavor>.txt is missing (the marker the launcher reads to tell which release it is)
 #endif
@@ -284,6 +299,7 @@ Type: filesandordirs; Name: "{app}\server"
 Type: filesandordirs; Name: "{app}\ledger"
 Type: filesandordirs; Name: "{app}\licenses"
 Type: filesandordirs; Name: "{app}\voices\presets"
+Type: filesandordirs; Name: "{app}\cpu-fast"
 ; 旧名のスタートメニューの近道を 1 本消す（裁定 109 の改名）。
 ; Inno は [Icons] の名が変わっても **旧名の .lnk を消さない**（消えるのはアンインストールのときだけ・
 ; しかも消す名は「いま入っている版が書き込んだ名」）＝更新導入では新旧 2 本が並ぶ。
@@ -314,6 +330,10 @@ Source: "{#SrcExe}\PenImc_cor3.dll";             DestDir: "{app}"; Flags: ignore
 Source: "{#SrcExe}\PresentationNative_cor3.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcExe}\vcruntime140_cor3.dll";       DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcExe}\wpfgfx_cor3.dll";             DestDir: "{app}"; Flags: ignoreversion
+; **CPU（高速）の実行ファイル 1 檔**（docs/design/cpu-fast.md §8）＝build/build-irodori-cpu.ps1 が組む。
+; アプリの樹（build/out/app）には入れない（門 A-4 が .exe を断る）。隣に置いてある控え
+; （.sha256・build-info.json・unstripped）は入れない＝名指しの 1 行だけ。検査＝installer-build.ps1 の門 A-8。
+Source: "{#SrcCpuFast}\irodori-cpu.exe"; DestDir: "{app}\cpu-fast"; Flags: ignoreversion
 Source: "{#SrcApp}\server\*";   DestDir: "{app}\server";   Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__,*.pyc"
 Source: "{#SrcApp}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__,*.pyc"
 Source: "{#SrcApp}\voices\*";   DestDir: "{app}\voices";   Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__,*.pyc"
@@ -329,6 +349,7 @@ Source: "{#SrcApp}\voices\*";   DestDir: "{app}\voices";   Flags: ignoreversion 
 ;   [Code] の NextButtonClick が断つので衝突しない（敵対検分 medium 4 の手当て）。
 Source: "{#SrcApp}\ledger\README.md";         DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\models.json";       DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\models-v5.json";    DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\python-embed.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\vc_redist.json";    DestDir: "{app}\ledger"; Flags: ignoreversion
 ; 両対応版（裁定 168-2）＝台帳は全部入れる（どちらの素性でも同じ）。
@@ -345,6 +366,7 @@ Source: "{#SrcApp}\ledger\runtime-rocm-gfx1031.json"; DestDir: "{app}\ledger"; F
 Source: "{#SrcApp}\ledger\runtime-rocm-gfx1032.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\runtime-rocm-gfx1010.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
 Source: "{#SrcApp}\ledger\runtime-cpu.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
+Source: "{#SrcApp}\ledger\runtime-cpu-fast.json"; DestDir: "{app}\ledger"; Flags: ignoreversion
 ; **どちらの素性の setup で入れたかの印**（1 語＝cuda／radeon）。台帳が全部入るようになったので、
 ; アプリは台帳からは素性を決められない。この 1 檔と導入先の名で決める（データの置き場・錠・更新の行き先）。
 Source: "{#SourcePath}\release-flavor-{#Flavor}.txt"; DestDir: "{app}"; DestName: "release-flavor.txt"; Flags: ignoreversion
@@ -382,6 +404,8 @@ Filename: "{app}\IrodoriTtsYwk.Launcher.exe"; \
 ; {app} を filesandordirs で丸ごと消す形は採らない（CHM 逐語の「DON'T DO THIS!」）。
 ; {app}\server はこちらが作った枝で利用者の檔が 1 つも無い。dirifempty は中身が在れば何もしない。
 Type: filesandordirs; Name: "{app}\server"
+; {app}\cpu-fast も同じ＝irodori-cpu.exe だけの枝で、利用者の檔は無い。
+Type: filesandordirs; Name: "{app}\cpu-fast"
 Type: dirifempty;     Name: "{app}"
 ; ↑ **データ樹はここに書かない**（裁定 132／133 ⑴ でも同じ）。理由は junction である＝
 ;   filesandordirs を reparse point に撃つと **路だけが消えて実体（D:\ywk-data 等）が孤児になる**。
@@ -408,10 +432,16 @@ Type: dirifempty;     Name: "{app}"
 ;     空きは 14.45 GiB→**最大 15 GB ほど**・9.55 GiB→**最大 10 GB ほど**（4 通りの内訳は帳面へ）。
 ;   ・両対応版（裁定 168-2）＝どちらの素性の setup も同じ中身なので、量の札も 1 つにする。量は使う GPU で変わる
 ;     （RTX＝約 5.3 GB・Radeon＝約 4.8〜5.2 GB）ので「約 5 GB」、空きは多い方（RTX の 15 GB）を言う。
-ja.ReadyLabel2a=ここで入るのはアプリ本体（約 96 MB）だけです。動かすための一式と声のデータ（約 5 GB）は、最初にこのアプリを開いたときにダウンロードします。%n%nインストールを続行するには「インストール」を、設定の確認や変更を行うには「戻る」をクリックしてください。
-ja.ReadyLabel2b=ここで入るのはアプリ本体（約 96 MB）だけです。動かすための一式と声のデータ（約 5 GB）は、最初にこのアプリを開いたときにダウンロードします。%n%nインストールを続行するには「インストール」をクリックしてください。
-ja.FinishedLabel=ご使用のコンピューターに [name] がセットアップされました。%n%n最初に開くと、お知らせが 1 つ出ます。同意すると、はじめの準備（約 5 GB のダウンロード・10 分ほど）が始まります。途中で最大 15 GB ほどの空きが要ります。
-ja.FinishedLabelNoIcons=ご使用のコンピューターに [name] がセットアップされました。%n%n最初に開くと、お知らせが 1 つ出ます。同意すると、はじめの準備（約 5 GB のダウンロード・10 分ほど）が始まります。途中で最大 15 GB ほどの空きが要ります。
+;   ・CPU（高速）を足した版（v2.2.0・2026-12-29）＝どの動かし方でも嘘にならない書き方に替えた。
+;     ダウンロードの合計（台帳の size の総和）＝CPU（高速）1,788,256,872 B（1.8 GB）／CPU 3.8 GB／
+;     Radeon 4.8〜5.3 GB／RTX 5.6 GB（cu126 は 6.3 GB）＝「約 2〜6 GB」。空き＝GPU は最大 15 GB（据え置き）・
+;     CPU（高速）は 28,499,656＋同×2.79＋1,759,757,216＝約 1.87 GB＝「2 GB ほど」（ランチャの文と同じ）。
+;     本体の量は「約 96 MB」が古かった（v2.0.7 で同梱の声が 11 本減り、exe も小さくなった）＝いま足し直すと
+;     exe とネイティブ 5 檔 66,689,560 B＋樹 約 6.5 MB＋irodori-cpu.exe 約 2.1 MB＋docs＋unins000 の対 約 4.4 MB＝「約 80 MB」。
+ja.ReadyLabel2a=ここで入るのはアプリ本体（約 80 MB）だけです。動かすための一式と声のデータ（約 2〜6 GB・動かし方で変わります）は、最初にこのアプリを開いたときにダウンロードします。%n%nインストールを続行するには「インストール」を、設定の確認や変更を行うには「戻る」をクリックしてください。
+ja.ReadyLabel2b=ここで入るのはアプリ本体（約 80 MB）だけです。動かすための一式と声のデータ（約 2〜6 GB・動かし方で変わります）は、最初にこのアプリを開いたときにダウンロードします。%n%nインストールを続行するには「インストール」をクリックしてください。
+ja.FinishedLabel=ご使用のコンピューターに [name] がセットアップされました。%n%n最初に開くと、お知らせが 1 つ出ます。同意すると、はじめの準備（約 2〜6 GB のダウンロード・数分から 10 分ほど）が始まります。途中で要る空きは、GPU で動かすときは最大 15 GB ほど、CPU（高速）なら 2 GB ほどです。
+ja.FinishedLabelNoIcons=ご使用のコンピューターに [name] がセットアップされました。%n%n最初に開くと、お知らせが 1 つ出ます。同意すると、はじめの準備（約 2〜6 GB のダウンロード・数分から 10 分ほど）が始まります。途中で要る空きは、GPU で動かすときは最大 15 GB ほど、CPU（高速）なら 2 GB ほどです。
 
 [Code]
 
@@ -438,7 +468,9 @@ const
     試作の世代の Radeon の台帳は、いちばん大きい物（gfx1200）でも cu126 より小さい。 }
   PeakDiskBytes = 15515873265;
   PeakDiskText  = '15 GB';
-  FetchText     = '約 5 GB';
+  FetchText     = '約 2〜6 GB';
+  { CPU（高速）だけは桁が違う＝空きが 15 GB に届かない機体でも、この動かし方なら入ることを言い添える。 }
+  PeakCpuFastText = '2 GB';
   BytesPerGiB = 1073741824;
   { 画面に出す桁は 10 進で丸める（憲章 §6-1＝画面は GB・詳細と帳面は GiB のまま）＝
     上の PeakDiskBytes は 1 バイトも動かさない（空きの判定はバイトで行う）。 }
@@ -516,8 +548,8 @@ begin
     「取得」「変種」「初回取得」「ランチャ」「落とすバイト」「GiB」を落とし、内訳は帳面へ回した。 }
   SuppressibleMsgBox('ダウンロードした物は ' + DataDir() + ' に入ります。'
        + 'このドライブの空きは約 ' + IntToStr(FreeBytes div BytesPerGB) + ' GB です。' + #13#10
-       + 'はじめの準備には途中で最大 ' + PeakDiskText + ' ほどの空きが要ります'
-       + '（ダウンロードするのは ' + FetchText + '）。' + #13#10
+       + 'はじめの準備には、GPU で動かすときは途中で最大 ' + PeakDiskText + ' ほど、CPU（高速）なら '
+       + PeakCpuFastText + ' ほどの空きが要ります（ダウンロードするのは ' + FetchText + '）。' + #13#10
        + 'このまま入れられます。準備を始めるときに、アプリがもう一度確かめます。',
        mbInformation, MB_OK, IDOK);
 end;

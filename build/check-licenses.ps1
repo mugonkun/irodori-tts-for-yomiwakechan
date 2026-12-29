@@ -111,6 +111,16 @@ $required = @(
     'silentcipher/LICENSE',
     'dacvae/LICENSE',
     'irodori-tts-for-yomiwakechan/LICENSE',
+    # docs/design/cpu-fast.md section 8: irodori-cpu.exe ships inside the setup (ruling 7), with the
+    # llvm-mingw runtime parts linked into it, and its v5 model is fetched by the first run.
+    'irodori-cpu/LICENSE',
+    'irodori-cpu/CHANGES.md',
+    'llvm-mingw/LICENSE.TXT',
+    'llvm-mingw/COPYING.MinGW-w64-runtime.txt',
+    'llvm-mingw/COPYING.winpthreads.txt',
+    'irodori-tts-v5-small-pdd/LICENSE',
+    'irodori-tts-v5-small-pdd/LICENSE.distilled-decoder.txt',
+    'irodori-tts-v5-small-pdd/LICENSE.md',
     'first-run-notices.md'
 )
 foreach ($p in $required) {
@@ -151,7 +161,18 @@ $mustContain = @(
     @{ file = 'irodori-tts-for-yomiwakechan/LICENSE';      needle = 'Permission is hereby granted' },
     @{ file = 'dacvae/LICENSE';                            needle = 'Apache License' },
     @{ file = 'irodori-tts-v4.1-small/LICENSE.md';         needle = 'Permission is hereby granted' },
-    @{ file = 'semantic-dacvae-japanese-32dim/LICENSE.md'; needle = 'Permission is hereby granted' }
+    @{ file = 'semantic-dacvae-japanese-32dim/LICENSE.md'; needle = 'Permission is hereby granted' },
+    @{ file = 'irodori-cpu/LICENSE';                       needle = 'Apache License' },
+    # Apache-2.0 section 4(b): the note that says our build is a modified one.
+    @{ file = 'irodori-cpu/CHANGES.md';                    needle = 'Copyright 2026 Sakasegawa' },
+    @{ file = 'irodori-cpu/CHANGES.md';                    needle = 'patches/irodori-cpu/' },
+    @{ file = 'llvm-mingw/LICENSE.TXT';                    needle = 'LLVM Exceptions' },
+    @{ file = 'llvm-mingw/COPYING.MinGW-w64-runtime.txt';  needle = 'MinGW-w64 runtime licensing' },
+    @{ file = 'llvm-mingw/COPYING.winpthreads.txt';        needle = 'Permission is hereby granted' },
+    @{ file = 'irodori-tts-v5-small-pdd/LICENSE';          needle = 'Permission is hereby granted' },
+    # The distilled decoder's file holds both texts (its origin is Apache-2.0).
+    @{ file = 'irodori-tts-v5-small-pdd/LICENSE.distilled-decoder.txt'; needle = 'Permission is hereby granted' },
+    @{ file = 'irodori-tts-v5-small-pdd/LICENSE.distilled-decoder.txt'; needle = 'Apache License' }
 )
 foreach ($m in $mustContain) {
     $f = Join-Path $LicenseDir ($m.file -replace '/', '\')
@@ -162,12 +183,15 @@ foreach ($m in $mustContain) {
     }
 }
 
-# Ethical Restrictions must be reproduced with the v4.1-Small weights (design doc section 1).
-$eth = Join-Path $LicenseDir 'irodori-tts-v4.1-small\LICENSE.md'
-if (Test-Path -LiteralPath $eth) {
-    $t = [System.IO.File]::ReadAllText($eth)
-    if ($t -notmatch 'Ethical') {
-        $problems.Add('licenses/irodori-tts-v4.1-small/LICENSE.md has no Ethical Restrictions section')
+# Ethical Restrictions must be reproduced with the v4.1-Small weights (design doc section 1), and
+# with the v5 weights of cpu-fast, whose cards carry the same four (docs/design/cpu-fast.md).
+foreach ($weights in @('irodori-tts-v4.1-small', 'irodori-tts-v5-small-pdd')) {
+    $eth = Join-Path $LicenseDir ($weights + '\LICENSE.md')
+    if (Test-Path -LiteralPath $eth) {
+        $t = [System.IO.File]::ReadAllText($eth)
+        if ($t -notmatch 'Ethical') {
+            $problems.Add('licenses/' + $weights + '/LICENSE.md has no Ethical Restrictions section')
+        }
     }
 }
 
@@ -190,6 +214,11 @@ if (Test-Path -LiteralPath $notesFile) {
     $copyleftHits = New-Object System.Collections.Generic.List[string]
     foreach ($lf in (Get-ChildItem -LiteralPath $LedgerDir -Filter '*.json' -File)) {
         $l = Read-YwkJsonFile -Path $lf.FullName
+        # A model ledger has "repos" and no "items". Every repository the first run fetches weights
+        # from has to be named in the text shown before it does (decisions.md 46).
+        if ($l.PSObject.Properties.Name -contains 'repos') {
+            foreach ($rp in $l.repos) { $null = $topics.Add([string]$rp.repo) }
+        }
         if (-not ($l.PSObject.Properties.Name -contains 'items')) { continue }
         foreach ($it in $l.items) {
             $itemName = [string]$it.name
@@ -216,7 +245,8 @@ if (Test-Path -LiteralPath $notesFile) {
             }
         }
     }
-    foreach ($n in @('torch', 'vc_redist.x64', 'python')) {
+    # irodori-cpu and llvm-mingw are in no ledger: they arrive inside the setup, not by a fetch.
+    foreach ($n in @('torch', 'vc_redist.x64', 'python', 'irodori-cpu', 'llvm-mingw')) {
         $null = $topics.Add($n)
     }
     if ($copyleftHits.Count -gt 0) {

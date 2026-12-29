@@ -7,25 +7,29 @@
 # Design  : docs/design/ben-e-installer.md section 3 (gate A, gate B), section 10-3 (I-1..I-9),
 #           section 16 (A-7 was added by the corrective seat; design 3-2 still says "gate A 5").
 # Canon   : decisions.md 8 (no third party bytes), 22, 37 (the 11 wavs are OUR output), 46,
-#           88 (5), 89, 90 (two flavours, the two AppId GUIDs), 91 (seven /D switches).
+#           88 (5), 89, 90 (two flavours, the two AppId GUIDs), 91 (the /D switches; eight since SrcCpuFast).
 #
 # Stages (the order has reasons; see the design doc section 3-1):
 #   0  the version, read from the ONE place that defines it (launcher/Directory.Build.props).
 #      AppDisplayVersion carries a leading 'v'; the .iss wants both forms, so both are made here.
 #   1  build/assemble-app.ps1            (skipped by -SkipAssemble) -> build/out/app
 #   2  build/release-build.ps1 -SkipZip  (skipped by -SkipPublish)  -> build/out/launcher/win-x64
-#   3  GATE A (7 checks) on the distributable tree, BEFORE ISCC
-#   4  ISCC.exe with seven /D switches and /O
+#   3  GATE A (8 checks) on the distributable tree, BEFORE ISCC
+#   4  ISCC.exe with eight /D switches and /O
 #   5  GATE B (3 checks) on the setup that came out
 #   6  sha256 + bytes into build/out/installer/SHA256SUMS.txt and build/out/installer-log/*.log
 #
 # The exit code is THE NUMBER OF FAILED GATES (0 = all passed). With -All the two flavours are
-# built in one run and the failures of both are summed (at most 2 x 10 = 20). A missing compiler or
+# built in one run and the failures of both are summed (at most 2 x 11 = 22). A missing compiler or
 # a missing input throws instead: that is not a gate, it is an unusable workshop -- and a throw
 # leaves EXIT 64, never a gate count, so "exit 1" can only ever mean "one gate failed".
 # Measured 2026-09-05 (the defect this rule closes): making SHA256SUMS.txt read only made the run
 # die inside gate B-3 with EXIT=1 and no DONE line and no JSON report, which read exactly like one
 # failed gate. The trap below also writes the report it got to, with died=true in it.
+#
+# NOT built here: build/out/cpu-fast/irodori-cpu.exe (docs/design/cpu-fast.md section 8). It needs a
+# pinned toolchain and a 1.76 GB model, so build/build-irodori-cpu.ps1 makes it beforehand; gate A-8
+# checks what that run left behind and gate B-1 checks that exactly that exe went into the setup.
 #
 # build/out/ is not tracked (decisions.md 22 / build/check-tree.ps1): nothing here is committed.
 #
@@ -129,7 +133,10 @@ trap {
 # Same day, later: the four older Radeon generations (RX 6000 / RX 5700) joined as experimental too
 # (ledger\runtime-rocm-gfx1030/1031/1032/1010.json; 105 -> 109 files).
 # v2.1.4 (2026-12-25, decisions.md 172): server\ywk_gpu_pressure.py joined the tree (109 -> 110 files).
-$ExpectedAppFiles = 110
+# v2.2.0 (2026-12-29, docs/design/cpu-fast.md): 110 -> 122 files = 2 ledgers (runtime-cpu-fast.json,
+# models-v5.json) + 2 server modules (ywk_cpu_backend.py, ywk_emoji_tags.py) + 8 licence files
+# (licenses\irodori-cpu, licenses\llvm-mingw, licenses\irodori-tts-v5-small-pdd). Moved on purpose.
+$ExpectedAppFiles = 122
 # 裁定 160 (2026-09-24): 11 preset wavs (28,739,044 B) left the tree; measured 5,389,166 B at v2.0.7 final (executor bound, 98 files).
 # v2.0.12 (2026-12-23): two files grew and nothing else moved (100 files). server\ywk_server.py (the stdio
 # guard, /ywk/status.synthesis, the parent watch) and licenses\README.md + licenses\dotnet\README.md (the
@@ -150,7 +157,9 @@ $ExpectedAppFiles = 110
 # v2.1.3 (2026-12-25, decisions.md 171): 6,139,576 -> 6,147,897 B. patches\0004 (weights streamed to the GPU)
 # adds lines to inference_runtime.py, and ywk_server.py notes which load path ran.
 # v2.1.4 (2026-12-25, decisions.md 172): 6,147,897 -> 6,169,486 B. ywk_gpu_pressure.py (new) and its wiring in ywk_server.py.
-$ExpectedAppBytes = @([int64]6169486)
+# v2.2.0 (2026-12-29, docs/design/cpu-fast.md): 6,169,486 -> 6,376,848 B. COMPUTED, not measured: the sizes of
+# the working tree laid over the v2.1.4 build/out/app. Confirm it with the first real assemble.
+$ExpectedAppBytes = @([int64]6376848)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --
@@ -164,7 +173,10 @@ $ExpectedAppBytes = @([int64]6169486)
 #                            without it no model is ever fetched.
 #   ywk_server.py            the server the launcher starts.
 #   ywk_params.py            imported by ywk_server.py.
-# build/assemble-app.ps1 writes the same four names into build/out/assemble-log/assemble-app.json as
+#   ywk_cpu_backend.py       ywk_server.py imports it under YWK_VARIANT=cpu-fast; without it that way of
+#                            running dies at start.
+#   ywk_emoji_tags.py        imported by ywk_server.py / the backend: emoji -> tags of the v5 model.
+# build/assemble-app.ps1 writes the wrapper names into build/out/assemble-log/assemble-app.json as
 # "wrapper_files"; that file is read below as a SECOND sheet, so a wrapper file added there and not
 # added here is still caught.
 $RequiredAppFiles = @(
@@ -172,6 +184,8 @@ $RequiredAppFiles = @(
     'server\ywk_fetch_models.py',
     'server\ywk_params.py',
     'server\ywk_server.py',
+    'server\ywk_cpu_backend.py',
+    'server\ywk_emoji_tags.py',
     'voices\presets.json',
     'licenses\first-run-notices.md'
 )
@@ -226,19 +240,34 @@ $SizeExemptExeName = 'IrodoriTtsYwk.Launcher.exe'
 # 裁定 160 (2026-09-24, v2.0.7): 11 preset wavs left the tree, so the setup shrank from 75.5 MB to
 # 57,996,513 / 57,997,995 B (55.31 MiB, measured on the first v2.0.7 build). Band = that figure +-4 MiB,
 # rounded to whole MiB; the old band (68.0-76.0 MiB) is history.
+# v2.2.0 (2026-12-29): irodori-cpu.exe (2.1 MB, under 1 MB compressed) joins; v2.1.4 was 57,486,360 B, so
+# the band still holds it and does not move.
 $SetupMinBytes = [int64]53477376   # 51.0 MiB
 $SetupMaxBytes = [int64]61865984   # 59.0 MiB
 $SetupBandLabel = '51.0-59.0 MiB'
 
 # Ledgers. The .iss names them one by one per flavour (it cannot use a wildcard: a rocm ledger in a
 # CUDA install makes ReleaseFlavor.cs:32-34 report "Radeon" and cu130/cu126 vanish from the UI).
-$LedgerShared = @('README.md', 'models.json', 'python-embed.json', 'vc_redist.json')
+$LedgerShared = @('README.md', 'models.json', 'models-v5.json', 'python-embed.json', 'vc_redist.json')
 # 裁定 168-2 (2026-12-24, the dual release): BOTH flavours ship EVERY runtime ledger. Which release an
 # installation is no longer follows from its ledgers -- the launcher reads {app}\release-flavor.txt and the
 # install folder name instead (ReleaseFlavor.cs TryDetectFromMarker) -- so the old rule above ("a rocm
 # ledger in a CUDA install turns it into Radeon") no longer applies. The five rocm-gfx11xx/12xx ledgers
 # are the experimental Radeon generations (RX 7000 / RX 9000, never run on real hardware).
-$LedgerKnownRuntimes = @('runtime-cpu.json', 'runtime-cu126.json', 'runtime-cu130.json', 'runtime-rocm-gfx1151.json', 'runtime-rocm-gfx1100.json', 'runtime-rocm-gfx1101.json', 'runtime-rocm-gfx1102.json', 'runtime-rocm-gfx1200.json', 'runtime-rocm-gfx1201.json', 'runtime-rocm-gfx1030.json', 'runtime-rocm-gfx1031.json', 'runtime-rocm-gfx1032.json', 'runtime-rocm-gfx1010.json')
+$LedgerKnownRuntimes = @('runtime-cpu.json', 'runtime-cpu-fast.json', 'runtime-cu126.json', 'runtime-cu130.json', 'runtime-rocm-gfx1151.json', 'runtime-rocm-gfx1100.json', 'runtime-rocm-gfx1101.json', 'runtime-rocm-gfx1102.json', 'runtime-rocm-gfx1200.json', 'runtime-rocm-gfx1201.json', 'runtime-rocm-gfx1030.json', 'runtime-rocm-gfx1031.json', 'runtime-rocm-gfx1032.json', 'runtime-rocm-gfx1010.json')
+
+# Gate A-8. irodori-cpu.exe, the one native program this project builds itself and ships (ruling 7 in
+# docs/design/cpu-fast.md section 1). It lives OUTSIDE build/out/app, because gate A-4 refuses every
+# .exe there and has to go on doing so. 8 MiB is four times the 2,123,776 B it measures: the cap is
+# there to stop the unstripped copy or a model from taking its place.
+$CpuFastExeName = 'irodori-cpu.exe'
+$CpuFastMaxBytes = [int64]8388608
+# Everything the exe may load: Windows itself and the Universal C Runtime. Anything else would be a
+# DLL the setup does not carry.
+$CpuFastImportPattern = '^(KERNEL32\.dll|ucrtbase\.dll|api-ms-win-crt-[a-z0-9-]+\.dll)$'
+# Every .exe / .dll the setup may carry, by name (gate B-1).
+$ShippedBinaries = @('IrodoriTtsYwk.Launcher.exe', 'D3DCompiler_47_cor3.dll', 'PenImc_cor3.dll',
+    'PresentationNative_cor3.dll', 'vcruntime140_cor3.dll', 'wpfgfx_cor3.dll', $CpuFastExeName)
 
 # ------------------------------------------------------------------ helpers
 
@@ -250,7 +279,7 @@ function Get-YwkFlavorRuntimeLedgers {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$Name)
     # The same set for both flavours (裁定 168-2). $Name is kept so the call sites do not move.
-    return @('runtime-cu130.json', 'runtime-cu126.json', 'runtime-rocm-gfx1151.json', 'runtime-rocm-gfx1100.json', 'runtime-rocm-gfx1101.json', 'runtime-rocm-gfx1102.json', 'runtime-rocm-gfx1200.json', 'runtime-rocm-gfx1201.json', 'runtime-rocm-gfx1030.json', 'runtime-rocm-gfx1031.json', 'runtime-rocm-gfx1032.json', 'runtime-rocm-gfx1010.json', 'runtime-cpu.json')
+    return @('runtime-cu130.json', 'runtime-cu126.json', 'runtime-rocm-gfx1151.json', 'runtime-rocm-gfx1100.json', 'runtime-rocm-gfx1101.json', 'runtime-rocm-gfx1102.json', 'runtime-rocm-gfx1200.json', 'runtime-rocm-gfx1201.json', 'runtime-rocm-gfx1030.json', 'runtime-rocm-gfx1031.json', 'runtime-rocm-gfx1032.json', 'runtime-rocm-gfx1010.json', 'runtime-cpu.json', 'runtime-cpu-fast.json')
 }
 
 function Get-YwkPowerShellHost {
@@ -391,11 +420,142 @@ function Get-YwkAppTreeFiles {
     return @{ Files = $out.ToArray(); Skipped = $skipped }
 }
 
+function Get-YwkMember {
+    <#
+      .SYNOPSIS
+        One value out of a ConvertFrom-Json object by its path ('smoke.with_model'), or $null.
+      .DESCRIPTION
+        Set-StrictMode makes a missing property a terminating error, and in a gate a missing property
+        is a finding, not a reason for the run to die.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()]$Object, [Parameter(Mandatory = $true)][string]$Path)
+    $cur = $Object
+    foreach ($name in ($Path -split '\.')) {
+        if ($null -eq $cur) { return $null }
+        # By the pipeline: '.Properties.Name' of an object with no property at all is an error itself.
+        if (@($cur.PSObject.Properties | ForEach-Object { $_.Name }) -notcontains $name) { return $null }
+        $cur = $cur.$name
+    }
+    return $cur
+}
+
+function Test-YwkCpuFastExe {
+    <#
+      .SYNOPSIS
+        Gate A-8: is the irodori-cpu.exe in this folder the one build-irodori-cpu.ps1 checked?
+      .DESCRIPTION
+        The exe is judged against the three files that build leaves next to each other: the exe,
+        irodori-cpu.exe.sha256 and build-info.json. The patches are compared with the repository's
+        too, so that an exe built before the last change of a patch cannot be wrapped.
+      .OUTPUTS
+        @{ Ok = <bool>; Detail = <string>; Warnings = <string[]>; Bytes = <int64>; Sha256 = <string> }
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Dir,
+        [Parameter(Mandatory = $true)][string]$PatchDir,
+        [AllowEmptyString()][string]$ToolchainRoot = ''
+    )
+    $bad = New-Object System.Collections.Generic.List[string]
+    $warn = New-Object System.Collections.Generic.List[string]
+    $exe = Join-Path $Dir $CpuFastExeName
+    if (-not (Test-Path -LiteralPath $exe)) {
+        return @{ Ok = $false; Detail = ($exe + ' is missing (run build/build-irodori-cpu.ps1 first)')
+                  Warnings = @(); Bytes = [int64]0; Sha256 = '' }
+    }
+    $bytes = [int64](Get-Item -LiteralPath $exe).Length
+    $sha = (Get-YwkSha256 -Path $exe).ToLowerInvariant()
+    if ($bytes -ge $CpuFastMaxBytes) {
+        $bad.Add($CpuFastExeName + ' is ' + $bytes + ' B (must be under ' + $CpuFastMaxBytes + ' B)')
+    }
+
+    # (1) the recorded sha256
+    $shaFile = $exe + '.sha256'
+    if (-not (Test-Path -LiteralPath $shaFile)) {
+        $bad.Add($CpuFastExeName + '.sha256 is missing')
+    } else {
+        $recorded = ([System.IO.File]::ReadAllText($shaFile).Trim() -split '\s+')[0].ToLowerInvariant()
+        if ($recorded -ne $sha) { $bad.Add('the exe is ' + $sha + ' but ' + $CpuFastExeName + '.sha256 says ' + $recorded) }
+    }
+
+    # (2) what the build recorded about itself
+    $version = ''
+    $toolchain = ''
+    $infoPath = Join-Path $Dir 'build-info.json'
+    $info = $null
+    if (-not (Test-Path -LiteralPath $infoPath)) {
+        $bad.Add('build-info.json is missing')
+    } else {
+        try { $info = Read-YwkJsonFile -Path $infoPath } catch { $bad.Add('build-info.json cannot be read: ' + $_.Exception.Message) }
+    }
+    if ($null -ne $info) {
+        $version = [string](Get-YwkMember -Object $info -Path 'version')
+        $toolchain = [string](Get-YwkMember -Object $info -Path 'toolchain.name')
+        if ([string](Get-YwkMember -Object $info -Path 'sha256') -ne $sha) { $bad.Add('build-info.json describes another exe (its sha256 differs)') }
+        if ([string](Get-YwkMember -Object $info -Path 'size') -ne [string]$bytes) { $bad.Add('build-info.json describes another exe (its size differs)') }
+        if ((Get-YwkMember -Object $info -Path 'smoke.with_model') -ne $true) {
+            $bad.Add('build-info.json does not say the smoke checks ran with the model (-SkipModelChecks builds do not ship)')
+        }
+        $skipped = @(Get-YwkMember -Object $info -Path 'smoke.skipped' | Where-Object { -not [string]::IsNullOrEmpty([string]$_) })
+        if ($skipped.Count -gt 0) { $warn.Add('A-8 the build skipped ' + $skipped.Count + ' smoke check(s): ' + ($skipped -join ', ')) }
+        if ([string](Get-YwkMember -Object $info -Path 'isa_audit.violations') -ne '0') { $bad.Add('build-info.json does not record an ISA audit with 0 violations') }
+        $builtWith = @(Get-YwkMember -Object $info -Path 'patches' | Where-Object { $null -ne $_ } |
+            ForEach-Object { [string](Get-YwkMember -Object $_ -Path 'name') + '=' + [string](Get-YwkMember -Object $_ -Path 'sha256') } | Sort-Object)
+        $inRepo = @(Get-ChildItem -LiteralPath $PatchDir -Filter '*.patch' -File |
+            ForEach-Object { $_.Name + '=' + (Get-YwkSha256 -Path $_.FullName).ToLowerInvariant() } | Sort-Object)
+        if (($builtWith -join '|') -ne ($inRepo -join '|')) {
+            $bad.Add('the exe was not built from the patches now in patches/irodori-cpu (build it again)')
+        }
+    }
+
+    # (3) the exe says the version it was built as. Only run once the bytes are known to be ours.
+    if (($bad.Count -eq 0) -and (-not [string]::IsNullOrEmpty($version))) {
+        try {
+            $r = Invoke-YwkNative -FilePath $exe -Arguments @('--version') -WorkingDirectory $Dir -TimeoutSeconds 30 -StdioEncoding 'utf8'
+            $said = ($r.StdOut).Trim()
+            if (($r.ExitCode -ne 0) -or ($said -ne ('irodori-cpu ' + $version))) {
+                $bad.Add('--version printed "' + $said + '" with exit code ' + $r.ExitCode + ' (want "irodori-cpu ' + $version + '")')
+            }
+        } catch {
+            $bad.Add('the exe could not be run: ' + $_.Exception.Message)
+        }
+    } elseif ([string]::IsNullOrEmpty($version)) {
+        $bad.Add('build-info.json carries no version')
+    }
+
+    # (4) the import table, read from the exe itself. A machine without the toolchain cannot do this;
+    #     that is said aloud and is not a failure (the build run has already refused a wrong import).
+    $importNote = 'imports NOT read (no llvm-objdump)'
+    $dump = ''
+    if ((-not [string]::IsNullOrEmpty($ToolchainRoot)) -and (-not [string]::IsNullOrEmpty($toolchain))) {
+        $dump = Join-Path $ToolchainRoot ($toolchain + '\bin\llvm-objdump.exe')
+    }
+    if ([string]::IsNullOrEmpty($dump) -or (-not (Test-Path -LiteralPath $dump))) {
+        $warn.Add('A-8 llvm-objdump was not found (' + $dump + '): the import table of ' + $CpuFastExeName + ' was NOT checked in this run')
+    } else {
+        $r = Invoke-YwkNative -FilePath $dump -Arguments @('-p', $exe) -StdioEncoding 'utf8'
+        $dlls = @([regex]::Matches($r.StdOut, '(?m)^\s*DLL Name:\s*(\S+)\s*$') | ForEach-Object { $_.Groups[1].Value })
+        if (($r.ExitCode -ne 0) -or ($dlls.Count -eq 0)) {
+            $bad.Add('llvm-objdump read no import table (exit code ' + $r.ExitCode + ')')
+        }
+        foreach ($d in $dlls) {
+            if ($d -notmatch $CpuFastImportPattern) { $bad.Add('the exe loads ' + $d + ', which is neither KERNEL32 nor the Universal C Runtime') }
+        }
+        $importNote = $dlls.Count.ToString() + ' import(s), KERNEL32 and the UCRT only'
+    }
+
+    $detail = $CpuFastExeName + ' ' + $version + ', ' + $bytes + ' B, sha256 ' + $sha + ', smoke checks passed with the model, ' + $importNote
+    if ($bad.Count -gt 0) { $detail = $bad.Count.ToString() + ' problem(s): ' + ($bad -join ' ; ') }
+    return @{ Ok = ($bad.Count -eq 0); Detail = $detail; Warnings = $warn.ToArray(); Bytes = $bytes; Sha256 = $sha }
+}
+
 # ------------------------------------------------------------------ paths and log
 
 $repo    = Get-YwkRepoRoot
 $srcApp  = Join-Path $repo 'build\out\app'
 $srcExe  = Join-Path $repo 'build\out\launcher\win-x64'
+$srcCpuFast = Join-Path $repo 'build\out\cpu-fast'
 $issPath = Join-Path $repo 'installer\irodori-tts-ywk.iss'
 $props   = Join-Path $repo 'launcher\Directory.Build.props'
 $exeName = 'IrodoriTtsYwk.Launcher.exe'
@@ -555,6 +715,13 @@ foreach ($f in $appFiles) {
 }
 Write-YwkLog -Message ('distributable tree: ' + $appFiles.Count + ' file(s), ' + $appBytes + ' B (' +
     [math]::Round($appBytes / 1MB, 2) + ' MiB); ' + $scan.Skipped + ' __pycache__/.pyc file(s) left out of the scan')
+
+# Read once, recorded for each flavour (gate A-8): both setups carry the same exe.
+$cpuFast = Test-YwkCpuFastExe -Dir $srcCpuFast -PatchDir (Join-Path $repo 'patches\irodori-cpu') `
+    -ToolchainRoot (Join-Path $env:LOCALAPPDATA 'speech-cpp-trial\toolchain')
+foreach ($w in $cpuFast.Warnings) {
+    Write-YwkLog -Level 'WARN' -Message $w
+}
 
 $iscc = Get-YwkIsccPath -Override $IsccPath
 Write-YwkLog -Message ('ISCC = ' + $iscc)
@@ -803,6 +970,10 @@ if (-not $a7ok) {
 }
 Add-YwkGateResult -FlavorName $fl -Id 'A-7' -Title 'the named load-bearing files are in the tree' -Ok $a7ok -Detail $a7detail
 
+# ------------------------------------------------------------------ GATE A-8: irodori-cpu.exe
+
+Add-YwkGateResult -FlavorName $fl -Id 'A-8' -Title 'irodori-cpu.exe is the checked build' -Ok $cpuFast.Ok -Detail $cpuFast.Detail
+
 # ------------------------------------------------------------------ 4. ISCC
 
 # Gate A is a STOP, not a report. A tree that failed A-4 or A-5 carries something that must not be
@@ -837,6 +1008,7 @@ $isccArgs = @(
     ('/DFlavor=' + $fl),
     ('/DSrcApp=' + $srcApp.TrimEnd('\')),
     ('/DSrcExe=' + $srcExe.TrimEnd('\')),
+    ('/DSrcCpuFast=' + $srcCpuFast.TrimEnd('\')),
     ('/DRepo=' + $repo.TrimEnd('\')),
     ('/DOutDir=' + $OutDir.TrimEnd('\')),
     ('/O' + $OutDir.TrimEnd('\')),
@@ -876,7 +1048,9 @@ foreach ($l in @($successLine | Select-Object -First 1)) {
 #   (2) the compile log ships exactly the ledger set of this flavour and none of the other's
 #       (this is the "no mixing" proof: it reads what was PUT IN the setup, not what was on disk);
 #   (3) no __pycache__ / *.pyc and none of the internal docs (acceptance.md, contract.md,
-#       install.md, radeon.md) got in, and docs\guide.md -- the one user-facing doc -- did.
+#       install.md, radeon.md) got in, and docs\guide.md -- the one user-facing doc -- did;
+#   (4) irodori-cpu.exe, from the folder gate A-8 checked, went in exactly once, and no other .exe
+#       or .dll than the named ones did (gate A-4 cannot see what lies outside build/out/app).
 $b1problems = New-Object System.Collections.Generic.List[string]
 if ($isccRun.ExitCode -ne 0) {
     $b1problems.Add('ISCC exited ' + $isccRun.ExitCode + ' (1 = command line, 2 = compile aborted); see ' + $isccLogPath)
@@ -885,6 +1059,8 @@ if (-not (Test-Path -LiteralPath $setupPath)) {
     $b1problems.Add('the setup is not on disk: ' + $setupPath)
 }
 $shippedLedgers = New-Object System.Collections.Generic.List[string]
+$cpuFastShipped = 0
+$cpuFastSource = Join-Path $srcCpuFast $CpuFastExeName
 $sawGuideDoc = $false
 # Stage G (low 30): every file the compile put under {app}\docs, by name. The gate below refuses
 # anything that is not one of the two user-facing documents.
@@ -918,6 +1094,10 @@ foreach ($line in $compressing) {
     # So sieve on the repo root, not on the word 'docs' -- otherwise build\out\app\ledger\README.md
     # and the two upstream READMEs would be counted as shipped documents.
     $src = ($t -replace '^\s*Compressing:\s*', '')
+    if ($src -eq $cpuFastSource) { $cpuFastShipped = $cpuFastShipped + 1 }
+    if (($src -match '(?i)\.(exe|dll)$') -and ($ShippedBinaries -notcontains (Split-Path -Leaf $src))) {
+        $b1problems.Add('a binary that is on no list was compressed into the setup: ' + $src)
+    }
     if ($src.StartsWith($docSourcePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
         $rest = $src.Substring($docSourcePrefix.Length)
         if ($rest -notmatch '\\') {
@@ -957,13 +1137,16 @@ if ($isccRun.ExitCode -eq 0) {
     }
     # The other half of the same question: the ONE user-facing doc has to be in there.
     # Asserted the way the ledger set is, so that dropping the line is as loud as adding one.
+    if ($cpuFastShipped -ne 1) {
+        $b1problems.Add('cpu-fast\' + $CpuFastExeName + ' went into the setup ' + $cpuFastShipped + ' time(s), expected 1 (the .iss [Files] list)')
+    }
     if (-not $sawGuideDoc) {
         $b1problems.Add('docs\guide.md was NOT compressed into the setup (the .iss [Files] list)')
     }
 }
 $b1ok = ($b1problems.Count -eq 0)
 $b1detail = 'exit 0, ' + $compressing.Count + ' file(s) compressed in ' + $isccSeconds + ' s, ledger = ' +
-    (($shippedLedgers | Sort-Object) -join ' ') + ', docs\guide.md shipped, ' +
+    (($shippedLedgers | Sort-Object) -join ' ') + ', docs\guide.md and cpu-fast\' + $CpuFastExeName + ' shipped, ' +
     $isccWarnings.Count + ' warning(s)'
 if (-not $b1ok) {
     $b1detail = ($b1problems -join ' ; ')
@@ -1057,6 +1240,7 @@ $built.Add([ordered]@{
     app_files     = $appFiles.Count
     app_bytes     = $appBytes
     exe_bytes     = $exeBytes
+    cpu_fast_exe  = $cpuFast.Sha256
     stopped_at    = $stoppedAt
 })
 
