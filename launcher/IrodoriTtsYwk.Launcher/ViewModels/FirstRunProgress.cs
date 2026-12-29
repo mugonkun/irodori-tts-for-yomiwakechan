@@ -15,6 +15,11 @@ namespace IrodoriTtsYwk.Launcher.ViewModels;
 /// 取得 .50／モデル .25／展開 .10／確認 .10／起動 .05。憲章にこの数は書かない。
 /// </para>
 /// <para>
+/// <b>CPU（高速）だけは配り方が違う</b>＝一式が 30 MB・声のデータが 1.76 GB なので、同じ重みでは
+/// 数秒で 60 % まで進んだあと、残りの数分を 25 % 分だけで過ごすことになる。
+/// 取得 .05／展開 .05／モデル .75／確認 .10／起動 .05（総和は 1 のまま）。
+/// </para>
+/// <para>
 /// <b>組み直したのは決裁 137 である</b>（v2.0.1（2））＝新しく書いた檔を 1 度読む段
 /// （<see cref="FirstRunStep.Warmup"/>）がバーの下に入ったので、取得から .05・モデルから .05 を
 /// その段へ回した。<b>総和は 1 のまま</b>で、段の並びも変わらないから<b>バーは逆行しない</b>。
@@ -41,6 +46,15 @@ public static class FirstRunProgress
     /// <summary>起動の確認の取り分。</summary>
     public const double StartWeight = 0.05;
 
+    /// <summary>取得の取り分（CPU（高速））。</summary>
+    public const double CpuFastDownloadWeight = 0.05;
+
+    /// <summary>展開の取り分（CPU（高速））。</summary>
+    public const double CpuFastInstallWeight = 0.05;
+
+    /// <summary>モデルの取り分（CPU（高速））。</summary>
+    public const double CpuFastModelsWeight = 0.75;
+
     /// <summary>
     /// 段とその段の進み（0〜1）から、<b>全体の進み</b>（0〜1）を作る（<b>純関数</b>）。
     /// <list type="bullet">
@@ -52,20 +66,25 @@ public static class FirstRunProgress
     /// </list>
     /// <paramref name="fraction"/> が範囲外・NaN でも戻りは必ず 0〜1 に収まる。
     /// </summary>
-    public static double Overall(FirstRunStep step, double fraction)
+    /// <param name="step">いまの段。</param>
+    /// <param name="fraction">その段の進み。</param>
+    /// <param name="variant">動かし方（CPU（高速）だけ重みが違う。null＝ふつうの重み）。</param>
+    public static double Overall(FirstRunStep step, double fraction, string? variant = null)
     {
         var f = double.IsNaN(fraction) ? 0 : Math.Clamp(fraction, 0, 1);
+        var fast = Contracts.RuntimeVariants.IsCpuFast(variant);
+        var download = fast ? CpuFastDownloadWeight : DownloadWeight;
+        var install = fast ? CpuFastInstallWeight : InstallWeight;
+        var models = fast ? CpuFastModelsWeight : ModelsWeight;
 
         return step switch
         {
             FirstRunStep.Notices or FirstRunStep.Variant => 0,
-            FirstRunStep.Download => Clamp(f * DownloadWeight),
-            FirstRunStep.Install => Clamp(DownloadWeight + (f * InstallWeight)),
-            FirstRunStep.Models => Clamp(DownloadWeight + InstallWeight + (f * ModelsWeight)),
-            FirstRunStep.Warmup => Clamp(
-                DownloadWeight + InstallWeight + ModelsWeight + (f * WarmupWeight)),
-            FirstRunStep.Start => Clamp(
-                DownloadWeight + InstallWeight + ModelsWeight + WarmupWeight + (f * StartWeight)),
+            FirstRunStep.Download => Clamp(f * download),
+            FirstRunStep.Install => Clamp(download + (f * install)),
+            FirstRunStep.Models => Clamp(download + install + (f * models)),
+            FirstRunStep.Warmup => Clamp(download + install + models + (f * WarmupWeight)),
+            FirstRunStep.Start => Clamp(download + install + models + WarmupWeight + (f * StartWeight)),
             FirstRunStep.Done => 1,
 
             // 列挙に無い値＝知らない段。**手前なら 0・先なら 1**（＝直前に出した値のまま）。

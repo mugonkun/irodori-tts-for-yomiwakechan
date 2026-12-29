@@ -240,11 +240,19 @@ public static class BandText
         "GPU のメモリを空けています。読み分けちゃん2 で使っているときは、十数秒ほどで代わりの声に切り替わります。"
         + "再開には 30 秒〜1 分かかります。";
 
+    /// <summary>同・CPU で動かす回（空けるのは GPU ではない・待ちの秒は測っていないので言わない）。</summary>
+    public const string SleepingWhyCpu =
+        "パソコンのメモリを空けています。読み分けちゃん2 で使っているときは、十数秒ほどで代わりの声に切り替わります。"
+        + "再開には少し時間がかかります。";
+
     /// <summary>再開の間の名乗り。</summary>
     public const string Resuming = "再開の準備中…";
 
     /// <summary>再開の間の理由 1 行（「初めてのとき…数分」は、初めての起動の文＝ここでは出さない）。</summary>
     public const string ResumingWhy = "声を読み込んでいます。再開には 30 秒〜1 分ほどかかります。";
+
+    /// <summary>同・CPU で動かす回。</summary>
+    public const string ResumingWhyCpu = "声を読み込んでいます。";
 
     /// <summary>GPU を切り替えている間。</summary>
     public const string Switching = "GPU を切り替えています…";
@@ -256,6 +264,13 @@ public static class BandText
     public const string AudioBrokenWhy =
         "準備のための読み上げで出た音が、無音か、こわれていました。設定の「使う GPU」で別の GPU に切り替えるか、"
         + "〔結果の知らせ方〕で知らせてください。";
+
+    /// <summary>同・CPU で動かしている回の名乗り（別の GPU を勧めても直らない）。</summary>
+    public const string AudioBrokenHeadlineCpu = "声を正しく作れていません。";
+
+    /// <summary>同・CPU の回の理由と、次にする事。</summary>
+    public const string AudioBrokenWhyCpu =
+        "準備のための読み上げで出た音が、無音か、こわれていました。設定の「詳細」で動かし方を変えてください。";
 
     /// <summary>その 1 手。</summary>
     public const string AudioBrokenAction = "設定を開く";
@@ -325,6 +340,14 @@ public static class BandText
 
     private const string RuntimeMissingMarker = "変種「";
     private const string ModelsMissingMarker = "モデルがまだありません（不足＝";
+
+    /// <summary>
+    /// CPU（高速）の実行ファイルが無いので起こさなかった回の内部の 1 行（<b>逐語</b>＝綴るのは
+    /// <see cref="MainViewModel.StartServerAsync"/>・見分けるのは下の <c>Explain</c>）。
+    /// </summary>
+    public const string CpuFastExeMissingReason =
+        "CPU（高速）の実行ファイル（irodori-cpu.exe）が見つかりません。アプリを入れ直してください。";
+
     private const string GpuNotFoundMarker = " が見つかりません。設定で GPU を選び直してください。";
     private const string DriverRefusalMarker = "このドライバ（";
     private const string DriverRefusalNoAlternative = UiStrings.SwitchInFirstRun + "。";
@@ -354,6 +377,7 @@ public static class BandText
     public static BandLine For(ServerState state, string? internalReason, BandContext? ctx = null)
     {
         var facts = ctx ?? new BandContext();
+        var onCpu = RuntimeVariants.IsCpu(facts.Variant);
         var reason = internalReason?.Trim();
         if (reason?.Length == 0)
         {
@@ -374,7 +398,7 @@ public static class BandText
         if (blockedWhileUp || SmartAppControlNotice.Blocked(reason, facts.SmartAppControl))
         {
             // 名乗る語は状態が決める（是正・検分 medium 4）＝立ったままの回に「止まりました。」は嘘。
-            return SmartAppControlNotice.Band(state);
+            return SmartAppControlNotice.Band(state, facts.Variant);
         }
 
         // 応答が消えて降格した回は**赤にしない**（帯は「準備しています…」へ戻る＝§2-1a D3）。
@@ -413,7 +437,8 @@ public static class BandText
             case Services.Control.ControlContract.StateLoading when state is ServerState.Stopped:
                 return facts.Resuming
                     ? new BandLine(
-                        BandSeverity.Neutral, WithSeconds(Resuming, facts.ElapsedSeconds), ResumingWhy, null,
+                        BandSeverity.Neutral, WithSeconds(Resuming, facts.ElapsedSeconds),
+                        onCpu ? ResumingWhyCpu : ResumingWhy, null,
                         BandActionKind.None)
                     : new BandLine(
                         BandSeverity.Neutral, PreparingWith(facts.ElapsedSeconds), null, null,
@@ -421,7 +446,8 @@ public static class BandText
 
             case Services.Control.ControlContract.StateSleeping when state is ServerState.Stopped:
                 return new BandLine(
-                    BandSeverity.Neutral, Sleeping, SleepingWhy, UiStrings.WakeButton, BandActionKind.Wake);
+                    BandSeverity.Neutral, Sleeping, onCpu ? SleepingWhyCpu : SleepingWhy,
+                    onCpu ? UiStrings.WakeButtonCpu : UiStrings.WakeButton, BandActionKind.Wake);
         }
 
         if (state is ServerState.Failed)
@@ -435,7 +461,8 @@ public static class BandText
         if (facts.AudioBroken && state is ServerState.Ready or ServerState.Warming && facts.AudioBroken)
         {
             return new BandLine(
-                BandSeverity.Bad, AudioBrokenHeadline, AudioBrokenWhy, AudioBrokenAction,
+                BandSeverity.Bad, onCpu ? AudioBrokenHeadlineCpu : AudioBrokenHeadline,
+                onCpu ? AudioBrokenWhyCpu : AudioBrokenWhy, AudioBrokenAction,
                 BandActionKind.OpenSettings);
         }
 
@@ -443,7 +470,8 @@ public static class BandText
         if (facts.Resuming && state is ServerState.Starting or ServerState.Listening && facts.Resuming)
         {
             return new BandLine(
-                BandSeverity.Neutral, WithSeconds(Resuming, facts.ElapsedSeconds), ResumingWhy, null,
+                BandSeverity.Neutral, WithSeconds(Resuming, facts.ElapsedSeconds),
+                        onCpu ? ResumingWhyCpu : ResumingWhy, null,
                 BandActionKind.None);
         }
 
@@ -545,6 +573,18 @@ public static class BandText
                     ? MissingModelsLine(ctx.MissingModelCount)
                     : "はじめの準備が最後まで済んでいません。";
             return Fail("まだ準備が終わっていません。", why, "はじめの準備をする", BandActionKind.FirstRun);
+        }
+
+        // CPU（高速）の実行ファイルはアプリに入っている物＝はじめの準備をやり直しても戻らない。
+        if (string.Equals(reason, CpuFastExeMissingReason, StringComparison.Ordinal))
+        {
+            return Fail(
+                "読み上げに必要なファイルが見つかりません。",
+                "CPU（高速）で使うファイル（irodori-cpu.exe）がありません"
+                    + "（ウイルス対策ソフトが取り除いたときなどに起きます）。"
+                    + "アプリを入れ直すか、設定の「詳細」で別の動かし方を選んでください。",
+                "設定の詳細を開く",
+                BandActionKind.OpenSettings);
         }
 
         // A3＝設定に覚えてある GPU が居ない。
@@ -822,8 +862,8 @@ public static class BandText
     /// あちらは <c>rocm-gfx1151</c> に「Radeon gfx1151」を、<c>cuda</c> に「CUDA 版」を返す。
     /// <c>gfx1151</c> は憲章 附録 5 が「綴りだけを落とす」と決めた語であり、
     /// 「CUDA 版」だけ・「ROCm 版」だけの名乗りは `v2-spec.md` §6-1（版の名は
-    /// <b>RTX（CUDA）／Radeon（ROCm）の併記が正</b>）に反する。ここに置く 4 語は
-    /// 憲章 §6-1 の「変種」の欄（CUDA 13.0／CUDA 12.6／ROCm／CPU）と同じ物である。
+    /// <b>RTX（CUDA）／Radeon（ROCm）の併記が正</b>）に反する。ここに置く語は
+    /// 憲章 §6-1 の「変種」の欄（CUDA 13.0／CUDA 12.6／ROCm／CPU）と、あとから足した CPU（高速）である。
     /// </para>
     /// <para>
     /// <b>公開してあるのは、はじめの準備も同じ 4 語で名乗るためである</b>（v2.0 段 B・
@@ -835,6 +875,7 @@ public static class BandText
         RuntimeVariants.Cu130 => "CUDA 13.0",
         RuntimeVariants.Cu126 => "CUDA 12.6",
         RuntimeVariants.RocmGfx1151 => "ROCm",
+        RuntimeVariants.CpuFast => "CPU（高速）",
         RuntimeVariants.Cpu => "CPU",
         var other when RuntimeVariants.IsRocm(other) => "ROCm",
         _ => "いまの動かし方",

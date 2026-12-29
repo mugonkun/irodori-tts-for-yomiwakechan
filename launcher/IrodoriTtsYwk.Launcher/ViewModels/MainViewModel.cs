@@ -387,7 +387,10 @@ public sealed class MainViewModel : ObservableObject
             cts.CancelAfter(TimeSpan.FromSeconds(6));
             var gpus = await enumerator
                 .EnumerateAsync(
-                    new GpuEnumerationRequest(paths.ResolvePythonExe(vm.Variant), TimeSpan.FromSeconds(5)),
+                    // CPU（高速）の python は torch を持たない＝GPU を聞いても答えられないので渡さない。
+                    new GpuEnumerationRequest(
+                        RuntimeVariants.UsesTorch(vm.Variant) ? paths.ResolvePythonExe(vm.Variant) : null,
+                        TimeSpan.FromSeconds(5)),
                     cts.Token)
                 .ConfigureAwait(true);
 
@@ -415,8 +418,16 @@ public sealed class MainViewModel : ObservableObject
 
         // モデル＝変種の python.exe で server/ywk_fetch_models.py を子プロセス実行する
         // （取得席の ModelFetcher。展開が済んだ後の段なので python.exe はここで解決できる）。
+        // CPU（高速）だけは python を使わず、v5 の 1 檔をランチャが直に取る。
         vm.ModelFetcher = async (progress, token) =>
         {
+            if (RuntimeVariants.IsCpuFast(vm.Variant))
+            {
+                var fetchRelay = new Progress<DownloadProgress>(p => progress.Report(
+                    new ModelFetchProgress(FirstRunViewModel.Describe(p), p.Fraction, p.Eta)));
+                return await FetchCpuFastModelAsync(fetchRelay, token).ConfigureAwait(false);
+            }
+
             var pythonExe = paths.ResolvePythonExe(vm.Variant);
             if (pythonExe is null)
             {
@@ -425,7 +436,7 @@ public sealed class MainViewModel : ObservableObject
             }
 
             var fetcher = new ModelFetcher(
-                pythonExe, paths.ServerDir, paths.LedgerPath("models"), paths.HfHomeDir);
+                pythonExe, paths.ServerDir, paths.LedgerPath(LedgerFileNames.ModelsFor(vm.Variant)), paths.HfHomeDir);
 
             // **数も渡す**（決裁 137 の是正・検分）＝<c>ModelFetchEvent.Fraction</c> は
             // 取得系が 0.5 秒ごとに配る <c>overall_downloaded</c> から出来ているのに、
@@ -466,6 +477,26 @@ public sealed class MainViewModel : ObservableObject
                 : [];
 
         return vm;
+    }
+
+    /// <summary>
+    /// CPU（高速）の声のデータを取る（はじめの準備と「入れ直す」の両方がここを通る）。
+    /// <b>取り手の生の 1 行は檔へだけ</b>落とす（画面は、呼ぶ側の平語の 1 行）。
+    /// </summary>
+    private async Task<bool> FetchCpuFastModelAsync(
+        IProgress<DownloadProgress> progress, CancellationToken cancellationToken)
+    {
+        if (AppServices.Downloader is not { } downloader)
+        {
+            LogFile.Append("声のデータを取る道具が組み込まれていません。");
+            return false;
+        }
+
+        var result = await new CpuFastModelFetcher(downloader, _paths)
+            .FetchAsync(progress, cancellationToken)
+            .ConfigureAwait(false);
+        LogFile.Append(result.Message);
+        return result.Ok;
     }
 
     /// <summary>
@@ -575,6 +606,14 @@ public sealed class MainViewModel : ObservableObject
         // 契約 ⑽＝「誰が起こしたか」と「動いているべき」を制御の口へ伝える（口の頼み事の中から
         // 呼ばれた回は、あちらが出所を書き換えない）。使う GPU は解決した後でもう 1 度渡す。
         AppServices.Control?.Tracker.NoteLocalStart(null);
+
+        // CPU（高速）の実行ファイルは**アプリに同梱**＝無ければ、はじめの準備では戻せない。1.8 GB を
+        // 落とさせてから断らないよう、一式と声のデータの検査より先に見る。
+        if (RuntimeVariants.IsCpuFast(_settings.Variant) && !System.IO.File.Exists(_paths.CpuFastExePath))
+        {
+            FailBeforeStart(BandText.CpuFastExeMissingReason);
+            return false;
+        }
 
         var pythonExe = _paths.ResolvePythonExe(_settings.Variant);
         if (pythonExe is null)
@@ -752,11 +791,12 @@ public sealed class MainViewModel : ObservableObject
             gpuIndex,
             offlineHuggingFace: true,
             driverVersion: driverVersion,
-            installedVariants: VariantGate.DetectInstalled(_paths.LedgerDir),
+            installedVariants: VariantGate.DetectInstalled(_paths.LedgerDir, _paths.CanOfferCpuFast()),
             extraEnvironment: ControlEnvironment(resolvedGpu));
 
         AppServices.Control?.Tracker.NoteGpu(
-            resolvedGpu is null ? null : Services.Control.GpuCatalog.IdForUuid(resolvedGpu.Uuid));
+            resolvedGpu is null ? null : Services.Control.GpuCatalog.IdForUuid(resolvedGpu.Uuid),
+            runsOnCpu: RuntimeVariants.IsCpu(_settings.Variant));
 
         Status.AppendLog("起動：" + request.BaseAddress + "（変種 " + _settings.Variant + "）");
 
@@ -838,7 +878,7 @@ public sealed class MainViewModel : ObservableObject
         }
 
         // 勧める先は**ウィザードが出す一覧と同じ物**から選ぶ（＝開いた先の初期値と食い違わない）。
-        var choices = AppServices.RuntimeChoices(_paths.LedgerDir);
+        var choices = AppServices.RuntimeChoices(_paths);
         var recommended = VariantRecommendation.Recommend(
             choices, new DriverProbe(driverVersion, 1, Probed: true));
 
@@ -878,7 +918,7 @@ public sealed class MainViewModel : ObservableObject
     /// </summary>
     private string? RecommendedAlternative(string? driverVersion)
     {
-        var choices = AppServices.RuntimeChoices(_paths.LedgerDir);
+        var choices = AppServices.RuntimeChoices(_paths);
         var recommended = VariantRecommendation.Recommend(
             choices, new DriverProbe(driverVersion, 1, Probed: true));
 
@@ -1148,19 +1188,24 @@ public sealed class MainViewModel : ObservableObject
         }
 
         var missing = MissingCacheRequests(plan);
-        if (missing.Count == 0)
+
+        // CPU（高速）の「入れ直す」は、声のデータも新しくなっていれば一緒に取る（RebuildRuntimeCoreAsync）。
+        var modelBytes = RuntimeVariants.IsCpuFast(_settings.Variant)
+            ? CpuFastModelFetcher.MissingBytes(_paths)
+            : 0;
+        if (missing.Count == 0 && modelBytes == 0)
         {
             return line + "（" + UiStrings.RefetchNothingToDo + "）";
         }
 
-        var bytes = 0L;
+        var bytes = modelBytes;
         foreach (var request in missing)
         {
             bytes += request.ExpectedSize ?? 0;
         }
 
         return line + "（" + UiStrings.RefetchMissingHead
-            + missing.Count.ToString(CultureInfo.InvariantCulture)
+            + (missing.Count + (modelBytes > 0 ? 1 : 0)).ToString(CultureInfo.InvariantCulture)
             + UiStrings.RefetchMissingMiddle + UiText.RoundedGigabytes(bytes)
             + UiStrings.RefetchMissingTail + "）";
     }
@@ -1213,7 +1258,11 @@ public sealed class MainViewModel : ObservableObject
         Status.BeginRebuild();
         try
         {
-            await RebuildRuntimeCoreAsync(cancel.Token).ConfigureAwait(true);
+            if (await RebuildRuntimeCoreAsync(cancel.Token).ConfigureAwait(true)
+                && RuntimeVariants.IsCpuFast(_settings.Variant))
+            {
+                await RefetchCpuFastModelAsync(cancel.Token).ConfigureAwait(true);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -1239,7 +1288,37 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    private async Task RebuildRuntimeCoreAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// 版の更新で v5 の声のデータも新しくなっていた回は、「入れ直す」の 1 押しで一緒に取る
+    /// （揃っていれば何もしない）。v4 の差分は、今までどおり、はじめの準備の段が取る。
+    /// </summary>
+    private async Task RefetchCpuFastModelAsync(CancellationToken cancellationToken)
+    {
+        if (CpuFastModelFetcher.MissingBytes(_paths) == 0)
+        {
+            return;
+        }
+
+        // 記録は段が変わった所だけ（1.8 GB を 0.2 秒ごとに書くと、記録がこれで埋まる）。
+        DownloadPhase? logged = null;
+        var progress = new Progress<DownloadProgress>(p =>
+        {
+            var line = FirstRunViewModel.Describe(p);
+            Status.ApplyRebuildProgress(line, p.Fraction ?? 0);
+            if (logged != p.Phase)
+            {
+                logged = p.Phase;
+                Status.AppendLog(line);
+            }
+        });
+
+        var ok = await FetchCpuFastModelAsync(progress, cancellationToken).ConfigureAwait(true);
+        Status.AppendLog(ok ? "声のデータを新しくしました。" : FirstRunViewModel.ModelsFailedLine);
+        RefreshAcquisition();
+    }
+
+    /// <returns>一式が整ったか（偽＝途中で止まった。理由は記録に在る）。</returns>
+    private async Task<bool> RebuildRuntimeCoreAsync(CancellationToken cancellationToken)
     {
         var installer = AppServices.RuntimeInstaller;
         var ledger = FirstRunViewModel.ReadLedgerFile<LedgerFile>(
@@ -1249,7 +1328,7 @@ public sealed class MainViewModel : ObservableObject
             Status.AppendLog(installer is null
                 ? "展開系が組み込まれていないので、実行系を組み直せません。"
                 : "取得台帳が読めないので、実行系を組み直せません。");
-            return;
+            return false;
         }
 
         if (AppServices.Server.ProcessId is not null)
@@ -1261,7 +1340,7 @@ public sealed class MainViewModel : ObservableObject
         // 済まない回（設定が OFF・写しが無い・6 割超が動いた・締めが通らない）は下の丸ごとへ落ちる。
         if (await TryDifferentialAsync(ledger, cancellationToken).ConfigureAwait(true))
         {
-            return;
+            return true;
         }
 
         var plan = FirstRunViewModel.TryPlan(_paths, _settings.Variant, skipVcRedist: true, out var reason);
@@ -1269,7 +1348,7 @@ public sealed class MainViewModel : ObservableObject
         {
             Status.AppendLog("取得台帳が読めないので、実行系を組み直せません"
                 + (reason is null ? "。" : "（" + reason + "）。"));
-            return;
+            return false;
         }
 
         // ⑴ cache に原檔が揃っていなければ取得から（取得系が無ければそこで止まる）。
@@ -1282,7 +1361,7 @@ public sealed class MainViewModel : ObservableObject
                 Status.AppendLog("取得キャッシュに原檔が "
                     + missing.Count.ToString(CultureInfo.InvariantCulture)
                     + " 件足りませんが、取得系が組み込まれていません。");
-                return;
+                return false;
             }
 
             var missingBytes = 0L;
@@ -1307,7 +1386,7 @@ public sealed class MainViewModel : ObservableObject
             if (results.FirstOrDefault(static r => !r.Ok) is { } failed)
             {
                 Status.AppendLog("取得に失敗しました：" + (failed.FailureReason ?? "理由が分かりません。"));
-                return;
+                return false;
             }
         }
 
@@ -1333,7 +1412,7 @@ public sealed class MainViewModel : ObservableObject
         {
             Status.AppendLog("実行系を組み直せませんでした："
                 + (install.FailureReason ?? "理由が分かりません。"));
-            return;
+            return false;
         }
 
         RuntimeStamp.Burn(_settings, _paths, _settings.Variant);
@@ -1342,6 +1421,7 @@ public sealed class MainViewModel : ObservableObject
             + install.Files.ToString(CultureInfo.InvariantCulture) + " 檔・"
             + UiText.Bytes(install.Bytes) + "）。");
         CheckRuntimeStamp();
+        return true;
     }
 
     /// <summary>
@@ -1482,7 +1562,7 @@ public sealed class MainViewModel : ObservableObject
             + UiText.Bytes(install.Bytes) + "）");
 
         // 声のデータ（モデル）の差分は**見積りだけ**を記録に残す（取得の道は既存のまま＝§11-4）。
-        var models = ModelDiff.PlanAgainstApplied(_paths);
+        var models = ModelDiff.PlanAgainstApplied(_paths, variant);
         if (ModelDiff.Summary(models) is string summary)
         {
             Status.AppendLog(summary);

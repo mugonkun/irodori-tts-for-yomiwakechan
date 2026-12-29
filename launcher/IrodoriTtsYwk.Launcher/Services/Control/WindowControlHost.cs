@@ -53,7 +53,7 @@ public sealed class WindowControlHost : IControlHost
         {
             // **入っている実行系ぜんぶに聞く**＝RTX 用と Radeon 用が並んでいれば両方（cu130 と cu126 は
             // 同じ板を見るので、一覧の側が id で 1 枚にまとめる）。入っていない実行系には聞かない。
-            foreach (var variant in VariantGate.DetectInstalled(_paths.LedgerDir))
+            foreach (var variant in VariantGate.DetectInstalled(_paths.LedgerDir, _paths.CanOfferCpuFast()))
             {
                 if (RuntimeVariants.IsCpu(variant))
                 {
@@ -161,9 +161,11 @@ public sealed class WindowControlHost : IControlHost
     }
 
     /// <summary>同じ実行系の仲間か（cu130 と cu126 はどちらも CUDA＝利用者の選んだ方を動かさない）。</summary>
-    /// <remarks>Radeon は世代ごとに一式が違う＝Radeon どうしは綴りが同じ回だけ「同じ」。</remarks>
-    private static bool SameRuntime(string left, string right) =>
-        RuntimeVariants.IsRocm(left) || RuntimeVariants.IsRocm(right)
-            ? string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase)
-            : RuntimeVariants.IsCpu(left) == RuntimeVariants.IsCpu(right);
+    /// <remarks>
+    /// CUDA どうしのほかは、綴りが同じ回だけ「同じ」＝Radeon は世代ごとに一式が違い、CPU の 2 つも別物。
+    /// ここで CPU と CUDA を取り違えると、GPU を選んでも動かし方が CPU のまま残る。
+    /// </remarks>
+    public static bool SameRuntime(string left, string right) =>
+        (RuntimeVariants.IsCuda(left.Trim()) && RuntimeVariants.IsCuda(right.Trim()))
+        || string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
 }

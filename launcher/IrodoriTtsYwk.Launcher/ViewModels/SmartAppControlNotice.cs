@@ -66,6 +66,10 @@ public static class SmartAppControlNotice
         "Application Control policy",
         "blocked by your organization",
         "Smart App Control",
+
+        // CPU（高速）＝止められるのは拡張ではなく子の実行ファイル（python の Popen）。その失敗は
+        // 「[WinError 4551] 〈OS の文〉」の形で来るので、番号で見れば機体の表示言語に依らない。
+        "WinError 4551",
     ];
 
     /// <summary>
@@ -117,7 +121,8 @@ public static class SmartAppControlNotice
     /// `v2-copy.md` §3-1 は「止まりました。」を失敗の行にだけ充てている）。
     /// 丸は<b>どちらでも赤</b>＝直すまで参照ボイスは 1 本も鳴らない。
     /// </param>
-    public static BandLine Band(ServerState state = ServerState.Failed) => new(
+    /// <param name="variant">いまの動かし方（CPU（高速）だけ、止められた物の例を言い替える）。</param>
+    public static BandLine Band(ServerState state = ServerState.Failed, string? variant = null) => new(
         BandSeverity.Bad,
         state switch
         {
@@ -125,7 +130,7 @@ public static class SmartAppControlNotice
             ServerState.Warming => BandText.ReadyWarming,
             _ => BandText.Failed,
         },
-        UiStrings.SmartAppControlFailedWhat + " " + UiStrings.SmartAppControlFailedWhy,
+        Message(variant),
         UiStrings.SmartAppControlOpenSettingsButton,
         BandActionKind.OpenSmartAppControl);
 
@@ -133,8 +138,12 @@ public static class SmartAppControlNotice
     /// 発話テストの 1 行（釦を持てない面なので、⑶ は帯の釦に任せて<b>言わない</b>＝
     /// 同じ事件に 2 つの入口を作らない。帯には <see cref="Band"/> が同時に出る）。
     /// </summary>
-    public static string Message() =>
-        UiStrings.SmartAppControlFailedWhat + " " + UiStrings.SmartAppControlFailedWhy;
+    /// <param name="variant">いまの動かし方（同上）。</param>
+    public static string Message(string? variant = null) =>
+        UiStrings.SmartAppControlFailedWhat + " "
+        + (RuntimeVariants.IsCpuFast(variant)
+            ? UiStrings.SmartAppControlFailedWhyCpuFast
+            : UiStrings.SmartAppControlFailedWhy);
 
     /// <summary>
     /// 設定 → 詳細に出す 1 行（無効な機体は <c>null</c>＝<b>出す物が無い</b>）。

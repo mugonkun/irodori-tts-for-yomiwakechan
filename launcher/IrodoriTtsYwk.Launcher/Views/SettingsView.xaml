@@ -210,10 +210,14 @@
 
             <!-- 1＝使うグラフィックス（UUID の 1 行は消した） -->
             <TextBlock Text="{x:Static vm:UiStrings.SettingsGpuLabel}" Style="{StaticResource Head}" />
+            <!-- CPU（高速）を選んでいる間は板を選ばない＝欄の代わりに 1 行だけ出す。 -->
+            <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsGpuNotUsed}"
+                       AutomationProperties.AutomationId="SettingsGpuNotUsedText"
+                       Visibility="{Binding IsCpuFast, Converter={StaticResource BoolToVis}}" />
             <!-- 上の「使う GPU」と役目を分ける 1 行（Astra の 3 回目の検分 4・司令塔の意見＝消さずに残す）。 -->
             <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsGpuAdvancedNote}"
                        AutomationProperties.AutomationId="SettingsGpuAdvancedNoteText" />
-            <DockPanel>
+            <DockPanel Visibility="{Binding GpuFieldsVisible, Converter={StaticResource BoolToVis}}">
               <Button DockPanel.Dock="Right" Content="{x:Static vm:UiStrings.SettingsRefreshGpuButton}"
                       Padding="12,3" Margin="8,0,0,0"
                       AutomationProperties.AutomationId="SettingsRefreshGpuButton"
@@ -225,9 +229,11 @@
             </DockPanel>
             <TextBlock Style="{StaticResource Note}"
                        AutomationProperties.AutomationId="SettingsGpuMessageText"
+                       Visibility="{Binding GpuFieldsVisible, Converter={StaticResource BoolToVis}}"
                        Text="{Binding GpuMessage, Mode=OneWay}" />
             <TextBlock Style="{StaticResource Note}"
                        AutomationProperties.AutomationId="SettingsDriverText"
+                       Visibility="{Binding GpuFieldsVisible, Converter={StaticResource BoolToVis}}"
                        Text="{Binding DriverText, Mode=OneWay}" />
 
             <!-- 2＝動かし方（押す前に代金を告げる） -->
@@ -240,7 +246,7 @@
             <TextBlock Style="{StaticResource Note}"
                        AutomationProperties.AutomationId="SettingsVariantNameText"
                        Text="{Binding VariantDisplayName, Mode=OneWay}" />
-            <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsVariantNote}" />
+            <TextBlock Style="{StaticResource Note}" Text="{Binding VariantCostNote, Mode=OneWay}" />
             <!-- 下限に届かないドライバの動かし方を選んでいる間の 1 行（裁定 126 の B）＝「適用」が断る。 -->
             <TextBlock Style="{StaticResource Note}" FontWeight="Bold" Foreground="#B00020"
                        AutomationProperties.AutomationId="SettingsVariantBlockText"
@@ -248,25 +254,48 @@
                        Text="{Binding VariantBlockReason, Mode=OneWay}" />
 
             <!-- 3＝音質と速さ（bf16／FP32 は原語のまま＝憲章 §6-2） -->
-            <TextBlock Text="{x:Static vm:UiStrings.SettingsPrecisionLabel}" Style="{StaticResource Head}" />
-            <ComboBox AutomationProperties.AutomationId="SettingsPrecisionCombo"
-                      ItemsSource="{Binding PrecisionChoices}"
-                      SelectedItem="{Binding PrecisionChoice, Mode=TwoWay}"
-                      IsEnabled="{Binding PrecisionEnabled, Mode=OneWay}" />
-            <TextBlock Style="{StaticResource Note}"
-                       AutomationProperties.AutomationId="SettingsPrecisionNoteText"
-                       Text="{Binding PrecisionNote, Mode=OneWay}" />
+            <StackPanel Visibility="{Binding GpuFieldsVisible, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="{x:Static vm:UiStrings.SettingsPrecisionLabel}" Style="{StaticResource Head}" />
+              <ComboBox AutomationProperties.AutomationId="SettingsPrecisionCombo"
+                        ItemsSource="{Binding PrecisionChoices}"
+                        SelectedItem="{Binding PrecisionChoice, Mode=TwoWay}"
+                        IsEnabled="{Binding PrecisionEnabled, Mode=OneWay}" />
+              <TextBlock Style="{StaticResource Note}"
+                         AutomationProperties.AutomationId="SettingsPrecisionNoteText"
+                         Text="{Binding PrecisionNote, Mode=OneWay}" />
+            </StackPanel>
+
+            <!--
+              3 と 4 の代わり（CPU（高速）を選んでいる間だけ）＝音質と速さの 3 択・使うスレッドの数。
+              上の 3・4 と下の「GPU メモリの上限」は同じ間だけ畳むので、行の数は増えない（上限 12 行）。
+            -->
+            <StackPanel Visibility="{Binding IsCpuFast, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="{x:Static vm:UiStrings.SettingsCpuFastQualityLabel}" Style="{StaticResource Head}" />
+              <ComboBox AutomationProperties.AutomationId="SettingsCpuFastQualityCombo"
+                        ItemsSource="{Binding CpuFastDecoderChoices}"
+                        SelectedValuePath="Value" DisplayMemberPath="Label"
+                        SelectedValue="{Binding CpuFastDecoder, Mode=TwoWay}" />
+              <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsCpuFastQualityNote}" />
+              <TextBlock Text="{x:Static vm:UiStrings.SettingsCpuFastThreadsLabel}" Style="{StaticResource Head}" />
+              <ComboBox AutomationProperties.AutomationId="SettingsCpuFastThreadsCombo"
+                        ItemsSource="{Binding CpuFastThreadChoices}"
+                        SelectedValuePath="Value" DisplayMemberPath="Label"
+                        SelectedValue="{Binding CpuFastThreads, Mode=TwoWay}" />
+              <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsCpuFastThreadsNote}" />
+            </StackPanel>
 
             <!-- 4＝声の下ごしらえ -->
-            <TextBlock Text="{x:Static vm:UiStrings.SettingsPrecomputeLabel}" Style="{StaticResource Head}" />
-            <CheckBox Content="{x:Static vm:UiStrings.SettingsPrecomputeCheck}"
-                      IsThreeState="True"
-                      AutomationProperties.AutomationId="SettingsPrecomputeCheck"
-                      IsChecked="{Binding PrecomputeOnStart, Mode=TwoWay}" />
-            <TextBlock Style="{StaticResource Note}"
-                       AutomationProperties.AutomationId="SettingsPrecomputeNoteText"
-                       Text="{Binding PrecomputeNote, Mode=OneWay}" />
-            <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsPrecomputeNote}" />
+            <StackPanel Visibility="{Binding GpuFieldsVisible, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="{x:Static vm:UiStrings.SettingsPrecomputeLabel}" Style="{StaticResource Head}" />
+              <CheckBox Content="{x:Static vm:UiStrings.SettingsPrecomputeCheck}"
+                        IsThreeState="True"
+                        AutomationProperties.AutomationId="SettingsPrecomputeCheck"
+                        IsChecked="{Binding PrecomputeOnStart, Mode=TwoWay}" />
+              <TextBlock Style="{StaticResource Note}"
+                         AutomationProperties.AutomationId="SettingsPrecomputeNoteText"
+                         Text="{Binding PrecomputeNote, Mode=OneWay}" />
+              <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsPrecomputeNote}" />
+            </StackPanel>
 
             <!--
               5＝読み上げの動作（v2.0 段 A-1）。主窓の上に在った起動／停止の帯を廃し、3 釦を
@@ -313,33 +342,35 @@
               長い文は失敗しうるので註で代金を告げる。詳細は 9 行（上限 12）になった。
               置き場は 6 行目の直後＝どちらも「GPU メモリ」の話なので隣に置く（もとの 7・8 行目は 8・9 行目になる）。
             -->
-            <TextBlock Text="{x:Static vm:UiStrings.SettingsGpuMemoryLimitLabel}" Style="{StaticResource Head}" />
-            <StackPanel Orientation="Horizontal">
-              <TextBox Width="80"
-                       AutomationProperties.AutomationId="SettingsGpuMemoryLimitBox"
-                       Text="{Binding GpuMemoryLimitGiB, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
-              <TextBlock VerticalAlignment="Center" Margin="8,0,0,0"
-                         Text="{x:Static vm:UiStrings.SettingsGpuMemoryLimitUnit}" />
+            <StackPanel Visibility="{Binding GpuFieldsVisible, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="{x:Static vm:UiStrings.SettingsGpuMemoryLimitLabel}" Style="{StaticResource Head}" />
+              <StackPanel Orientation="Horizontal">
+                <TextBox Width="80"
+                         AutomationProperties.AutomationId="SettingsGpuMemoryLimitBox"
+                         Text="{Binding GpuMemoryLimitGiB, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                <TextBlock VerticalAlignment="Center" Margin="8,0,0,0"
+                           Text="{x:Static vm:UiStrings.SettingsGpuMemoryLimitUnit}" />
+              </StackPanel>
+              <TextBlock Style="{StaticResource Note}"
+                         AutomationProperties.AutomationId="SettingsGpuMemoryLimitNoteText"
+                         Text="{Binding GpuMemoryLimitNote, Mode=OneWay}" />
+              <!--
+                おすすめ（裁定 160＝司令官の指示 2026-09-24「vram は初期設定と再スキャンで最適な
+                占有メモリを提示していいかもね。」）＝**9 行目の中**に置く（詳細は 9 行のまま）。
+                材料は選んでいる GPU の**専用**メモリだけである（共有は見ない＝同 2026-09-24）。
+                釦は**写しに入れるだけ**＝本物に届くのは下の〔適用〕である（IsDirty の約束は同じ）。
+                GPU を選んでいない・専用メモリが判らない・CPU で動かす回は 1 行も釦も出さない。
+              -->
+              <TextBlock Style="{StaticResource Note}"
+                         AutomationProperties.AutomationId="SettingsGpuMemoryLimitAdviceText"
+                         Visibility="{Binding GpuMemoryLimitAdviceVisible, Converter={StaticResource BoolToVis}}"
+                         Text="{Binding GpuMemoryLimitAdviceText, Mode=OneWay}" />
+              <Button HorizontalAlignment="Left" Padding="12,3" Margin="0,4,0,0"
+                      Content="{x:Static vm:UiStrings.SettingsGpuMemoryLimitAdviceButton}"
+                      AutomationProperties.AutomationId="SettingsGpuMemoryLimitAdviceButton"
+                      Visibility="{Binding GpuMemoryLimitAdviceVisible, Converter={StaticResource BoolToVis}}"
+                      Command="{Binding GpuMemoryLimitAdviceCommand}" />
             </StackPanel>
-            <TextBlock Style="{StaticResource Note}"
-                       AutomationProperties.AutomationId="SettingsGpuMemoryLimitNoteText"
-                       Text="{Binding GpuMemoryLimitNote, Mode=OneWay}" />
-            <!--
-              おすすめ（裁定 160＝司令官の指示 2026-09-24「vram は初期設定と再スキャンで最適な
-              占有メモリを提示していいかもね。」）＝**9 行目の中**に置く（詳細は 9 行のまま）。
-              材料は選んでいる GPU の**専用**メモリだけである（共有は見ない＝同 2026-09-24）。
-              釦は**写しに入れるだけ**＝本物に届くのは下の〔適用〕である（IsDirty の約束は同じ）。
-              GPU を選んでいない・専用メモリが判らない・CPU で動かす回は 1 行も釦も出さない。
-            -->
-            <TextBlock Style="{StaticResource Note}"
-                       AutomationProperties.AutomationId="SettingsGpuMemoryLimitAdviceText"
-                       Visibility="{Binding GpuMemoryLimitAdviceVisible, Converter={StaticResource BoolToVis}}"
-                       Text="{Binding GpuMemoryLimitAdviceText, Mode=OneWay}" />
-            <Button HorizontalAlignment="Left" Padding="12,3" Margin="0,4,0,0"
-                    Content="{x:Static vm:UiStrings.SettingsGpuMemoryLimitAdviceButton}"
-                    AutomationProperties.AutomationId="SettingsGpuMemoryLimitAdviceButton"
-                    Visibility="{Binding GpuMemoryLimitAdviceVisible, Converter={StaticResource BoolToVis}}"
-                    Command="{Binding GpuMemoryLimitAdviceCommand}" />
 
             <!--
               7＝ファイルの場所（v2-copy.md §4 の 7 行目）。**場所は変えられません。**

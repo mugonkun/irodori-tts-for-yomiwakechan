@@ -14,7 +14,8 @@ namespace IrodoriTtsYwk.Launcher.Services.Models;
 /// 変種の <c>python.exe</c> が在る（<see cref="AppPaths.ResolvePythonExe"/> が非 null）。
 /// </param>
 /// <param name="ModelsReady">
-/// pin した revision の檔が <c>HF_HOME/hub</c> に揃っている。
+/// その動かし方の声のデータが揃っている（v4＝pin した revision の檔が <c>HF_HOME/hub</c> に・
+/// v5＝<see cref="AppPaths.CpuFastModelPath"/> の 1 檔）。
 /// <b>台帳が読めない配布樹では真</b>＝判断の材料が無いのに急かさない。
 /// </param>
 /// <param name="MissingModelFiles">
@@ -83,7 +84,7 @@ public static class AcquisitionCheck
         ArgumentException.ThrowIfNullOrWhiteSpace(variant);
 
         var runtimeReady = paths.ResolvePythonExe(variant) is not null;
-        var missing = MissingModelFiles(paths);
+        var missing = MissingModelFiles(paths, variant);
         var modelsReady = missing.Count == 0;
 
         var parts = new List<string>(2);
@@ -102,16 +103,23 @@ public static class AcquisitionCheck
     }
 
     /// <summary>
-    /// 足りないモデルの檔（<c>ledger/models.json</c> が読めなければ<b>空</b>＝判らないので急かさない）。
+    /// <b>その動かし方の</b>足りないモデルの檔。見るのは自分の系統だけ＝GPU の人に v5 を、
+    /// CPU（高速）の人に v4 を取らせない。
+    /// v4 の台帳（<c>ledger/models.json</c>）が読めなければ<b>空</b>＝判らないので急かさない。
     /// </summary>
-    public static IReadOnlyList<string> MissingModelFiles(AppPaths paths)
+    public static IReadOnlyList<string> MissingModelFiles(AppPaths paths, string? variant)
     {
         ArgumentNullException.ThrowIfNull(paths);
+
+        if (RuntimeVariants.IsCpuFast(variant))
+        {
+            return MissingCpuFastModel(paths);
+        }
 
         ModelsLedger ledger;
         try
         {
-            ledger = new LedgerReader(paths.LedgerDir).ReadModels();
+            ledger = new LedgerReader(paths.LedgerDir).ReadModels(variant);
         }
         catch (LedgerException)
         {
@@ -150,6 +158,38 @@ public static class AcquisitionCheck
         }
 
         return missing;
+    }
+
+    /// <summary>
+    /// v5（1 檔・路は固定）の検分。
+    /// <para>
+    /// <b>長さだけでは足りない</b>＝v4 は路に revision が入るので台帳が動けば別の路になるが、v5 の路は
+    /// 動かない。しかも量子化し直しただけの <c>.gguf</c> は長さが同じになりうる。そこで、取った時に置いた
+    /// 台帳の写しの sha256 が今の台帳と違えば「足りない」と読む（写しが無い回は長さだけで見る）。
+    /// </para>
+    /// <para>台帳が読めない回も在否だけは見る＝路は台帳に依らず決まっていて、無ければ必ず起こせない。</para>
+    /// </summary>
+    private static IReadOnlyList<string> MissingCpuFastModel(AppPaths paths)
+    {
+        ModelRepo? repo = null;
+        ModelFile? file = null;
+        try
+        {
+            (repo, file) = CpuFastModelFetcher.FileIn(
+                new LedgerReader(paths.LedgerDir).ReadModels(RuntimeVariants.CpuFast));
+        }
+        catch (LedgerException)
+        {
+            // 下で在否だけを見る
+        }
+
+        var stale = file is not null
+            && ModelDiff.AppliedSha256(paths, RuntimeVariants.CpuFast) is string applied
+            && !string.Equals(applied, file.Sha256?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+        return !stale && Present(paths.CpuFastModelPath, file?.Size)
+            ? []
+            : [(repo is null ? string.Empty : repo.Repo + ":") + AppPaths.CpuFastModelFileName];
     }
 
     /// <summary>

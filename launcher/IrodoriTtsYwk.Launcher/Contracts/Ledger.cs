@@ -279,6 +279,10 @@ public sealed record LedgerItem
 /// <c>ledger/models.json</c>（HF 3 リポ）。<b>取り方が他と違う</b>＝
 /// <c>server/ywk_fetch_models.py</c> を変種の <c>python.exe</c> で子プロセス実行し、
 /// JSON 行の進捗を読む（設計書 §1）。ランチャがこの型を使うのは件数・容量の見積りと検分。
+/// <para>
+/// <c>ledger/models-v5.json</c>（CPU（高速）・1 リポ 1 檔）も同じ形で、こちらだけは
+/// <c>Services/Models/CpuFastModelFetcher.cs</c> が <c>url</c> と <c>sha256</c> を使って直に取る。
+/// </para>
 /// </summary>
 public sealed record ModelsLedger
 {

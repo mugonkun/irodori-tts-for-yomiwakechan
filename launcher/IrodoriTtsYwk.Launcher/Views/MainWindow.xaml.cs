@@ -241,7 +241,8 @@ public partial class MainWindow : Window
             var state = control.Tracker.State;
             _model.Status.ApplyControl(state);
             _model.GpuPicker.ApplyControl(
-                state, control.Tracker.CurrentGpu, control.Tracker.SelectedGpu, control.Tracker.Operation?.Target);
+                state, control.Tracker.CurrentGpu, control.Tracker.SelectedGpu, control.Tracker.Operation?.Target,
+                _model.Status.RunsOnCpu);
 
             // 切り替えが済んだ・落ちた回は、一覧の印（いまの板）を読み直す（数え直しはしない）。
             if (_lastControlState == Services.Control.ControlContract.StateSwitching && state != _lastControlState)
@@ -264,6 +265,7 @@ public partial class MainWindow : Window
             }
             else if (state == Services.Control.ControlContract.StateReady
                      && _lastControlState != state
+                     && !_model.Status.RunsOnCpu
                      && !_model.GpuPicker.Rows.Any(static r => r.Entry.Current))
             {
                 // 使えるようになったのに、一覧に「いま使っている板」が居ない＝はじめの準備が済んだ直後など、
@@ -304,7 +306,9 @@ public partial class MainWindow : Window
             }
             else
             {
-                _model.AppendLog("休止します。GPU のメモリを空けます。");
+                _model.AppendLog(_model.Status.RunsOnCpu
+                    ? "休止します。メモリを空けます。"
+                    : "休止します。GPU のメモリを空けます。");
             }
         }
 
@@ -448,7 +452,7 @@ public partial class MainWindow : Window
                 }
             }
 
-            var cuda = AppServices.RuntimeChoices(paths.LedgerDir)
+            var cuda = AppServices.RuntimeChoices(paths)
                 .Where(static v => RuntimeVariants.IsCuda(v))
                 .ToArray();
             if (cuda.Length == 0)

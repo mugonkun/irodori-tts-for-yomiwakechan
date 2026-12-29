@@ -98,7 +98,20 @@ public sealed record StatusDevice
     [JsonPropertyName("gcn_arch")] public string? GcnArch { get; init; }
 }
 
-/// <summary><c>/ywk/status.torch</c>。</summary>
+/// <summary>
+/// <c>/ywk/status.model</c>（<c>docs/design/cpu-fast.md</c> §4-1）＝いまの動かし方が読むモデルの系統。
+/// <b>欄が無い個体（v2.1.4 以前）と知らない値は v4 と読む</b>＝読み方は <see cref="StatusResponse.ModelFamily"/>。
+/// </summary>
+public sealed record StatusModel
+{
+    /// <summary><c>v4</c>／<c>v5</c>。</summary>
+    [JsonPropertyName("family")] public string? Family { get; init; }
+
+    /// <summary>配布元の名（<c>dena-ai/Irodori-TTS-v5-Small-PDD-4step</c> など）。</summary>
+    [JsonPropertyName("name")] public string? Name { get; init; }
+}
+
+/// <summary><c>/ywk/status.torch</c>。torch を持たない一式（CPU（高速））では 3 欄とも null。</summary>
 public sealed record StatusTorch
 {
     [JsonPropertyName("version")] public string? Version { get; init; }
@@ -436,8 +449,17 @@ public sealed record StatusResponse
     /// </summary>
     [JsonPropertyName("pid")] public int? Pid { get; init; }
 
-    /// <summary>env <c>YWK_VARIANT</c> の値そのまま（<c>cuda</c>／<c>cpu</c>／<c>rocm-gfx1151</c>）。</summary>
+    /// <summary>env <c>YWK_VARIANT</c> の値そのまま（<c>cuda</c>／<c>cpu</c>／<c>cpu-fast</c>／<c>rocm-gfx1151</c>）。</summary>
     [JsonPropertyName("variant")] public string? Variant { get; init; }
+
+    /// <summary>モデルの系統と名。欄が無ければ null＝古い wrapper。</summary>
+    [JsonPropertyName("model")] public StatusModel? Model { get; init; }
+
+    /// <summary>モデルの系統（欄が無い・知らない値は v4）。</summary>
+    public string ModelFamily =>
+        string.Equals(Model?.Family?.Trim(), RuntimeVariants.FamilyV5, StringComparison.OrdinalIgnoreCase)
+            ? RuntimeVariants.FamilyV5
+            : RuntimeVariants.FamilyV4;
 
     [JsonPropertyName("runtime")] public StatusRuntime? Runtime { get; init; }
 

@@ -168,6 +168,9 @@ public sealed class JsonSettingsStore : ISettingsStore
             settings.GpuMemoryLimitGiB = LauncherSettings.MinGpuMemoryLimitGiB;
         }
 
+        settings.CpuFastThreads = CpuFastOptions.NormalizeThreads(settings.CpuFastThreads);
+        settings.CpuFastDecoder = CpuFastOptions.NormalizeDecoder(settings.CpuFastDecoder);
+
         if (settings.UiScale is < 0.5 or > 3.0 || double.IsNaN(settings.UiScale))
         {
             settings.UiScale = 1.0;

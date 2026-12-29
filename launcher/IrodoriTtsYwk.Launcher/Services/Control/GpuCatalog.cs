@@ -112,7 +112,7 @@ public static class GpuCatalog
         {
             if (RuntimeVariants.IsCpu(runtime.Variant))
             {
-                continue; // CPU は一覧に出さない（配信に使える速さではない）
+                continue; // CPU は一覧に出さない（ここは GPU の一覧＝契約 ⑽。CPU（高速）も出さない）
             }
 
             foreach (var gpu in runtime.Gpus)

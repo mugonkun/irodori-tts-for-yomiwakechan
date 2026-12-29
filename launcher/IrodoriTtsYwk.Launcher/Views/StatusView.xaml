@@ -111,7 +111,7 @@
     </Border>
 
     <!--
-      詳細（上級者向け）＝**11 行**（上限 12 行・憲章 原則 7）。既定は閉。
+      詳細（上級者向け）＝**12 行**（上限 12 行・憲章 原則 7）。既定は閉。
       台本は Open-YwkFold -Id 'StatusAdvancedExpander' の 1 手で開ける（v2-plan.md A-0）。
       **消した物（移さない）**＝GPU の UUID 下 6 桁・GPU メモリの長い註・つなぎ口の行。
       つなぎ口の番号 18088 を出す面は 1 つだけ＝埋まって起動できないときの帯（憲章 原則 5 の例外）。
@@ -125,6 +125,7 @@
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
@@ -161,17 +162,24 @@
                    AutomationProperties.AutomationId="StatusVariantText"
                    Style="{StaticResource ValueText}" Text="{Binding VariantText, Mode=OneWay}" />
 
-        <!-- 4＝準備運転（契約 ⑺ 7-2） -->
+        <!-- 3 の続き＝その動かし方が読む声のデータの系統（v4／v5） -->
         <TextBlock Grid.Row="4" Grid.Column="0" Margin="0,6,8,0"
-                   Text="{x:Static vm:UiStrings.StatusWarmupLabel}" Style="{StaticResource LabelText}" />
+                   Text="{x:Static vm:UiStrings.StatusModelLabel}" Style="{StaticResource LabelText}" />
         <TextBlock Grid.Row="4" Grid.Column="1" Margin="0,6,0,0"
+                   AutomationProperties.AutomationId="StatusModelText"
+                   Style="{StaticResource ValueText}" Text="{Binding ModelText, Mode=OneWay}" />
+
+        <!-- 4＝準備運転（契約 ⑺ 7-2） -->
+        <TextBlock Grid.Row="5" Grid.Column="0" Margin="0,6,8,0"
+                   Text="{x:Static vm:UiStrings.StatusWarmupLabel}" Style="{StaticResource LabelText}" />
+        <TextBlock Grid.Row="5" Grid.Column="1" Margin="0,6,0,0"
                    AutomationProperties.AutomationId="StatusWarmupText"
                    Style="{StaticResource ValueText}" Text="{Binding WarmupText, Mode=OneWay}" />
 
         <!-- 5＝声の下ごしらえ（契約 ⑺ 7-3） -->
-        <TextBlock Grid.Row="5" Grid.Column="0" Margin="0,6,8,0"
+        <TextBlock Grid.Row="6" Grid.Column="0" Margin="0,6,8,0"
                    Text="{x:Static vm:UiStrings.StatusPrecomputeLabel}" Style="{StaticResource LabelText}" />
-        <TextBlock Grid.Row="5" Grid.Column="1" Margin="0,6,0,0"
+        <TextBlock Grid.Row="6" Grid.Column="1" Margin="0,6,0,0"
                    AutomationProperties.AutomationId="StatusPrecomputeText"
                    Style="{StaticResource ValueText}" Text="{Binding PrecomputeText, Mode=OneWay}" />
 
@@ -180,7 +188,7 @@
           旧い長い註（torch の allocator …）は**消した**＝差し替えは UiStrings.StatusMemoryNote の 1 行。
           声の合計の GB を出すのはこの行だけである。
         -->
-        <Border x:Name="MemoryPanel" Grid.Row="6" Grid.ColumnSpan="2" Margin="0,10,0,0" Padding="10,8"
+        <Border x:Name="MemoryPanel" Grid.Row="7" Grid.ColumnSpan="2" Margin="0,10,0,0" Padding="10,8"
                 Background="#F6F6F6" CornerRadius="4"
                 AutomationProperties.AutomationId="StatusMemoryPanel"
                 Visibility="{Binding MemoryPanelVisible, Converter={StaticResource BoolToVis}}">
@@ -205,7 +213,7 @@
         </Border>
 
         <!-- 7＝元になった Irodori-TTS との食い違い -->
-        <TextBlock Grid.Row="7" Grid.ColumnSpan="2"
+        <TextBlock Grid.Row="8" Grid.ColumnSpan="2"
                    AutomationProperties.AutomationId="StatusUpstreamMismatchText"
                    Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#A05000"
                    Text="{Binding UpstreamMismatch, Mode=OneWay}" />
@@ -214,7 +222,7 @@
           8＝起動のときの告知（裁定 88 ⑴⑵）＝門で断られた理由 1 行と、cu126 の注意を
           **そのまま**出す（畳まない・言い換えない）。この行の中でその掟を守る。
         -->
-        <TextBlock Grid.Row="8" Grid.ColumnSpan="2"
+        <TextBlock Grid.Row="9" Grid.ColumnSpan="2"
                    AutomationProperties.AutomationId="StatusNoticesText"
                    Margin="0,4,0,0" TextWrapping="Wrap" Foreground="#A05000"
                    Text="{Binding NoticesText, Mode=OneWay}" />
@@ -223,12 +231,12 @@
           つなぎ口の行は置かない＝要素と id は残すが、**番号を常時は出さない**
           （v2-copy.md §4 末尾・v2-spec.md §2-2）。番号は StatusViewModel.EndpointText に在る。
         -->
-        <TextBlock Grid.Row="8" Visibility="Collapsed"
+        <TextBlock Grid.Row="9" Visibility="Collapsed"
                    AutomationProperties.AutomationId="StatusEndpointText"
                    Text="{Binding EndpointText, Mode=OneWay}" />
 
         <!-- 9＝記録（ここが唯一の生の記録の置き場・高さは 6 行に固定） -->
-        <DockPanel Grid.Row="9" Grid.ColumnSpan="2" Margin="0,10,0,0">
+        <DockPanel Grid.Row="10" Grid.ColumnSpan="2" Margin="0,10,0,0">
           <TextBlock DockPanel.Dock="Top" Text="{x:Static vm:UiStrings.StatusLogLabel}"
                      Style="{StaticResource LabelText}" />
           <TextBox x:Name="LogBox" Height="110"

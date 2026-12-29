@@ -25,7 +25,15 @@ public static class LedgerFileNames
 {
     public const string PythonEmbed = "python-embed";
 
+    /// <summary>v4 のモデル（従来の動かし方の全部）。</summary>
     public const string Models = "models";
+
+    /// <summary>v5 のモデル（CPU（高速）だけ）。</summary>
+    public const string ModelsV5 = "models-v5";
+
+    /// <summary>その動かし方が読むモデルの台帳の名（<b>純関数</b>）。</summary>
+    public static string ModelsFor(string? variant) =>
+        Contracts.RuntimeVariants.IsCpuFast(variant) ? ModelsV5 : Models;
 
     /// <summary>檔名は <c>vc_redist.json</c>（下線・台帳の <c>name</c> は <c>vc-redist</c>）。</summary>
     public const string VcRedist = "vc_redist";
@@ -84,9 +92,15 @@ public sealed class LedgerReader
         return ledger;
     }
 
-    /// <summary><c>models.json</c>（HF 3 リポ）。</summary>
-    public ModelsLedger ReadModels() =>
-        ParseModels(ReadText(PathOf(LedgerFileNames.Models)));
+    /// <summary>
+    /// その動かし方のモデルの台帳＝<c>models.json</c>（v4・HF 3 リポ）か <c>models-v5.json</c>（v5・1 檔）。
+    /// 名指さなければ v4。
+    /// </summary>
+    public ModelsLedger ReadModels(string? variant = null)
+    {
+        var name = LedgerFileNames.ModelsFor(variant);
+        return ParseModels(ReadText(PathOf(name)), name);
+    }
 
     /// <summary><c>vc_redist.json</c>（installer 1 件）。</summary>
     public VcRedistLedger ReadVcRedist() =>
@@ -109,12 +123,14 @@ public sealed class LedgerReader
         return ledger;
     }
 
-    public static ModelsLedger ParseModels(string json)
+    /// <param name="json">本文。</param>
+    /// <param name="ledgerName">失敗の 1 行で名乗る檔名（拡張子なし）。</param>
+    public static ModelsLedger ParseModels(string json, string ledgerName = LedgerFileNames.Models)
     {
-        var ledger = Deserialize<ModelsLedger>(json, LedgerFileNames.Models);
+        var ledger = Deserialize<ModelsLedger>(json, ledgerName);
         if (ledger.Repos.Count == 0)
         {
-            throw new LedgerException("models.json に repos が 1 件も無い。");
+            throw new LedgerException(Label(ledgerName) + " に repos が 1 件も無い。");
         }
 
         var problems = new List<string>();
@@ -134,7 +150,7 @@ public sealed class LedgerReader
 
         if (problems.Count > 0)
         {
-            throw new LedgerException(Describe(LedgerFileNames.Models, problems));
+            throw new LedgerException(Describe(ledgerName, problems));
         }
 
         return ledger;

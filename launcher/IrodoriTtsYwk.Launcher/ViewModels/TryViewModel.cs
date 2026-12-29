@@ -571,7 +571,7 @@ public sealed class TryViewModel : ObservableObject
         }
 
         SmartAppControlBlocked?.Invoke(this, raw ?? string.Empty);
-        return SmartAppControlNotice.Message();
+        return SmartAppControlNotice.Message(_settings.Variant);
     }
 
     /// <summary>

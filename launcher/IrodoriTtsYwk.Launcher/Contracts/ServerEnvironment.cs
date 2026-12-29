@@ -19,7 +19,8 @@ namespace IrodoriTtsYwk.Launcher.Contracts;
 /// <c>IRODORI_VOICE_ALIASES_FILE</c>）⑵ 変種と device（<c>YWK_VARIANT</c>・
 /// <c>IRODORI_MODEL_DEVICE</c>／<c>IRODORI_CODEC_DEVICE</c>＝<b>2 本に同時に載る</b>＝受け入れ条件 D-2）
 /// ⑶ 上級者設定（精度・<c>empty_cache_interval</c>）⑷ 暖機・事前計算 ⑸ Python の作法
-/// ⑹ torch の allocator と ROCm ランタイムの溜め置き（裁定 160）。
+/// ⑹ torch の allocator と ROCm ランタイムの溜め置き（裁定 160）
+/// ⑺ CPU（高速）の子の在り処・スレッド数・復号器（<c>YWK_CPU_FAST_*</c>）。
 /// </para>
 /// <para>
 /// <b>device は要求 JSON には載らない</b>（契約 ⑹）＝1 プロセス 1 デバイス。ここで決めた物が
@@ -38,6 +39,18 @@ public static class ServerEnvironment
     public const string Host = "IRODORI_HOST";
     public const string Port = "IRODORI_PORT";
     public const string Variant = "YWK_VARIANT";
+
+    /// <summary>CPU（高速）＝読み上げ器（irodori-cpu）の実行ファイルの絶対パス。</summary>
+    public const string CpuFastExe = "YWK_CPU_FAST_EXE";
+
+    /// <summary>同・モデル（<c>.gguf</c>）の絶対パス。</summary>
+    public const string CpuFastModel = "YWK_CPU_FAST_MODEL";
+
+    /// <summary>同・使うスレッド数。自動（設定が 0）の回は<b>載せない</b>＝数の決め方は wrapper の側に 1 つだけ置く。</summary>
+    public const string CpuFastThreads = "YWK_CPU_FAST_THREADS";
+
+    /// <summary>同・復号器（<see cref="CpuFastOptions"/>）。</summary>
+    public const string CpuFastDecoder = "YWK_CPU_FAST_DECODER";
 
     /// <summary>Radeon 用の実行系に、見せる板を絞る（HIP の番号）。</summary>
     public const string HipVisibleDevices = "HIP_VISIBLE_DEVICES";
@@ -267,8 +280,9 @@ public static class ServerEnvironment
         };
 
         // 子のメインメモリ＝捨てた重みの領域をすぐ OS に返させる（裁定 170）。親の環境に同じ名が在れば、そちらを通す
-        // （試す時に値を変えられるように）。
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(MimallocPurgeDelay)))
+        // （試す時に値を変えられるように）。mimalloc は torch の同梱物なので、torch の無い一式には載せない。
+        if (RuntimeVariants.UsesTorch(variant)
+            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(MimallocPurgeDelay)))
         {
             env[MimallocPurgeDelay] = MimallocPurgeDelayNow;
         }
@@ -276,8 +290,9 @@ public static class ServerEnvironment
         // 子の確保（コミット）＝numpy と scipy の行列計算の作業スレッドを起こさせない（裁定 171）。
         // モデルも復号も GPU に載る形だけ＝そこでは、この行列計算を使っていない事を確かめてある。
         // 復号を CPU に置く形（試作の世代・旧世代の Radeon）と CPU 変種は、確かめていないので今のまま。
+        // CPU（高速）は載せる＝計算するのは C++ の子で、python の側の numpy は波形の並べ替えにしか使わない。
         // 親の環境に同じ名が在れば、そちらを通す（試す時に値を変えられるように）。
-        if (RuntimeVariants.UsesGpu(variant) && codecDevice != "cpu"
+        if (((RuntimeVariants.UsesGpu(variant) && codecDevice != "cpu") || RuntimeVariants.IsCpuFast(variant))
             && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(OpenBlasNumThreads)))
         {
             env[OpenBlasNumThreads] = OpenBlasNumThreadsOne;
@@ -378,9 +393,25 @@ public static class ServerEnvironment
         }
 
         // 事前計算＝未設定なら wrapper が変種で決める（rocm-* は 1）。明示すれば両方向に上書き。
-        if (settings.PrecomputeOnStart is bool precompute)
+        // CPU（高速）には参照潜在が無いので載せない。
+        if (settings.PrecomputeOnStart is bool precompute && !RuntimeVariants.IsCpuFast(variant))
         {
             env[PrecomputeOnStart] = precompute ? "1" : "0";
+        }
+
+        // CPU（高速）だけ＝子（irodori-cpu）の在り処と動かし方（docs/design/cpu-fast.md §3）。
+        // 檔が在るかはここでは見ない（純関数）＝無ければ wrapper が 1 行を出して終了コード 2 で止まる。
+        if (RuntimeVariants.IsCpuFast(variant))
+        {
+            env[CpuFastExe] = paths.CpuFastExePath;
+            env[CpuFastModel] = paths.CpuFastModelPath;
+            env[CpuFastDecoder] = CpuFastOptions.NormalizeDecoder(settings.CpuFastDecoder);
+
+            var threads = CpuFastOptions.NormalizeThreads(settings.CpuFastThreads);
+            if (threads > 0)
+            {
+                env[CpuFastThreads] = threads.ToString(CultureInfo.InvariantCulture);
+            }
         }
 
         return env;

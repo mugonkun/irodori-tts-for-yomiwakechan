@@ -101,6 +101,8 @@ public sealed class GpuPickerViewModel : ObservableObject
         }
     }
 
+    private bool _runsOnCpu;
+
     /// <summary>制御の口が言う「次に使う板」（一覧に居ない事が在る＝外した板）。</summary>
     private string? _selectedIdFromControl;
 
@@ -286,8 +288,11 @@ public sealed class GpuPickerViewModel : ObservableObject
     /// <param name="currentId">いま載っている（載せている最中の）板。</param>
     /// <param name="selectedId">次に使う板。</param>
     /// <param name="targetId">進んでいる切り替えの行き先（切り替えの最中だけ）。</param>
-    public void ApplyControl(string? controlState, string? currentId, string? selectedId, string? targetId = null)
+    /// <param name="runsOnCpu">CPU で動かしているか＝どの板も「いま使っている」と言わない（前の板の覚えも消す）。</param>
+    public void ApplyControl(
+        string? controlState, string? currentId, string? selectedId, string? targetId = null, bool runsOnCpu = false)
     {
+        _runsOnCpu = runsOnCpu;
         if (_selectedIdFromControl != selectedId)
         {
             _selectedIdFromControl = selectedId;
@@ -332,7 +337,11 @@ public sealed class GpuPickerViewModel : ObservableObject
         }
 
         _controlState = controlState;
-        if (currentId is not null)
+        if (runsOnCpu)
+        {
+            _currentId = null;
+        }
+        else if (currentId is not null)
         {
             _currentId = currentId;
         }
@@ -395,7 +404,7 @@ public sealed class GpuPickerViewModel : ObservableObject
         var idle = _controlState is ControlContract.StateFailed or ControlContract.StateStopped
             or ControlContract.StateSleeping;
         CurrentText = row is null
-            ? (idle && Rows.Count > 0 ? UiStrings.GpuPickerNone : UiStrings.GpuPickerUnknown)
+            ? _runsOnCpu ? UiStrings.GpuPickerOnCpu : (idle && Rows.Count > 0 ? UiStrings.GpuPickerNone : UiStrings.GpuPickerUnknown)
             : string.Format(
                 System.Globalization.CultureInfo.InvariantCulture, UiStrings.GpuPickerCurrentFormat, row.Entry.Name);
     }
