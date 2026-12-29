@@ -32,6 +32,13 @@ Sources of fact (read-only; the upstream trees are never modified):
 * ``upstream/Irodori-TTS/docs/parameters.md`` -- the prose the Japanese
   descriptions below are written from (自作・MIT).
 
+``description`` of an **exposed** row is end-user text: the 本体 puts it in a
+tooltip as it is.  Plain Japanese, one or two sentences, other settings by their
+``label``; no field names, file names or status codes.  What a developer needs
+goes to ``note``, which the 本体 does not show (contract ⑸ 5-2).  Where v5 behaves
+differently, ``description_v5`` replaces it, and the exposed rows v5 has no use
+for all say :data:`NOT_USED_ON_V5`.
+
 ``default_source`` tells the caller how the ``default`` value was obtained and,
 crucially, whether a ``null`` default is a fact or a bug:
 
@@ -270,6 +277,11 @@ INERT_ON_V5 = frozenset(
 )
 
 
+#: What the 本体 shows on v5 for an exposed row that is ``effective: false``.  It
+#: names the mode the user picked, so it cannot be read as a fact about v4.
+NOT_USED_ON_V5 = "「CPU（高速）」では使わない設定です。動かしても声は変わりません。"
+
+
 def is_effective(key: str, family: str) -> bool:
     """``/params.irodori[].effective`` for one field on one model family."""
     if family != FAMILY_V5:
@@ -321,12 +333,12 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "group": _G_EMOTION,
         "label": "演技指示（キャプション）",
         "description": (
-            "声質・話し方を日本語の文で指示する。v4.1-Small のキャプション条件付けに渡る。"
-            "空文字＝未指定（既定に戻る）。"
+            "声の感じや話し方を文章で指定します（例：落ち着いた低い声で、ゆっくり）。"
+            "空欄なら指定なしです。"
         ),
         "description_v5": (
-            "声質・話し方を日本語の文で指示する。参照音声のある話者では話し方だけに効く。"
-            "空文字＝未指定（既定に戻る）。"
+            "話し方を文章で指定します（例：明るく、ゆっくりと）。"
+            "声の感じまで変えられるのは「デフォルト」の声だけです。"
         ),
         "max_length": 2048,
         "range_source": _SRC_YWK,
@@ -335,7 +347,8 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "nullable": True,
         "note": (
             "空文字・空白のみ＝未指定＝wrapper が欄ごと省略して上流へ渡す"
-            "（上流は空文字を 400 にするので wrapper が畳む・設計書 §4-2 ⑵）"
+            "（上流は空文字を 400 にするので wrapper が畳む・設計書 §4-2 ⑵）。"
+            "v4 ではキャプション条件付けに渡る。v5 では参照音声のある話者は話し方だけに効く"
         ),
     },
     {
@@ -522,8 +535,8 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "group": _G_QUALITY,
         "label": "サンプリング歩数",
         "description": (
-            "Euler 積分の歩数。多いほど遅く、ある点までは安定する。"
-            "速さを取るなら t_schedule_mode=sway と組み合わせて減らす。"
+            "声を作るときの計算の回数です。多いほど安定しますが、時間がかかります。"
+            "速さ優先なら 10、音質優先なら 40 が目安です。"
         ),
         "min": 1,
         "max": 120,
@@ -534,7 +547,8 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "presets": (10, 40),
         "note": (
             "上流の HTTP API に範囲検査は無い。範囲は gradio のスライダ由来"
-            "（設計書 §4-2 ⑶）。配布版の実用域は presets の 10／40"
+            "（設計書 §4-2 ⑶）。配布版の実用域は presets の 10／40。"
+            "Euler 積分の歩数。速さを取るなら t_schedule_mode=sway と組み合わせて減らす"
         ),
     },
     {
@@ -543,17 +557,30 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "enum": ("linear", "sway"),
         "group": _G_QUALITY,
         "label": "時刻スケジュール",
-        "description": "RF Euler の時刻の刻み方。sway は Sway Sampling を有効にする。",
+        "description": (
+            "計算の進め方です。ふつうは linear のままで使います。"
+            "sway は、サンプリング歩数を減らして速くしたいときに試します。"
+        ),
         "default_source": "settings",
         "settings_key": "default_t_schedule_mode",
-        "note": "Literal 欄＝irodori ネストでのみ受ける（top-level は 400）",
+        "note": (
+            "Literal 欄＝irodori ネストでのみ受ける（top-level は 400）。"
+            "RF Euler の時刻の刻み方。sway は Sway Sampling を有効にする"
+        ),
     },
     {
         "key": "sway_coeff",
         "type": "number",
         "group": _G_QUALITY,
         "label": "Sway 係数",
-        "description": "Sway Sampling の係数。負の値ほど雑音側に刻みを寄せる。t_schedule_mode=sway のときだけ効く。",
+        "description": (
+            "時刻スケジュールが sway のときだけ効きます。"
+            "小さい値ほど、声を作り始める段階を細かく計算します。ふつうは -1.0 のままで使います。"
+        ),
+        "note": (
+            "Sway Sampling の係数。負の値ほど雑音側に、正の値ほどデータ側に刻みを寄せる。"
+            "0 は linear と同じ刻み。t_schedule_mode=sway のときだけ効く"
+        ),
         "min": -1.0,
         "max": 1.5,
         "step": 0.1,
@@ -591,11 +618,12 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "group": _G_EMOTION,
         "label": "感情表現の強さ",
         "description": (
-            "本文条件（本文の文字列そのもの＝挿した絵文字を含む）への追従の強さ。"
-            "上げるほど本文どおりに読み、絵文字で指定した表情も強く出るが、上げすぎると不自然になる。"
-            "発音・滑舌が弱いときに少し上げる。0 は本文条件の誘導を切る（実用下限は 1.0 付近）。"
+            "大きいほど本文どおりに読み、絵文字の表情も強く出ます。"
+            "上げすぎると不自然に、1 より下げると本文どおりに読みにくくなります。"
         ),
         "note": (
+            "本文条件（本文の文字列そのもの＝挿した絵文字を含む）への追従の強さ。"
+            "発音・滑舌が弱いときに少し上げる。0 は本文条件の誘導を切る（実用下限は 1.0 付近）。"
             "本体はこの欄を「感情表現の強さ」の表示名で出し、IsEmotion を立てて「感情」の帯に置く（decisions.md 100・表示名は AivisSpeech の intonationScale と同じだが帯は違う＝Aivis は基本帯・"
             "目盛りは互換でない＝Aivis 0〜2 中立 1.0／Irodori 0〜10 中立 3.0）。"
             "0 は本文 CFG の枝そのものを外す（上流 rf.py:264 has_text_cfg = cfg_scale_text > 0）＝表情が薄くなるのではなく本文への追従が弱る。"
@@ -613,7 +641,10 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "type": "number",
         "group": _G_EMOTION,
         "label": "CFG 強度（演技指示）",
-        "description": "キャプション条件の効き。caption を使うときだけ意味がある。",
+        "description": (
+            "演技指示にどれだけ強く従うかです。大きいほど指示がはっきり出ますが、"
+            "上げすぎると不自然になります。演技指示が空なら効きません。"
+        ),
         "min": 0.0,
         "max": 10.0,
         "step": 0.1,
@@ -623,7 +654,8 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "note": (
             "上流 Server は既定に settings.default_cfg_scale_text を渡す"
             "（app.py:932-939）＝実効 3.0。gradio VoiceDesign のスライダ既定は 4.0"
-            "（gradio_app_voicedesign.py:538-544）で、値が食い違う"
+            "（gradio_app_voicedesign.py:538-544）で、値が食い違う。"
+            "キャプション条件の効き＝caption を使うときだけ意味がある"
         ),
     },
     {
@@ -631,7 +663,11 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "type": "number",
         "group": _G_SPEAKER,
         "label": "CFG 強度（話者）",
-        "description": "参照話者条件の効き。参照なし（no_ref）では無視される。似ないときにまず上げる欄。",
+        "description": (
+            "選んだ声にどれだけ似せるかです。大きいほど似ますが、上げすぎると不自然になります。"
+            "「デフォルト」の声では効きません。"
+        ),
+        "note": "参照話者条件の効き。参照なし（no_ref）では無視される。似ないときにまず上げる欄",
         "min": 0.0,
         "max": 10.0,
         "step": 0.1,
@@ -786,8 +822,8 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "group": _G_QUALITY,
         "label": "乱数の種",
         "description": (
-            "同じ checkpoint・同じパラメータなら同じ音が出る。未指定だとチャンクごとに別の種になり、"
-            "応答 header の X-Irodori-Seed には先頭チャンクの種しか載らない。"
+            "読み方のゆらぎを決める番号です。本文と設定が同じなら、同じ番号で同じ音になります。"
+            "空欄なら毎回変わります。"
         ),
         "min": 0,
         "max": 9223372036854775807,
@@ -798,7 +834,9 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "nullable": True,
         "note": (
             "空文字＝未指定＝毎回の乱数（wrapper が欄ごと省略する）。"
-            "設計書 §4-2 ⑵ の「seed は \"\" で乱数」"
+            "設計書 §4-2 ⑵ の「seed は \"\" で乱数」。"
+            "v4 は未指定だとチャンクごとに別の種になり、応答 header の X-Irodori-Seed には"
+            "先頭チャンクの種しか載らない。v5 は全部のチャンクに同じ種を渡す"
         ),
     },
     {
@@ -1003,9 +1041,13 @@ REQUEST_PARAMS: tuple[dict[str, Any], ...] = (
         "type": "string",
         "label": "話者名",
         "description": (
+            "読み上げる声を選びます。"
+            "「デフォルト」は、音声ファイルを使わない Irodori-TTS 自身の声です。"
+        ),
+        # build_request_params appends what the live default means.
+        "note": (
             "話者名（GET /v1/audio/voices の id）。「デフォルト」＝参照なし。"
             "irodori.no_ref と同時に指定すると 400。"
-            "省略すると IRODORI_DEFAULT_VOICE（配布版の焼き込みは「デフォルト」）が使われる。"
         ),
         "max_length": 256,
         "range_source": _SRC_YWK,
@@ -1017,8 +1059,15 @@ REQUEST_PARAMS: tuple[dict[str, Any], ...] = (
         "type": "number",
         "label": "話速",
         "description": (
+            "読む速さです。大きいほど速く、小さいほどゆっくりになります（1.0 がふつう）。"
+        ),
+        "description_v5": (
+            "読む速さです。大きいほど速く、小さいほどゆっくりになります（1.0 がふつう）。"
+            "1.2 より速くすると、文の終わりが切れることがあります。"
+        ),
+        "note": (
             "duration_scale を speed で割って尺に効かせる（上流 app.py:843-844）。"
-            "duration_scale と同時に送ると合成される。"
+            "duration_scale と同時に送ると合成される"
         ),
         "min": 0.25,
         "max": 4.0,
@@ -1098,6 +1147,8 @@ def _public(spec: dict[str, Any], family: str = FAMILY_V4) -> dict[str, Any]:
         out[name] = list(value) if isinstance(value, tuple) else value
     if family == FAMILY_V5 and "description_v5" in spec:
         out["description"] = spec["description_v5"]
+    if spec["key"] in EXPOSED_TO_YWK and not is_effective(spec["key"], family):
+        out["description"] = NOT_USED_ON_V5
     return out
 
 
@@ -1173,7 +1224,7 @@ def build_request_params(
                 item["required"] = False
                 item["default_source"] = "ywk"
                 item["nullable"] = False
-                item["note"] = (
+                item["note"] += (
                     "voice を省くと IRODORI_DEFAULT_VOICE が使われる。"
                     "配布版はそこに「デフォルト」を焼く（decisions.md 45）＝省略しても 400 にならず"
                     "参照なし合成になる（contract ⑶ 3-1・⑷ 4-2）。"
@@ -1187,7 +1238,7 @@ def build_request_params(
                 item["default"] = DEFAULT_VOICE_ID
                 item["default_source"] = "ywk"
                 item["nullable"] = False
-                item["note"] = (
+                item["note"] += (
                     "voice は必須（省略・null は上流が 400 にする）。"
                     "IRODORI_DEFAULT_VOICE が空なので配布版は「デフォルト」を既定として名乗る"
                     "＝参照なし合成（contract ⑷ 4-2）"
@@ -1197,7 +1248,7 @@ def build_request_params(
                 # default and ``voice`` may be omitted.
                 item["required"] = False
                 item["nullable"] = False
-                item["note"] = (
+                item["note"] += (
                     "voice を省くと IRODORI_DEFAULT_VOICE の話者が使われる"
                     "（現在の値＝この default 欄）。参照なしは「デフォルト」（contract ⑷ 4-2）"
                 )

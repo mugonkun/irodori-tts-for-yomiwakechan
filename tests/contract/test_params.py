@@ -9,6 +9,7 @@ upstream ``/openapi.json`` carries the 44 field names and their types but
 
 from __future__ import annotations
 
+import re
 import time
 
 import pytest
@@ -247,6 +248,55 @@ def test_every_field_carries_a_japanese_label_and_description(params):
         assert any(ord(char) > 0x2E80 for char in item["label"]), item["key"]
 
 
+#: What a user must not meet in a tooltip: developer words, file names, line
+#: numbers (``:843``), status codes, routes, env names.
+DEVELOPER_TEXT = re.compile(
+    r"上流|潜在|wrapper|gradio|checkpoint|チャンク|header|裁定|設計書|decisions|contract|配布版"
+    r"|\.(?:py|md|json|cs)\b|:\d+|\b400\b|/v1/|/ywk/|[A-Z]+_[A-Z_]+|X-[A-Z]|v[45]\b",
+    re.IGNORECASE,
+)
+
+
+def exposed_rows(payload):
+    rows = [(row["key"], row) for row in payload["irodori"]] + list(payload["request"].items())
+    return {key: row for key, row in rows if row["exposed_to_ywk"]}
+
+
+@pytest.mark.parametrize("variant", ["cuda", "cpu-fast"])
+def test_exposed_descriptions_are_written_for_the_user(client, monkeypatch, variant):
+    """The 本体 shows them as tooltips, word for word (contract ⑸ 5-2)."""
+    monkeypatch.setenv("YWK_VARIANT", variant)
+    payload = client.get("/params").json()
+    rows = exposed_rows(payload)
+    assert set(rows) == EXPOSED | {"voice", "speed"}
+    names = {row["key"] for row in payload["irodori"]} | set(payload["request"])
+    for key, row in rows.items():
+        text = row["description"]
+        assert text.strip(), key
+        assert not DEVELOPER_TEXT.search(text), (key, text)
+        words = set(re.findall(r"[A-Za-z_]+", text))
+        assert not words & names, (key, text)
+        assert not [word for word in words if "_" in word], (key, text)
+        assert len(text) <= 90, (key, len(text))
+
+
+def test_exposed_descriptions_agree_with_effective(client, monkeypatch):
+    """No row claims on v5 an effect it does not have there, and only those say so."""
+    for variant in ("cuda", "cpu-fast"):
+        monkeypatch.setenv("YWK_VARIANT", variant)
+        for key, row in exposed_rows(client.get("/params").json()).items():
+            unused = row["description"] == ywk_params.NOT_USED_ON_V5
+            assert unused is not row.get("effective", True), (variant, key)
+
+
+def test_the_developer_detail_of_the_exposed_rows_is_in_the_note(params):
+    rows = exposed_rows(params)
+    assert "duration_scale" in rows["speed"]["note"]
+    assert "no_ref" in rows["voice"]["note"]
+    assert "IRODORI_DEFAULT_VOICE" in rows["voice"]["note"]
+    assert "X-Irodori-Seed" in rows["seed"]["note"]
+
+
 def test_enum_fields_declare_their_values(params):
     by_key = {item["key"]: item for item in params["irodori"]}
     assert by_key["t_schedule_mode"]["enum"] == ["linear", "sway"]
@@ -310,7 +360,8 @@ def test_cfg_scale_text_is_the_emotion_strength_field(params):
 
     The label is what the 本体 turns into ``ParamDescriptor.DisplayName``, so
     the canon word is pinned here; the description must keep the upstream
-    meaning (text-condition adherence, emoji included) and the 0 warning.
+    meaning (text-condition adherence, emoji included) in the user's words, and
+    the note must keep the 0 warning.
     """
     by_key = {item["key"]: item for item in params["irodori"]}
     field = by_key["cfg_scale_text"]
@@ -320,6 +371,7 @@ def test_cfg_scale_text_is_the_emotion_strength_field(params):
     assert field["exposed_to_ywk"] is True
     assert (field["min"], field["max"], field["step"]) == (0.0, 10.0, 0.1)
     assert "絵文字" in field["description"]
-    assert "追従" in field["description"]
-    assert "0 は" in field["description"]
+    assert "本文どおり" in field["description"]
+    assert "追従" in field["note"]
+    assert "0 は" in field["note"]
     assert "IsEmotion を立てて" in field["note"]  # decisions.md 100
