@@ -40,6 +40,7 @@ public sealed class StatusViewModel : ObservableObject
     private string _variantText = string.Empty;
     private string _endpointText = string.Empty;
     private string _deviceText = UiText.Missing;
+    private string _modelText = UiText.Missing;
     private string _warmupText = "—";
     private string _precomputeText = "—";
     private string _memoryText = UiText.NotRunning;
@@ -136,8 +137,25 @@ public sealed class StatusViewModel : ObservableObject
     /// 起こしたときの参照潜在キャッシュの<b>実効値</b>（裁定 65・67 ⑴）。走行中の状態帯は
     /// いま走っている個体の ON／OFF を名乗る（設定を変えても次の起動まで変わらない）。
     /// </param>
+    /// <param name="CpuFastThreads">起こしたときのスレッド数（CPU（高速）の回だけ、設定と突き合わせる）。</param>
+    /// <param name="CpuFastDecoder">同・復号器。</param>
     private sealed record RunningSettings(
-        string Variant, int Port, string? GpuName, string? GpuUuid, bool PrecomputeOnStart);
+        string Variant, int Port, string? GpuName, string? GpuUuid, bool PrecomputeOnStart,
+        int CpuFastThreads, string CpuFastDecoder);
+
+    /// <summary>
+    /// CPU で動かしているか（走っている個体、無ければ設定）＝GPU の話しか当てはまらない字と欄を替える。
+    /// </summary>
+    public bool RunsOnCpu => RuntimeVariants.IsCpu(_running?.Variant ?? _desired?.Variant);
+
+    /// <summary>そのうち CPU（高速）か（走っている個体、無ければ設定）＝「使う GPU」の欄の「いまの行」。</summary>
+    public bool RunsOnCpuFast => RuntimeVariants.IsCpuFast(_running?.Variant ?? _desired?.Variant);
+
+    /// <summary>GPU メモリのメーターを出すか（CPU で動かす回は、ずっと空の棒になるので出さない）。</summary>
+    public bool GpuMeterVisible => !RunsOnCpu;
+
+    /// <summary>帯の〔休止〕の字（空くメモリの名が、GPU と CPU でちがう）。</summary>
+    public string SleepButtonText => RunsOnCpu ? UiStrings.SleepButtonCpu : UiStrings.SleepButton;
 
     /// <summary>「サーバ起動」。走っている間は押せない。</summary>
     public AsyncRelayCommand StartCommand { get; }
@@ -275,6 +293,15 @@ public sealed class StatusViewModel : ObservableObject
         }
 
         var text = reason.Trim();
+
+        // スマート アプリ コントロールに止められた回は、取り直しても直らない（CPU（高速）の子の失敗は
+        // 「irodori-cpu could not be started: [WinError 4551] …」と綴られ、後ろに続く OS の文は下の標識に当たる事が在る）。
+        // ほかの理由で実行ファイルを起こせなかった回も同じ（OS の文が下の標識に当たる事が在る）。
+        if (SmartAppControlNotice.Blocked(text)
+            || text.Contains(BandText.CpuFastExeStartFailedMarker, StringComparison.Ordinal))
+        {
+            return false;
+        }
 
         // ⑴ 事前検査で断った回＝ランチャ自身が書いた 1 文が入っている。
         if (text.Contains(Services.Models.AcquisitionCheck.Hint, StringComparison.Ordinal))
@@ -475,7 +502,8 @@ public sealed class StatusViewModel : ObservableObject
     public string StateText => _controlState switch
     {
         Services.Control.ControlContract.StateSuspending => BandText.Suspending,
-        Services.Control.ControlContract.StateSwitching => BandText.Switching,
+        Services.Control.ControlContract.StateSwitching =>
+            _switchingWithCpu ? BandText.SwitchingWithCpu : BandText.Switching,
         Services.Control.ControlContract.StateSleeping when State is ServerState.Stopped => BandText.Sleeping,
         Services.Control.ControlContract.StateLoading when State is ServerState.Stopped =>
             _resuming ? BandText.Resuming : BandText.Preparing,
@@ -571,6 +599,21 @@ public sealed class StatusViewModel : ObservableObject
     {
         get => _voiceMemoryText;
         private set => SetProperty(ref _voiceMemoryText, value);
+    }
+
+    /// <summary>詳細の「声のデータ」＝<c>v5（dena-ai/Irodori-TTS-v5-Small-PDD-4step）</c>。</summary>
+    public string ModelText
+    {
+        get => _modelText;
+        private set => SetProperty(ref _modelText, value);
+    }
+
+    /// <summary>同・1 行を組む（<b>純関数</b>）。系統の欄が無い個体（v2.1.4 以前）は v4 と読む。</summary>
+    public static string DescribeModel(StatusResponse status)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        var name = status.Model?.Name?.Trim();
+        return string.IsNullOrEmpty(name) ? status.ModelFamily : status.ModelFamily + "（" + name + "）";
     }
 
     /// <summary>
@@ -775,7 +818,8 @@ public sealed class StatusViewModel : ObservableObject
             SmartAppControl: _smartAppControl,
             ControlState: _controlState,
             Resuming: _resuming,
-            AudioBroken: _audioBroken);
+            AudioBroken: _audioBroken,
+            SwitchingWithCpu: _switchingWithCpu);
 
         var next = BandText.For(State, Reason, context);
         if (!Equals(_band, next))
@@ -825,7 +869,9 @@ public sealed class StatusViewModel : ObservableObject
             settings.Port,
             settings.GpuName,
             settings.GpuUuid,
-            settings.EffectivePrecomputeOnStart());
+            settings.EffectivePrecomputeOnStart(),
+            settings.CpuFastThreads,
+            settings.CpuFastDecoder);
         Repaint();
     }
 
@@ -859,13 +905,20 @@ public sealed class StatusViewModel : ObservableObject
         var gpuUuid = _running is null ? settings.GpuUuid : _running.GpuUuid;
 
         // 「GPU メモリの欄」は設定を「適用」した瞬間から効く（low 6 の ⑸）。
-        MemoryPanelVisible = settings.ShowMemoryPanel;
+        // CPU（高速）には GPU メモリも下ごしらえ済みの声も無い＝欄ごと出さない。
+        MemoryPanelVisible = settings.ShowMemoryPanel && !RuntimeVariants.IsCpuFast(variant);
 
         VariantText = RuntimeVariants.DisplayName(variant);
         EndpointText = "http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture);
-        GpuText = string.IsNullOrWhiteSpace(gpuName) && string.IsNullOrWhiteSpace(gpuUuid)
-            ? (RuntimeVariants.IsCpu(variant) ? UiStrings.StatusDeviceCpu : UiStrings.StatusGpuUnselected)
-            : gpuName ?? UiStrings.StatusDeviceGpu;
+        GpuText = RuntimeVariants.IsCpu(variant)
+            ? UiStrings.StatusDeviceCpu
+            : string.IsNullOrWhiteSpace(gpuName) && string.IsNullOrWhiteSpace(gpuUuid)
+                ? UiStrings.StatusGpuUnselected
+                : gpuName ?? UiStrings.StatusDeviceGpu;
+        RaisePropertyChanged(nameof(RunsOnCpu));
+        RaisePropertyChanged(nameof(GpuMeterVisible));
+        RaisePropertyChanged(nameof(SleepButtonText));
+        RaisePropertyChanged(nameof(SleepConfirmText));
 
         SettingsPendingText = DescribePending(_running, settings);
         RepaintMemory();
@@ -899,7 +952,10 @@ public sealed class StatusViewModel : ObservableObject
         var differs = !string.Equals(running.Variant, settings.Variant, StringComparison.Ordinal)
             || running.Port != settings.Port
             || !string.Equals(running.GpuUuid ?? string.Empty, settings.GpuUuid ?? string.Empty,
-                StringComparison.OrdinalIgnoreCase);
+                StringComparison.OrdinalIgnoreCase)
+            || (RuntimeVariants.IsCpuFast(running.Variant)
+                && (running.CpuFastThreads != settings.CpuFastThreads
+                    || !string.Equals(running.CpuFastDecoder, settings.CpuFastDecoder, StringComparison.Ordinal)));
 
         // 走っている個体の綴り（動かし方・つなぎ口・グラフィックス）は**画面に出さない**＝
         // 詳しい状態の詳細に同じ 3 つが並んでいる（憲章 原則 1・§6-1）。
@@ -940,6 +996,7 @@ public sealed class StatusViewModel : ObservableObject
         if (state is ServerState.Stopped)
         {
             DeviceText = UiText.Missing;
+            ModelText = UiText.Missing;
             WarmupText = "—";
             PrecomputeText = "—";
             NoticesText = null;
@@ -1001,6 +1058,7 @@ public sealed class StatusViewModel : ObservableObject
     // ---- 休止と再開（両対応版・司令官の裁定 2026-12-24） ----------------------
 
     private string? _controlState;
+    private bool _switchingWithCpu;
     private bool _sleepConfirmOpen;
     private bool _resuming;
     private bool _wakeHintVisible;
@@ -1069,11 +1127,19 @@ public sealed class StatusViewModel : ObservableObject
     /// 制御の口の状態（<c>sleeping</c>・<c>suspending</c>・<c>switching</c> …）を受ける。
     /// 帯はこれを子の状態より先に名乗る（<see cref="BandText.For"/>）。
     /// </summary>
-    public void ApplyControl(string? controlState)
+    /// <param name="controlState">口の状態。</param>
+    /// <param name="switchingToCpu">進んでいる切り替えの行き先が CPU か（帯が「GPU を…」と言わない）。</param>
+    public void ApplyControl(string? controlState, bool switchingToCpu = false)
     {
         if (_controlState == controlState)
         {
             return;
+        }
+
+        if (controlState == Services.Control.ControlContract.StateSwitching)
+        {
+            // 途中で設定が書き換わるので、始まりの姿で決めて、終わるまで動かさない。
+            _switchingWithCpu = switchingToCpu || RunsOnCpu;
         }
 
         // 休止中から読み込みへ移った回＝再開。使えるようになるか、止まる・落ちるまで続く。
@@ -1141,7 +1207,8 @@ public sealed class StatusViewModel : ObservableObject
     }
 
     /// <summary>確かめの段の 1 行目（空く量が判れば添える＝OS の計数でこのアプリが使っている分）。</summary>
-    public string SleepConfirmText => DescribeSleepConfirm(_osGpuRows);
+    public string SleepConfirmText =>
+        RunsOnCpu ? UiStrings.SleepConfirmLineCpu : DescribeSleepConfirm(_osGpuRows);
 
     /// <summary>確かめの段の 1 行目を組む（<b>純関数</b>）。</summary>
     public static string DescribeSleepConfirm(IReadOnlyList<OsGpuMemoryRow>? rows)
@@ -1398,6 +1465,7 @@ public sealed class StatusViewModel : ObservableObject
         _gpuPressureSlow = status.GpuPressure?.IsSlow == true;
 
         DeviceText = Compose(status.Device);
+        ModelText = DescribeModel(status);
         WarmupText = Compose(status.Warmup, warmupBlocked);
         PrecomputeText = Compose(status.Precompute, precomputeBlocked);
         _memory = status.Memory;

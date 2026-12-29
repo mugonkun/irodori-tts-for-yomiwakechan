@@ -27,7 +27,14 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Get-YwkRepoRoot
 if ([string]::IsNullOrEmpty($VenvPath)) { $VenvPath = Join-Path $RepoRoot '.venv-dev' }
-if ([string]::IsNullOrEmpty($TestPath)) { $TestPath = Join-Path $RepoRoot 'tests' }
+# The build tools of irodori-cpu (the ISA audit, the toolchain pins, verify-runtime's cleanup) keep their tests
+# beside them in patches\irodori-cpu; the default run covers both places (2026-12-29).
+$ExtraTestPaths = @()
+if ([string]::IsNullOrEmpty($TestPath)) {
+    $TestPath = Join-Path $RepoRoot 'tests'
+    $buildToolTests = Join-Path $RepoRoot 'patches\irodori-cpu'
+    if (Test-Path -LiteralPath $buildToolTests) { $ExtraTestPaths = @($buildToolTests) }
+}
 $LogDir = Join-Path $RepoRoot 'build\out\test-log'
 $null = New-YwkDirectory -Path $LogDir
 $null = Start-YwkLog -Path (Join-Path $LogDir 'run-tests.log')
@@ -56,7 +63,7 @@ $env2 = New-YwkChildEnvironment -Extra @{
 $env2.Remove('IRODORI_API_KEY')
 $env2.Remove('PYTEST_ADDOPTS')
 
-$pyArgs = @('-m', 'pytest', $TestPath, '-p', 'no:cacheprovider', '-q', '--color=no') + $PytestArgs
+$pyArgs = @('-m', 'pytest', $TestPath) + $ExtraTestPaths + @('-p', 'no:cacheprovider', '-q', '--color=no') + $PytestArgs
 Write-YwkLog -Message ('running: python ' + ($pyArgs -join ' '))
 $r = Invoke-YwkNative -FilePath $venvPython -Arguments $pyArgs -WorkingDirectory $RepoRoot -Environment $env2 -TimeoutSeconds $TimeoutSeconds
 

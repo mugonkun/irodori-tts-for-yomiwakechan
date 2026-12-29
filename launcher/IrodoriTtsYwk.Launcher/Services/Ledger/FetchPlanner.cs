@@ -20,7 +20,10 @@ public enum FetchStage
     /// <summary>変種の site-packages 一式（torch を含む＝いちばん重い）。</summary>
     Runtime,
 
-    /// <summary>HF の 3 リポ（<c>ywk_fetch_models.py</c> が取る＝cache を経由しない）。</summary>
+    /// <summary>
+    /// 声のデータ（cache を経由しない）。v4＝HF の 3 リポを <c>ywk_fetch_models.py</c> が、
+    /// v5＝1 檔を <c>CpuFastModelFetcher</c> が、それぞれ直に置き場へ取る。
+    /// </summary>
     Models,
 }
 
@@ -40,7 +43,7 @@ public sealed record FetchStep(FetchStage Stage, string Name, string? Version, l
 /// </summary>
 /// <param name="Variant">台帳の綴り（<c>cu130</c>／<c>rocm-gfx1151</c> 等）。</param>
 /// <param name="Steps">実行の順に並んだ手。</param>
-/// <param name="ModelBytes">HF の 3 リポの合計（<see cref="Steps"/> の Models の手にも入っている）。</param>
+/// <param name="ModelBytes">その動かし方の声のデータの合計（<see cref="Steps"/> の Models の手にも入っている）。</param>
 public sealed record FetchPlan(string Variant, IReadOnlyList<FetchStep> Steps, long ModelBytes)
 {
     /// <summary>その段の手だけ。</summary>
@@ -135,6 +138,8 @@ public static class FetchPlanner
     /// ランチャが展開した樹で測ると <b>3.23</b>＝この 3.60 は<b>多めに出す側</b>なので
     /// 「必要な空き」を低く見せる害は無いが、測り直しは便 D（4）の宿題として残す
     /// ＝是正・便 D（3）の 3 巡目）</item>
+    /// <item><c>cpu-fast</c>＝<b>2.79</b>（実測 2026-12-29＝落とした 28,499,656 B が 1,507 檔・79,550,195 B。
+    /// torch が無いので <c>cpu</c> の比は当てはまらない）</item>
     /// <item><c>cu130</c>＝<b>未実測</b>＝<see cref="EstimatedExpansionFactor"/></item>
     /// </list>
     /// <b>これは表示のためだけの数</b>で、取得も展開もこの値には依らない。
@@ -151,6 +156,11 @@ public static class FetchPlanner
         if (RuntimeVariants.IsRocm(name))
         {
             return new ExpansionFactor(name, 2.98, Measured: true);
+        }
+
+        if (RuntimeVariants.IsCpuFast(name))
+        {
+            return new ExpansionFactor(name, 2.79, Measured: true);
         }
 
         if (RuntimeVariants.IsCpu(name))
@@ -181,7 +191,9 @@ public static class FetchPlanner
 
         var steps = new List<FetchStep>();
 
-        if (!options.SkipVcRedist && vcRedist?.Installer is { } installer)
+        // 要らない動かし方（torch の無い CPU（高速））の計画には、呼ぶ側の指図に依らず載せない。
+        if (!options.SkipVcRedist && RuntimeVariants.NeedsVcRedist(variant)
+            && vcRedist?.Installer is { } installer)
         {
             steps.Add(new FetchStep(
                 FetchStage.VcRedist, installer.Name, installer.Version, installer.Size ?? 0, installer));

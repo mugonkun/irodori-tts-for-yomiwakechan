@@ -53,7 +53,7 @@ public sealed class WindowControlHost : IControlHost
         {
             // **入っている実行系ぜんぶに聞く**＝RTX 用と Radeon 用が並んでいれば両方（cu130 と cu126 は
             // 同じ板を見るので、一覧の側が id で 1 枚にまとめる）。入っていない実行系には聞かない。
-            foreach (var variant in VariantGate.DetectInstalled(_paths.LedgerDir))
+            foreach (var variant in VariantGate.DetectInstalled(_paths.LedgerDir, _paths.CanOfferCpuFast()))
             {
                 if (RuntimeVariants.IsCpu(variant))
                 {
@@ -106,21 +106,60 @@ public sealed class WindowControlHost : IControlHost
         return _dispatcher.InvokeAsync(() =>
         {
             var settings = AppServices.Settings;
-            settings.GpuUuid = gpu.Uuid;
-            settings.GpuName = gpu.Name;
-
-            // RTX ⇔ Radeon をまたぐ回は実行系も替える（その実行系が取得済みのときだけ）。
-            if (!string.IsNullOrWhiteSpace(gpu.Variant)
-                && !SameRuntime(gpu.Variant, settings.Variant)
-                && _paths.ResolvePythonExe(gpu.Variant) is not null)
-            {
-                settings.Variant = gpu.Variant;
-            }
-
+            ApplySelection(settings, gpu, variant => _paths.ResolvePythonExe(variant) is not null);
             AppServices.SaveSettings();
             _model.ReapplySettings();
             _model.AppendLog("読み分けちゃん2 からの指定で、使う GPU を「" + gpu.Name + "」にしました。");
         }).Task;
+    }
+
+    /// <summary>
+    /// 選んだ板を設定に書く（<b>窓も檔も触らない</b>）。RTX ⇔ Radeon、CPU → GPU をまたぐ回は実行系も替える
+    /// （その実行系が取得済みのときだけ）。
+    /// <para>
+    /// 実行系を替える回は、設定の画面と同じく<b>その動かし方の既定も敷く</b>＝綴りだけを書き換えていたころは、
+    /// Radeon → CPU → Radeon と戻った利用者の起動時の準備運転が、切れたまま残った。
+    /// </para>
+    /// </summary>
+    public static void ApplySelection(LauncherSettings settings, GpuEntry gpu, Func<string, bool> installed)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(gpu);
+        ArgumentNullException.ThrowIfNull(installed);
+
+        if (!string.IsNullOrWhiteSpace(gpu.Variant)
+            && !SameRuntime(gpu.Variant, settings.Variant)
+            && installed(gpu.Variant))
+        {
+            Settings.SettingsDefaults.ApplyVariant(settings, gpu.Variant);
+        }
+
+        settings.GpuUuid = gpu.Uuid;
+        settings.GpuName = gpu.Name;
+    }
+
+    public bool RunsOnCpuFast => _model.Status.RunsOnCpuFast;
+
+    public Task ApplyCpuFastAsync() =>
+        _dispatcher.InvokeAsync(() =>
+        {
+            ApplyCpuFast(AppServices.Settings);
+            AppServices.SaveSettings();
+            _model.ReapplySettings();
+            _model.AppendLog("動かし方を「" + BandText.VariantName(RuntimeVariants.CpuFast) + "」にしました。");
+        }).Task;
+
+    /// <summary>
+    /// 動かし方を CPU（高速）にして、その既定を敷く（<b>窓も檔も触らない</b>）。GPU の覚えは残さない
+    /// ＝板の綴りはどこにも書かない。利用者が自分で選んだ印も付ける（はじめの準備が GPU へ決め直さない）。
+    /// </summary>
+    public static void ApplyCpuFast(LauncherSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        Settings.SettingsDefaults.ApplyVariant(settings, RuntimeVariants.CpuFast);
+        settings.VariantChosenByUser = true;
+        settings.GpuUuid = null;
+        settings.GpuName = null;
     }
 
     public async Task QuiesceAsync(CancellationToken cancellationToken)
@@ -161,9 +200,11 @@ public sealed class WindowControlHost : IControlHost
     }
 
     /// <summary>同じ実行系の仲間か（cu130 と cu126 はどちらも CUDA＝利用者の選んだ方を動かさない）。</summary>
-    /// <remarks>Radeon は世代ごとに一式が違う＝Radeon どうしは綴りが同じ回だけ「同じ」。</remarks>
-    private static bool SameRuntime(string left, string right) =>
-        RuntimeVariants.IsRocm(left) || RuntimeVariants.IsRocm(right)
-            ? string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase)
-            : RuntimeVariants.IsCpu(left) == RuntimeVariants.IsCpu(right);
+    /// <remarks>
+    /// CUDA どうしのほかは、綴りが同じ回だけ「同じ」＝Radeon は世代ごとに一式が違い、CPU の 2 つも別物。
+    /// ここで CPU と CUDA を取り違えると、GPU を選んでも動かし方が CPU のまま残る。
+    /// </remarks>
+    public static bool SameRuntime(string left, string right) =>
+        (RuntimeVariants.IsCuda(left.Trim()) && RuntimeVariants.IsCuda(right.Trim()))
+        || string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
 }

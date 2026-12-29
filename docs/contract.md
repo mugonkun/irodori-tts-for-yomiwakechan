@@ -45,8 +45,8 @@
 | 段 | 口 | 何を得るか | 失敗時 |
 |---|---|---|---|
 | 1 | `GET /health` | 生きているか。**モデル未読込でも 200**（裁定 105 のポート先行では**これが正常形**＝wrapper の起動から 3〜4 秒で 200・exe からは約 9 s・`runtime.loaded=false`） | 到達不能＝エンジン未起動として理由つき失敗 |
-| 2 | `GET /ywk/status` | 配布版か否か・版・上流 pin・**実 device**・話者件数（⑹） | 404 なら**上流の素の Server**（＝8088 経路の個体）＝配布版として扱わない |
-| 3 | `GET /params` | パラメータ一覧（⑸）。**モデル未読込でも 200・≤ 100 ms** | 404 なら同上 |
+| 2 | `GET /ywk/status` | 配布版か否か・版・上流 pin・**実 device**・話者件数・**モデルの系統**（`model.family`＝⑹ 6-2・v2.2.0）（⑹） | 404 なら**上流の素の Server**（＝8088 経路の個体）＝配布版として扱わない |
+| 3 | `GET /params` | パラメータ一覧（⑸）。**モデル未読込でも 200・≤ 100 ms**。`model` は段 2 と同じ物が載る（v2.2.0） | 404 なら同上 |
 | 4 | `GET /v1/audio/voices`（表示名と理由が要るなら **`GET /ywk/voices` でもよい**＝本体はこちらを叩く・裁定 104） | 話者一覧（⑷） | 500 は「台帳が壊れている」＝配布版では**返さない**（⑷ の約束） |
 
 - **`/health` の body は上流のままで、解釈しない**（欄は上流のまま）。ただし配布版は
@@ -64,6 +64,10 @@
   正常形である（1 巡目は「preload=true なのでこの窓はほぼ観測されない」と書いていた＝逆になった）。
   **待ちは 120 秒**（CPU の埋め込み Python で読込 28 秒の実測・30 秒では足りない＝本体の
   `LaunchCompletionTimeout=120 s` は妥当）。
+- **動かし方「CPU（高速）」（`variant:"cpu-fast"`・v2.2.0）では、載るまでがずっと短い**＝モデルの読込は実測 0.4〜0.5 秒
+  （Ryzen AI Max+ 395 の 1 台だけ）。**判定（`runtime.loaded`）も待ちの上限 120 秒も同じ**でよい。
+  はじめて起こした回は、載った後に裏で話者ごとの声ファイルを作る（⑷ 4-4 の末尾・13 名で 15〜20 秒）＝その間も合成は撃てる
+  （まだ声ファイルの無い話者の 1 射目だけ、作るぶん 2 秒ほど延びる）。
 - **読込に失敗した個体は死なずに理由を答える**（裁定 105 ⑴）＝`runtime` は
   `{loaded:false, loading:false, error:"<理由 1 行>"}` になり、**プロセスは生き続け・`/health` も
   `/ywk/status` も 200 のまま**である。`error` の 1 行に絶対パスは出ない（⑹ と同じ規則で `<path>` に畳む）
@@ -116,7 +120,7 @@
   （そのときの `code` は `ywk_missing_voice`＝3-3）。参照なしは **`"デフォルト"`**（⑷）。
   上流の別名（`none`・`no_ref`・`no-ref`・`null`・`text-only`・大小無視）を送っても
   **配布版は「デフォルト」に正規化して 200 を返す**（現行アダプタの `voice:"none"` 互換＝⑼ D-4）。
-- **上流の 44 欄は `irodori` ネストに入れて送る**。優先順は **`irodori.X`（非 null）→ トップレベル
+- **上流の 44 欄（と配布版が足した 2 欄＝下）は `irodori` ネストに入れて送る**。優先順は **`irodori.X`（非 null）→ トップレベル
   `X` → env**（`research/lab/notes/14` T-2）＝env に焼いた既定は本体の指定に必ず負ける。
   「既定に戻す」は**欄を出さない**ことで表す（`null` を送ると負けるだけで、意味は同じ）。
 - **Literal 3 欄（`t_schedule_mode`・`decode_mode`・`cfg_guidance_mode`）はネスト必須**。
@@ -130,6 +134,15 @@
   欄ごと畳む**（＝200・既定に戻る）。`/params` が `caption` の既定を `""` と名乗る以上、
   その値を送り返して 400 になってはならないからである（設計書 §4-2 ⑵）。`seed: ""` も同じ扱い
   （＝毎回の乱数）。現行アダプタが踏んで避けている型＝`research/lab/notes/37` §4-4。
+- **キャプションは 2 つの型で受ける（v2.2.0・`docs/design/cpu-fast.md` §4-2）**＝従来の 1 本 `irodori.caption` と、
+  新しい 2 本立て **`irodori.voice_caption`**（どんな声か）・**`irodori.instructions`**（どう話すか）。2 欄とも文字列・
+  2048 字まで・`""`／空白のみ／`null` は「未指定」（400 にしない）＝`caption` と同じ決まり。トップレベルに書いても通る
+  （優先順は他の欄と同じ）が、**ネストが正**。**どちらの系統でも、どの型でも受ける**＝行き先は 3-6 の表。
+  - **両方の型を同時に送ってよい**（400 にしない）＝**v4 は `caption` を、v5 は 2 本立てを使う**。使わなかった側の欄の名は
+    応答ヘッダ `X-Ywk-Ignored` に出る（3-4）。⇒ **本体は系統を知らないまま、いつも両方を送っておける**。
+    「同時」は、未指定の形（`""`・空白・`null`）を落とした後で判じる。
+  - **この 2 欄を受けるのは v2.2.0 から**＝それより前の個体は 400 `ywk_unknown_field` で断る。
+    **受けるかどうかは `/params.rules.captions` が在るかで見る**（⑸ 5-4）＝在ると見てから送る。
 - **`null` は「未指定」として扱ってよい**。上流は 44 欄のうち 3 欄
   （`ref_normalize_db`・`max_ref_seconds`・`first_sentence_chunk_min_chars`）だけを
   `_explicit_option`（`app.py:1089-1095`＝`model_fields_set` を見る）で読むので、
@@ -149,6 +162,9 @@
   本体の分岐は変わらない（本体の改修は不要）。任意の応答ヘッダ＝`X-Ywk-Emoji-Removed`（取り除いた数）・
   `X-Ywk-Silent: 1`（無音を返した印）＝本体は読まなくてよい。取り除いた物はランチャのログに 1 行
   （`emoji filtered: removed=🎉x3 … chars=12->8`＝本文は書かない）。調査＝`research/report/emoji-survey-2026-10-12.md`。
+  - **v5 で動いているとき（v2.2.0）は、最後の一手が違う**＝v5 は絵文字を学んでいないので、残った 45 種を**英語の指示
+    （タグ）に置き換えて**から読ませる（表と規則は 3-6）。ここまでの扱い（綴り寄せ・取り除き・字への畳み・4096 の切り）は同じ。
+    **違う答えになるのは 1 つ**＝**絵文字だけの本文は、v4 では音が出て、v5 では 200 の無音**（仮の既定＝3-6）。
 - **配布版の辞書（v2.0.11・`decisions.md` 166）**＝`<データ樹>\dictionary.json`（ランチャの「辞書」タブが書く・
   `{"schema":1,"entries":[{"from":"🎉","to":"ぱちぱち"}]}`）の対応表を、**絵文字の扱いより前に** `input` へ掛ける
   （上から順・Ordinal・部分一致・すべての一致・`from` が空の行は無視・`to` が空なら読まない＝本体の辞書と同じ作法。
@@ -156,6 +172,8 @@
   檔が無ければ空・壊れていれば空（`/ywk/status.dictionary.error` に 1 行）＝読み上げは止めない。要求ごとに檔の
   大きさと更新時刻を見るので、書き換えは次の要求から効く。ログ＝置き換えた要求にだけ 1 行
   `dictionary applied: hits=N chars=A->B`（From・To・本文は書かない）。本体はこの辞書を叩かない（HTTP の口は無い）。
+  **辞書の `to` に v5 のタグは書けない**（v2.2.0・仮の既定）＝辞書は括弧の無害化（3-6）より前に掛かるので、`[pause]` と
+  書いても `（pause）` という字になって読まれる。
 
 ### 3-2 検査（配布版が足す＝上流には無い）
 
@@ -166,11 +184,16 @@
 | 3 | Literal 3 欄がトップレベルにある | **400**（ネストで送れ） |
 | 4 | `voice` と `irodori.no_ref` の同時指定 | **400** `ywk_voice_and_no_ref`（⑷ の排他） |
 | 4b | `voice` と参照 5 欄（`ref_wav`・`ref_wavs`・`ref_latent`・`ref_latents`・`ref_embed`）の同時指定 | **400** `ywk_voice_and_reference`（⑷ の排他・上流は voice を黙って捨てる） |
-| 5 | `response_format` が `wav` 以外 | **400** `ywk_unsupported_response_format`（ffmpeg を同梱しない＝第三者バイナリ不同梱） |
+| 5 | `response_format` が `wav` 以外 | **400** `ywk_unsupported_response_format`（mp3 などへ直す ffmpeg を同梱していない） |
+| 6 | **v5 で動いているときだけ**＝参照を直に指す 5 欄（`ref_wav`・`ref_wavs`・`ref_latent`・`ref_latents`・`ref_embed`）と `lora_adapter`（v2.2.0） | **400** `ywk_unsupported_on_model`（使えないまま読むと**違う声**になるため。4b より先に見る） |
 
 **上流は⑴〜⑶を黙って通す**（`extra="allow"`・範囲検査ゼロ・`num_steps:-5` も `cfg_scale_text:999`
 も 200＝`research/lab/notes/37` S-1／S-5／S-6）。**綴り違いが「無音の別の音」になる沈黙**は、
 この 5 検査で塞がる。
+
+**受けるが効かない欄は 400 にしない（v5・v2.2.0）**＝`num_steps`・`cfg_scale_*` など、v5 に無い仕組みの欄は、
+**型と範囲は上の表のとおり検査した上で**使わずに捨て、名前を `X-Ywk-Ignored` に出す（3-4・一覧は 3-6）。
+だから今の本体が送る body は v5 でもそのまま 200 になる。**範囲外は v5 でも 400**。
 
 **書き換え（400 にしない・v2.0.10）**＝上の検査を通った後、`input` の絵文字を 3-1 の規則で書き換える
 （対応 45 種は正本の綴りへ・それ以外の絵文字と孤立部品は取り除く・上流が字にする物は字へ）。書き換えで
@@ -205,10 +228,16 @@
   | 話者 id に許されない文字（上流の登録 API の検査に被せる札＝配布版は登録の 3 口を外しているので本体には届かないはず。網羅表に載せるのは `default` 分岐に落とさないため・裁定 104） | `ywk_invalid_voice_id` |
   | 読込中・読込失敗（503） | `ywk_runtime_unavailable` |
   | 配布版の前段検査（3-2） | `ywk_unknown_field`・`ywk_out_of_range`・`ywk_type_error`・`ywk_invalid_enum`・`ywk_literal_top_level`・`ywk_voice_and_no_ref`・`ywk_voice_and_reference`・`ywk_unsupported_response_format`・`ywk_invalid_body`・`ywk_validation_error` |
+  | v5 で使えない欄（3-2 の 6）・**v5 で読めない話者**（v4 用に焼いた潜在だけが在って、元の録音が見つからない）＝v2.2.0・400 | `ywk_unsupported_on_model`（`param` は欄の名＝`irodori.ref_wav` の形。話者の側の回は `null`） |
   | 暖機の口（⑺ 7-2・**本体は叩かない**） | `ywk_warmup_running`（409）・`ywk_warmup_unknown_id`（404） |
   | 事前計算の口（⑺ 7-3・**本体は叩かない**） | `ywk_precompute_running`（409・`DELETE /ywk/voices/{id}/latent` も走行中は同じ）・`ywk_precompute_unknown_id`（404）・`ywk_unknown_voice`（400・`ids` に知らない名／**404**・`DELETE /ywk/voices/{id}/latent` の知らない話者） |
   | 本体から参照ボイスを渡す口（⑷ 4-5・**本体はここだけ新しい**） | `ywk_import_json_only`（415）・`ywk_browser_origin`（403）・`ywk_import_too_large`（413）・`ywk_import_bad_audio`（400）・`ywk_import_bad_name`（400）・`ywk_voice_exists`（409）・`ywk_import_unknown`（404） |
   | 上記以外の 4xx／5xx | `ywk_upstream_error`／`ywk_server_error`（404 は `ywk_not_found`・405 は `ywk_method_not_allowed`） |
+
+  〔v2.2.0・v5〕**参照の録音が壊れている話者**は 400 `ywk_upstream_error`（その話者だけ。ほかの話者は無傷）。録音やディスクが**一時的に**読めない・
+  書けない回も 400 か 500 になるが、覚え込まずに次の要求でやり直す。
+  **合成する側のプログラムが落ちた回**は、配布版が起こし直して 1 度だけ撃ち直し、それでも駄目なら 500 `ywk_server_error`
+  （`/ywk/status.synthesis` が数える。`runtime.loaded` は `true` のまま・`runtime.error` には出ない＝⑵ の決まりのまま）。
 
 - **エラー body に絶対パスを 1 件も出さない**。上流は⒜未知 voice の 400 で `voices` ディレクトリの
   絶対パスを漏らし（`app.py:457-459`）、⒝ 422 で**サーバの絶対パスと行番号**を漏らし、さらに
@@ -224,11 +253,16 @@
   ＝1 プロセス 1 合成。配信中に UI で試し撃ちすると読み上げが待たされる。
 - **キャンセルは効かない**（`asyncio.shield` は SSE だけ＝`app.py:781`）。中止の粒度は**チャンク**が上限
   ＝「止める」は次のチャンクを投げないこと。
-- **参照ありは毎要求・毎チャンク再符号化**（実射で 4 チャンクとも同じ `ref_wav` が届く＝
+- **参照ありは毎要求・毎チャンク再符号化**（v4。v5 は声ファイルを 1 度だけ作って使い回す＝⑷ 4-4。実射で 4 チャンクとも同じ `ref_wav` が届く＝
   `research/lab/notes/37` §5-1）。
 - **`seed` を明示しないと `X-Irodori-Seed` は 1 本目のチャンクの値しか返らない**
   （`research/lab/notes/14` T-4）＝先読みキャッシュを効かせるなら
   `irodori.chunking_enabled:false` か `irodori.seed` の明示が前提。
+  **v5 では 1 つの要求の全部の切れ端が同じ seed を使う**（v2.2.0）＝`X-Irodori-Seed` の値を送り返せば、長い本文でも同じ音になる。
+- **`X-Ywk-Ignored: <名>,<名>`**（v2.2.0・**読まなくてよい**）＝**送られたが、いまのモデルでは使わなかった欄**の名前
+  （`irodori.` は付けない・カンマ区切り・空白なし）。無ければヘッダごと無い。出るのは⑴ v5 で効かない欄（3-6）
+  ⑵ 両方の型のキャプションが来たときの、使わなかった側（**v4 でも出る**＝`voice_caption,instructions`）⑶ v5・参照音声のある話者での
+  `voice_caption`。wav・無音の 200・SSE のどれにも載る。400 の応答には載らない。
 - **GPU メモリの奪い合いで遅くなった回だけ、応答ヘッダが 2 つ増える**（v2.1.4・`decisions.md` 172・**読まなくてよい**）＝
   `X-Irodori-Gpu-Pressure: 1` と `X-Irodori-Synth-Ratio: 3.8`（いつもの何倍かかったか・小数 1 桁）。
   **非ストリームだけ**＝SSE（3-5）には載らない。ふつうの回には 2 つとも**無い**（`0` は出ない）。判じ方は ⑹ の `gpu_pressure`。
@@ -250,7 +284,7 @@
 
   | `event:` | `data:` の欄（**上流の実名**） |
   |---|---|
-  | `audio_chunk` | `index`（0 起点）・`text`（そのチャンクの本文＝**絵文字を書き換えた後の本文**〔3-1〕・無音のときは `""`）・`format`（`wav`）・`media_type`（`audio/wav`）・`audio_base64`・`seed`・`total_to_decode`（`app.py:734-744`） |
+  | `audio_chunk` | `index`（0 起点）・`text`（そのチャンクの本文＝**絵文字を書き換えた後の本文**〔3-1〕・v5 でもタグは見せない〔絵文字のまま・括弧は無害化した後〕・無音のときは `""`）・`format`（`wav`）・`media_type`（`audio/wav`）・`audio_base64`・`seed`・`total_to_decode`（`app.py:734-744`） |
   | `done` | `chunks`（送り終えたチャンク数・`app.py:769`） |
   | `error` | `error.message`・`error.type`・`error.param`・`error.code`（`_sse_error_event`＝`app.py:792-810`＝非ストリームの 3-3 と同じ 4 欄） |
 
@@ -274,12 +308,69 @@
   接続を切っても**走っているチャンクの合成は最後まで走る**。止まる粒度は「次のチャンクを投げない」
   ところまで（3-4 と同じ）。
 
+### 3-6 v5 で動いているとき（動かし方「CPU（高速）」・v2.2.0）
+
+**口も body も応答の形も同じ。変わるのは「どの欄が効くか」と「絵文字と括弧の読み方」だけ。**
+系統は `/ywk/status.model.family`／`/params.model.family` で判る（⑹ 6-2）。設計＝`docs/design/cpu-fast.md`・裁定＝`decisions.md` 173-2。
+
+> **「仮の既定」と書いた所は、司令官が聴いて決めるまでの仮の値**である（`docs/design/cpu-fast.md` §9 の 2〜5）＝
+> 後の版で変わりうる。変わっても欄の名前と形は動かない（`schema` は上がらない）。本体は当てにした作りをしないこと。
+
+**⑴ キャプションの行き先**（片方の型だけが来たとき）：
+
+| 来た物 | v4 | v5・「デフォルト」（参照なし） | v5・参照音声のある話者 |
+|---|---|---|---|
+| `caption` だけ | 今までどおり | 声と話し方の**両方の枠に同じ文**〔仮の既定〕 | 話し方（`instructions`）へ |
+| `voice_caption` だけ | `caption` として使う | 声の枠へ | **使わない**＝200・`X-Ywk-Ignored: voice_caption`〔仮の既定〕 |
+| `instructions` だけ | `caption` として使う | 話し方の枠へ | 話し方の枠へ |
+| 2 本とも | **つないで `caption` にする** | 2 本とも | `instructions` だけ（`voice_caption` は上と同じ） |
+| `caption` と 2 本立ての**両方** | **`caption` だけ** | **2 本立てだけ** | 2 本立てだけ（`voice_caption` は上と同じ） |
+
+- **v4 でのつなぎ方**＝「声 → 話し方」の順。前の文が句点類（`。` `！` `？` `…` など。閉じ括弧の手前でもよい）で終わっていなければ
+  `。` を挟む（`低い声の男性` ＋ `ゆっくり話す` → `低い声の男性。ゆっくり話す`）。つないだ後が 2048 字を超えても断らない。
+- **参照音声のある話者では、声は録音が決める**＝v5 は録音と「声の指定」を同時に受けない。だから使わずに名乗る。
+- **両方の型を送って、2 本立ての側に `voice_caption` しか無く、話者が参照音声つき**の回は、v5 では**指示なしで読む**
+  （`X-Ywk-Ignored: caption,voice_caption`）。両方を送る本体は、**話し方を `instructions` に必ず入れる**こと。
+- v5 のキャプションは 1 本 256 トークンまで。超えたら配布版が**後ろを切って**読む（200・`X-Irodori-Messages` に 1 行）。
+
+**⑵ 欄の効き方**（`/params.irodori[].effective`＝⑸ 5-4 が正。固定表を写さない）：
+
+- **効く**＝`caption`・`voice_caption`・`instructions`・`seed`・`no_ref`・`seconds`・`duration_scale`・`trim_tail`・`tail_*` 3 欄・
+  分割の 3 欄、とトップレベルの `input`・`voice`・`speed`。
+- **受けるが効かない**（200・`X-Ywk-Ignored`）＝`num_steps`・`cfg_*`・`t_schedule_mode`・`sway_coeff` ほか（v5 は 4 ステップ固定で、
+  誘導の強さという仕組みを持たない）。**本体に見せる 8 欄のうち効くのは `caption` と `seed` の 2 つ**。
+- **断る**（400 `ywk_unsupported_on_model`）＝3-2 の 6。
+
+**⑶ 絵文字と括弧**（順＝空白だけの検査 → 辞書 → 絵文字の扱い〔3-1〕→ 4096 字に切る → **括弧の無害化** → 読む字が在るか・切り分け →
+切れ端ごとに**絵文字をタグへ**）：
+
+- **対応絵文字 45 種を、英語のタグに置き換える**（`😭` → `[tearful, trembling]` のような物）。**気持ちはその文の頭へ移し**、音と間は
+  絵文字の位置に置く。対応表と文の区切りの正は `server/ywk_emoji_tags.py`（言い回しは聴いてから直す＝仮）。1 つの文に置くのは気持ち・
+  囁きなどの範囲・音を 1 つずつまで＝あふれた分と、当てはまるタグの無い絵文字（`📢`）は、音にならずに消える。
+- **絵文字だけの本文は 200 の無音**（`X-Ywk-Silent: 1`・3-3）〔仮の既定〕。v4 では音が出る。
+- **視聴者が打った括弧は無害にする**〔仮の既定〕＝v5 は `[…]` と `<…>` を指示として読むため。`[お知らせ]` → `（お知らせ）`（中身は読む）・
+  `<whisper>` などの 7 種の範囲タグの綴りと、残った `<` `>` は消える。全角・小字形も同じ。**v4 では今までどおり触らない**。
+- **`X-Ywk-Emoji-Removed` は v5 では「何の効き目も無く消えた絵文字の数」**＝3-1 で取り除いた数に、対応絵文字のうちタグにならなかった分
+  （`📢`・あふれた分・無音にした本文の分）を足した数。タグに置き換わった絵文字は数えない（無ければヘッダごと無い）。
+
+**⑷ v4 なら 200 になる入力は、v5 でも 200 にする**（合成する側のプログラムが断る値を、配布版が直してから渡す）：
+
+- **`seed` が 2^53 以上**＝下 53 ビットにたたむ（`seed & (2^53-1)`）。**応答の `X-Irodori-Seed` はたたんだ後の値**で、それを送り返せば
+  同じ音になる。`/params` の上限は下げていない（保存してある値が 400 にならない）。
+- **「デフォルト」の声の長い本文**＝配布版が分けて読み、1 本の wav につなぐ。全部の切れ端に同じ seed を渡して声を揃える
+  （つなぎ目で声が変わらないかは、まだ耳で確かめていない）。
+- **速さを変えて 0.5 秒未満・60 秒超になる回**＝短い方は 0.5 秒で読み直し、長い方は文を分ける。`seconds` は 0.5〜60 に収める。
+- **速くしすぎると、文末が落ちることがある**（エラーにはならない）＝元のプログラムの文書は、`speed` 1.2 より速くするなら
+  一度聴くよう勧めている。
+
 題目＝`未知欄は400で拒む`／`Literal3欄はトップレベルにあれば400`／`範囲外は400`／
 `voiceとno_refの同時指定は400`／`voiceと参照5欄の同時指定は400`／`エラーbodyに絶対パスが0件`／
 `上流由来の400にもcodeが載る`／`response_formatはwavのみ`／`3欄の明示nullは未指定として畳まれる`／`SSEのerror枠に絶対パスが0件`／`stream_formatはsse以外400`／
 `対応絵文字45種はそのまま届く`／`非対応絵文字は取り除かれて字数が詰まる`／`綴りの揺れは正本へ寄る`／`辞書が残した部品は掃除される`／
 `読む字が残らなければ200の無音で上流を呼ばない`／`無音の前にも上流の400は同じ順で出る`／`未読込でも無音は即答`／`SSEの無音は無音1枠とdone`／
-`ログ1行に本文は入らない`／`/paramsが45種を名乗る`（`tests/contract/test_emoji.py`・元表 `emoji-cases.json`）。
+`ログ1行に本文は入らない`／`/paramsが45種を名乗る`（`tests/contract/test_emoji.py`・元表 `emoji-cases.json`）／
+3-6 と 2 本立てのキャプションの釘＝`tests/contract/test_model_family.py`（系統・行き先・効かない欄・断る欄・ヘッダ）・
+`tests/contract/test_cpu_backend.py`（⑷ の直しと、丸ごと起こした回）・`tests/contract/test_emoji_tags.py`（タグと括弧）。
 
 ---
 
@@ -341,6 +432,8 @@
   `voices.json` がまだ無い初回起動でも 400 にならない。**`voice` との同時指定は 400 のまま**
   （3-2 の 4＝どちらの意味か body から決められない）。
 - 参照なしの声は **Irodori 自身の素の声**（caption のみで作る）。
+  **v5 でも同じ約束を守る**（v2.2.0）＝`caption` 1 本でも声が動くように、声と話し方の両方の枠へ入れる〔仮の既定＝⑶ 3-6 ⑴〕。
+  声だけを決めたいなら `voice_caption`。**同じ `seed`・同じ `caption` でも、v4 と v5 の声は別人である**（モデルが違う）。
 
 ### 4-3 所有者
 
@@ -427,6 +520,12 @@
 - **CUDA 版は既定で焼かない**（`decisions.md` 11＝GPU では節約が 40〜115 ms しかない）。
   口は変種に依らず在る（⑺ 7-3）。
 
+- **v5 で動いているとき（v2.2.0）は、この潜在を使わない**＝v5 は参照音声から**自分用の声ファイル**を作る
+  （`voices/v5/<ASCII の語幹>-<指紋>.voice.gguf`・話者ごとに 1 度だけ・配布版が作り、話者が消えれば配布版が消す＝本体も
+  ランチャも触らない）。元の録音は、潜在を焼いた話者でも上の「地図」から辿る。**辿れない話者**（潜在の `.pt` しか無い）は
+  400 `ywk_unsupported_on_model`。一覧の `latent`／`latent_stale` は **v4 用の `.pt` の有無のまま**で、いま鳴っている声の
+  説明ではない。`ref_normalize_db` などの 3 条件は v5 では効かない（⑶ 3-6 ⑵）。
+
 題目（4-4 の追補）＝`sidecarを失うと配布版の潜在はstaleになる`／`他人のptはsidecarが無くてもstaleにしない`／
 `sidecarを失っても走査のwavから焼き直せる`／`sidecarを失っても台帳のwavから焼き直せる`／
 `チェックポイントも鍵のうち`／`schema1のsidecarは1度だけ焼き直す`／
@@ -494,7 +593,7 @@ Content-Type: application/json
 
 - **`done` までの見込み＝数秒**。ランチャが 2 秒ごとの標本（下の `voices.inbox`）で受け箱を見つけ、
   画面の〔声を追加する〕と**同じ路**（`refs/` へ写す→`voices.ywk.json`→`voices.json`）で足す。
-  **Radeon 版は続けて潜在を焼く**（4-4）ので**もう数秒〜十数秒**伸びる。
+  **Radeon 版は続けて潜在を焼く**（4-4）ので**もう数秒〜十数秒**伸びる。CPU（高速）は焼かない（声ファイルは裏で作る・1 名 1〜2 秒）。
 - **ランチャが動いていなければ `queued` のまま**である（wrapper だけでは話者にならない）。
   本体は**自分の側でも期限を持ち**、切れたら `failed` と同じ扱いに落としてよい。
 - **失敗した受け箱の音声は消える**（sidecar は記録として残る）＝**同じ名で撃ち直せる**。
@@ -547,29 +646,32 @@ Content-Type: application/json
 
 ### 5-1 応答の形
 
-> **抜粋である**（設計書 §4-2 の逐語）。`…` は省略の印であって、実際の応答には現れない。
+> **抜粋である**（設計書 §4-2 の逐語に、v2.2.0 で足した `model`・`effective`・`rules.captions`・`rules.emoji` を書き入れた）。
+> 値は v4 で動いているときの物（v5 での違いは 5-4）。`…` は省略の印であって、実際の応答には現れない。
 > 末尾の `planned` の `（§6）` は設計書の節番号を指す＝**本書では⑺**である。
 
 ```json
-{"schema": 1, "engine": "irodori-ywk", "model_loaded": false,
+{"schema": 1, "engine": "irodori-ywk", "model": {"family":"v4","name":"Aratako/Irodori-TTS-v4.1-Small"}, "model_loaded": false,
  "checkpoint": {"hf": "Aratako/Irodori-TTS-v4.1-Small", "max_text_len": null, "max_caption_len": null, "ref_max_seconds": null},
  "request": {"input": {"type":"string","max_length":4096}, "speed": {"type":"number","default":1.0,"min":0.25,"max":4.0,"step":0.05},
              "voice": {"type":"string","default":"デフォルト","default_source":"ywk","required":false,"nullable":false,"description":"話者名（/ywk/voices の id）。「デフォルト」= 参照なし","note":"voice を省くと IRODORI_DEFAULT_VOICE が使われる…（decisions.md 45）"},
              "response_format": {"type":"enum","default":"wav","enum":["wav"]}},
  "irodori": [
    {"key":"caption","type":"string","default":"","nullable":true,"exposed_to_ywk":true,"group":"emotion","label":"演技指示（キャプション）","description":"…","max_length":2048,"note":"空文字・空白のみ＝未指定（wrapper が欄ごと畳む）"},
-   {"key":"num_steps","type":"integer","default":40,"min":1,"max":120,"step":1,"nullable":false,"exposed_to_ywk":true,"presets":[10,40],"group":"quality","label":"サンプリング歩数","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:481・minimum=1 maximum=120 step=1）"},
+   {"key":"num_steps","type":"integer","default":40,"min":1,"max":120,"step":1,"nullable":false,"exposed_to_ywk":true,"effective":true,"presets":[10,40],"group":"quality","label":"サンプリング歩数","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:481・minimum=1 maximum=120 step=1）"},
    {"key":"cfg_scale_text","type":"number","default":3.0,"min":0.0,"max":10.0,"step":0.1,"nullable":false,"exposed_to_ywk":true,"group":"emotion","label":"感情表現の強さ","description":"本文条件（本文の文字列そのもの＝挿した絵文字を含む）への追従の強さ。上げるほど本文どおりに読み、絵文字で指定した表情も強く出るが、上げすぎると不自然になる。発音・滑舌が弱いときに少し上げる。0 は本文条件の誘導を切る（実用下限は 1.0 付近）。","note":"本体はこの欄を「感情表現の強さ」の表示名で出し、IsEmotion を立てて「感情」の帯に置く（decisions.md 100・表示名は AivisSpeech の intonationScale と同じだが帯は違う＝Aivis は基本帯・目盛りは互換でない＝Aivis 0〜2 中立 1.0／Irodori 0〜10 中立 3.0）。0 は本文 CFG の枝そのものを外す（上流 rf.py:264 has_text_cfg = cfg_scale_text > 0）＝表情が薄くなるのではなく本文への追従が弱る。caption／cfg_scale_caption は演技指示の欄（caption を使うときだけ意味がある）。decisions.md 99","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:520-526）"},
    {"key":"t_schedule_mode","type":"enum","default":"…","enum":["linear","sway"], …},
-   …（`IrodoriOptions` 44 欄を全部載せる。既定は **env 反映後の実効値**＝`settings.default_*` があればそれ、無ければ `SamplingRequest` の dataclass 既定。`cfg_scale_caption` は Server 実効値 3.0 を採り、gradio 4.0 は `note` に残す。`speaker_kv_min_t` は「`speaker_kv_scale` 指定時のみ 0.9 に解決」を `note` に書く）
+   …（`IrodoriOptions` 44 欄を全部載せ、末尾に配布版の 2 欄 `voice_caption`・`instructions` を足す＝46 行。既定は **env 反映後の実効値**＝`settings.default_*` があればそれ、無ければ `SamplingRequest` の dataclass 既定。`cfg_scale_caption` は Server 実効値 3.0 を採り、gradio 4.0 は `note` に残す。`speaker_kv_min_t` は「`speaker_kv_scale` 指定時のみ 0.9 に解決」を `note` に書く）
  ],
  "rules": {"priority": "irodori.X > top-level X > env", "literal_must_be_nested": ["t_schedule_mode","decode_mode","cfg_guidance_mode"],
            "voice_and_no_ref_exclusive": true, "voice_and_reference_exclusive": ["ref_wav","ref_wavs","ref_latent","ref_latents","ref_embed"],
            "unknown_field": "400", "out_of_range": "400", "null_means_unset": true,
            "null_normalized_by_wrapper": ["ref_normalize_db","max_ref_seconds","first_sentence_chunk_min_chars"],
-           "empty_string_means_unset": ["caption","seed"],
+           "empty_string_means_unset": ["caption","seed","voice_caption","instructions"],
            "no_ref_voice_aliases": ["no-ref","no_ref","none","null","text-only"], "default_voice": "デフォルト",
-           "exposed_to_ywk": ["caption","cfg_scale_caption","cfg_scale_speaker","cfg_scale_text","num_steps","seed","speed","sway_coeff","t_schedule_mode","voice"]},
+           "exposed_to_ywk": ["caption","cfg_scale_caption","cfg_scale_speaker","cfg_scale_text","num_steps","seed","speed","sway_coeff","t_schedule_mode","voice"],
+           "captions": {"single":"caption","pair":["voice_caption","instructions"],"when_both":{"v4":"single","v5":"pair"}},
+           "emoji": {"passthrough":[…45 種…],"others":"removed","nothing_to_pronounce":"silent_wav_200"}},
  "prefetch": {"available": false, "planned": "/ywk/prefetch（§6）"}}
 ```
 
@@ -584,7 +686,7 @@ Content-Type: application/json
 | `string` | **Text** | `caption`・`seed` など。`max_length` があれば入力長の上限に |
 
 - **本体が写すのは `exposed_to_ywk: true` の欄だけ**（8 欄＋`voice`・`speed`）。
-  44 欄を全部 UI に出すのではない＝`ref_wav`・`ref_latent`・`ref_embed`・`lora_adapter` のような
+  46 行を全部 UI に出すのではない＝`ref_wav`・`ref_latent`・`ref_embed`・`lora_adapter` のような
   パス欄や `duration_scale`（`speed` と除算合成される）は `exposed_to_ywk: false` で、
   配布版の UI（上級者向け `advanced` 群）だけが扱う。
 - **`cfg_scale_text` は本体の「感情表現の強さ」**（`decisions.md` 99）＝本体はこの欄を表示名「感情表現の強さ」で出す
@@ -603,7 +705,7 @@ Content-Type: application/json
 - **`exposed_to_ywk: true` の欄に `default: null` は 0 件**（「既定が決まっていない」を返さない）。
   `caption`・`seed` のように「未指定」が意味を持つ欄は `default: ""`＋`nullable: true` で表す
   （`""` を送り返しても 400 にならない＝⑶ 3-1）。
-- **`nullable` は全 44 欄に載る**＝`true` なら「欄を出さない・`null` を送る＝上流の既定」。
+- **`nullable` は全行（46）に載る**＝`true` なら「欄を出さない・`null` を送る＝上流の既定」。
 - **範囲の出所を明示する**＝`range_source` に「上流に範囲検査は無い／gradio スライダ由来／配布版の推奨」の
   別を書く。上流が保証していない数字を、出所を伏せたまま本体の UI に名乗らせない。
 - 型・enum は上流 openapi と起動時に突合し、差があれば stderr に 1 行出す（上流追随の腐り検知）。
@@ -619,8 +721,32 @@ Content-Type: application/json
 - `max_text_len`・`max_caption_len` は checkpoint のメタデータ由来（`docs/parameters.md:49-50`）＝
   **モデルを読まないと分からない**。固定表に書くと必ず嘘になる。
 
+### 5-4 モデルの系統で変わる所（v2.2.0・`docs/design/cpu-fast.md` §4）
+
+**行も、本体に見せる 10 個（`rules.exposed_to_ywk`）も、`default` も、系統で変わらない。変わるのは次の 5 つだけ。**
+
+| 欄 | v4 | v5 |
+|---|---|---|
+| `model` | `{"family":"v4","name":"Aratako/Irodori-TTS-v4.1-Small"}` | `{"family":"v5","name":"dena-ai/Irodori-TTS-v5-Small-PDD-4step"}` |
+| `irodori[].effective` | 全行 `true` | 使わない行と断る行は `false`（⑶ 3-6 ⑵） |
+| `rules.emoji` | `passthrough` に 45 種 | `passthrough: []`・**`mapped_to_tags`** に 45 種（タグへ置き換える絵文字） |
+| `checkpoint.hf`・長さの上限 | 実効のチェックポイント | v5 の配布元の名・読込後は `max_text_len` 1024／`max_caption_len` 256 |
+| `input`・`caption` の `description` | 今までどおり | v5 での効き方の文 |
+
+- **`effective`**（`bool`・`irodori` の全行）＝**いまのモデルでその欄が効くか**。**欄が無い（v2.1.4 以前）＝`true`**。`false` の行も受けて
+  検査する（⑶ 3-2）。**本体は、効かない欄のつまみを灰色にしてもよいし、今までどおり出したままでもよい**。
+- **`num_steps` の `default` は v5 でも 40 のまま**＝実際は 4 ステップで動くが、4 とは名乗らない（本体が 4 を覚えて送り返し、
+  v4 に戻ったときに 4 ステップで読んでしまうため）。「`default` は実効値」（⑸ の冒頭）の**ただ 1 つの例外**は、この
+  「`effective: false` の行」である。
+- **`rules.captions`**＝`single`（従来の 1 本の欄名）・`pair`（2 本立ての欄名・この順でつなぐ）・`when_both`（両方来たときに
+  系統ごとにどちらを使うか）。**この欄が在る＝2 本立てを受ける版**（在り処は系統に依らない）。
+- **`voice_caption`・`instructions` の行は `exposed_to_ywk: false`**＝`exposed_to_ywk` の欄から入力欄を自動で組む今の本体に、
+  知らない入力が 2 つ生えないようにするため。2 本立ての画面を出したい本体は、`rules.captions` を見て自分で足す。
+- `/openapi.json` に、この 2 欄は載らない（上流の写しのまま）＝正は `/params`。
+
 題目＝`paramsはモデル未読込でも200`／`exposedtoywkの欄にdefaultnullが0件`／
-`nullableが全44欄に載る`／`caption と seed の空文字既定が往復する`／`paramsは44欄を全部載せる`。
+`nullableが全44欄に載る`／`caption と seed の空文字既定が往復する`／`paramsは44欄を全部載せる`（いまは上流の 44＋配布版の 2＝46）／
+5-4 の釘＝`tests/contract/test_model_family.py`・`tests/contract/test_params.py`。
 
 ---
 
@@ -632,11 +758,12 @@ Content-Type: application/json
 > あって、応答本文にこの文字が入るわけではない。`…` は省略の印である。
 
 ```json
-{"engine":"irodori-ywk","version":"<配布版の版>","upstream":{"irodori_tts":"8224daf","server":"841fb7c"},"host":"127.0.0.1","port":18088,"runtime":{"loaded":bool,"loading":bool,"error":str|null},"device":{"configured":"cuda:0","actual":"cuda:0"|null,"name":"NVIDIA GeForce RTX 3090"|null,"uuid":"…"|null,"pci_bus_id":"…"|null,"precision":"bf16"},"torch":{"version":"2.10.0+cu130","cuda":"13.0","hip":null},"voices":{"count":13,"dir":"<絶対パスは出さない・末尾 1 段のみ>"},"dictionary":{"file":"dictionary.json","entries":2,"error":null},"warmup":{"state":"idle|running|done","shots":0}}
+{"engine":"irodori-ywk","version":"<配布版の版>","upstream":{"irodori_tts":"8224daf","server":"841fb7c"},"model":{"family":"v4|v5","name":"<配布元の名>"},"host":"127.0.0.1","port":18088,"runtime":{"loaded":bool,"loading":bool,"error":str|null},"device":{"configured":"cuda:0","actual":"cuda:0"|null,"name":"NVIDIA GeForce RTX 3090"|null,"uuid":"…"|null,"pci_bus_id":"…"|null,"precision":"bf16"},"torch":{"version":"2.10.0+cu130","cuda":"13.0","hip":null},"voices":{"count":13,"dir":"<絶対パスは出さない・末尾 1 段のみ>"},"dictionary":{"file":"dictionary.json","entries":2,"error":null},"warmup":{"state":"idle|running|done","shots":0}}
 ```
 
 - **`dictionary`（v2.0.11・`decisions.md` 166）**＝配布版の辞書（⑶ 3-1）の件数と、檔が読めないときの理由 1 行
   （`error`・絶対パスは出さない）。**欄を足すだけなので `schema` は上げない**（⑻）。本体は読まなくてよい。
+- **`model`（v2.2.0）**＝いまのモデルの系統＝**6-2**。
 
 - **`device.actual` はモデル読込後に実測した値**（`next(model.parameters()).device`・
   `torch.cuda.get_device_properties(idx).uuid`）＝**設定値の echo ではない**。**未読込なら `null`**。
@@ -653,12 +780,12 @@ Content-Type: application/json
   **wrapper が `str()` を掛けて必ず文字列にする**（属性が無い・未読込なら `null` のまま）。
   〔便 D（2）の是正＝1 巡目の「CUDA 側は文字列」は席が足した推測で、裁定 87 ⑵ 自身は
   「ROCm は int を返す」としか言っていない。実測は上のとおり両方 int。〕
-- **精度は device と連動**＝GPU→`bf16`・CPU→`fp32`（`decisions.md` 7）。
+- **精度は device と連動**＝GPU→`bf16`・CPU→`fp32`（`decisions.md` 7）。**CPU（高速）だけは `int8`**（v2.2.0・固定・下の `variant`）。
   上流は **CPU×bf16 を起動時に `ValueError` で弾き**（`inference_runtime.py:306-310`）、
   **fp32×GPU 不在は黙って CPU に落ちて 200 を返す**（2 文字・10 steps で 267 秒＝340 倍の実測）。
   配布版は `cuda` 指定で `torch.cuda.is_available()` が偽なら**起動前に理由 1 行で exit 2** にする。
 - **絶対パスは出さない**（`voices.dir` は末尾 1 段だけ）。
-- 上の逐語に**足した欄が 10 ある**（**欄を足すのは `schema` を上げない**＝⑻）：
+- 上の逐語に**足した欄**（**欄を足すのは `schema` を上げない**＝⑻）：
   - **`pid`**（`int`）＝**この応答を返した個体の pid**（便 D（2）の是正で追加）。
     要る理由＝**既にそのポートを握っている個体が居れば、同じ形で答えてくる**。
     〔**裁定 105（ポート先行）で窓は縮んだが閉じていない**＝1 巡目の理由は「`preload=true`
@@ -682,8 +809,12 @@ Content-Type: application/json
     （診断と道具のための欄）。`memory` の中の `gpu_used` の後ろ。`schema` は上げない（⑻）。
   - **`variant`**（`string`）＝ランチャが起こしたビルドの名前。既定 **`"cuda"`**（`decisions.md` 4）・
     CPU 版は `"cpu"`・Radeon 版は `"rocm-gfx1151"`（`decisions.md` 5＝**arch を名乗る**。
-    確認済みは gfx1151 だけで、他 gfx は未検証）。env `YWK_VARIANT` の値をそのまま返す。
-    **これは「何で組んだか」の名前であって能力ではない**＝実際に載った device は `device.actual`。
+    確認済みは gfx1151 だけで、他 gfx は未検証）・**CPU（高速）は `"cpu-fast"`**（v2.2.0）。env `YWK_VARIANT` の値をそのまま返す。
+    **これは「何で組んだか」の名前であって能力ではない**＝実際に載った device は `device.actual`・モデルの系統は `model.family`
+    （`variant` の綴りから系統を当てない）。
+    **`"cpu-fast"` のときの値**＝`device.actual` `"cpu"`・`device.precision` `"int8"`・`device` の `name`／`uuid`／`pci_bus_id`／`hip`／
+    `gcn_arch` は `null`・**`torch` は object のまま中の 3 つ（`version`・`cuda`・`hip`）が `null`**（torch を使わない）・`memory` の数値 6 欄は
+    `null`（6-1）・`gpu_pressure` は動かない（`ok`・0・`null`）。`pid` は今までどおり、この口を開いているプロセスの番号。
   - **`device.hip`**（`string|null`）＝`torch.version.hip`。**`device.gcn_arch`**（`string|null`）＝
     `torch.cuda.get_device_properties(i).gcnArchName`（例 `"gfx1151"`）。**ROCm の torch は device type を
     `cuda` と名乗る**ので、CUDA 機と Radeon 機を分けるのはこの 2 欄である（CUDA ビルドでは
@@ -861,6 +992,24 @@ Content-Type: application/json
 - **所要は数 ms**（`stat` が話者の数だけ＋ドライバ問い合わせ 1 回）＝2 秒間隔の polling に耐える。
 - **`schema` は上がらない**（欄を足しただけ＝⑻）。
 
+### 6-2 `model`＝モデルの系統（v2.2.0・`docs/design/cpu-fast.md` §4-1）
+
+```json
+"model": {"family": "v4", "name": "Aratako/Irodori-TTS-v4.1-Small"}
+"model": {"family": "v5", "name": "dena-ai/Irodori-TTS-v5-Small-PDD-4step"}
+```
+
+- **同じ物が `/ywk/status.model` と `/params.model` の 2 か所に載る**。どちらを読んでもよい。
+- **`family`** は `"v4"` か `"v5"`。**読み方の決まり 4 つ**：
+  1. **欄が無い＝v4**（v2.1.4 以前の個体）。
+  2. **知らない値＝v4 として扱う**（系統は足されうる）＝従来の `caption` を送る。落とさない・外さない。
+  3. **設定から決まる**＝`runtime.loaded` が `false` の間も正しい値が載る（`null` にならない）。読込を待たずに読んでよい。
+  4. **プロセスが替われば変わりうる**＝利用者が動かし方を替える・GPU を切り替える（⑽ 10-4）と、起き直した後の値が変わる。
+     **繋ぎ直したら読み直す**（`pid` が変わった回も同じ）。覚えた値を保存しない。
+- **`name`** は配布元の名前（表示と記録のため）。**綴りから系統を当てない**＝版が上がれば変わりうる。
+- いま v5 になるのは動かし方「CPU（高速）」（`variant:"cpu-fast"`）だけで、ほかは全部 v4。**この対応も当てにしない**（正は `family`）。
+- **本体は読まなくてもよい**＝読まずに今までどおり送っても、両方の型のキャプションを送っても、どちらの系統でも 200 になる（⑶ 3-6）。
+
 題目＝`ywkstatusのdeviceactualは実測値でモデル未読込ならnull`／`ywkstatusに絶対パスが0件`／
 `ywkstatusが変種を名乗る`／`ywkstatusのdeviceにhipとgcnarchが載る`／`rocm変種はfp32指定でexit2`／
 `rocm変種はMIOpenのdbを利用者データ配下に置く`／`ywkstatusにprecomputeの欄が在る`／
@@ -870,7 +1019,8 @@ Content-Type: application/json
 `gpu_used == gpu_total − gpu_free` の**算術だけ**で、いまも同じことを検めている＝
 `tests/contract/test_memory.py::test_gpu_used_is_the_whole_card`〕／`latentsは話者idで引ける`／
 `焼いていない話者はlatentsに載らない`／`latentsはcpuでも読める`／`pcibusidは文字列`／
-`memoryの取得に失敗しても200でerrorが1行`／`memoryのerrorに絶対パスが0件`。
+`memoryの取得に失敗しても200でerrorが1行`／`memoryのerrorに絶対パスが0件`／
+6-2 の釘＝`tests/contract/test_model_family.py`（系統は名前から決まる・読込前でも 2 つの口が同じ物を名乗る）。
 
 ---
 
@@ -921,6 +1071,7 @@ Content-Type: application/json
   そのあと `voices` の各話者に**短文 1 射**（`seconds` は指定しない＝自然尺・**参照の形**を焼くのが目的）。
   **`shots_total` ＝ `len(stages)+len(voices)`**。`stages` の既定は **`[4,8,12]`**（3 段で 6.25 s＝`40` §3）、
   `text` の既定は **`"暖機です。"`**。**`seconds` を使うのは暖機の射だけ**（本番の要求に送ってはいけない＝⑶ 3-1）。
+  **v5 では、何を頼まれても短い 1 射だけ**（`shots_total` 1・v2.2.0）＝形ごとの探索が無く、初めて触るメモリを温めるだけで足りる。
 - **優先度＝本物の要求が必ず勝つ**。wrapper は `POST /v1/audio/speech` の入口と出口で「走行中の本物」を数え、
   暖機は**次の射の前に 0 になるまで待つ**（最大 **30 s**・以後は 1 射だけ撃って再確認）。
   射そのものは**上流の合成セマフォ**（`max_concurrent_synthesis` 既定 1＝⑶ 3-4）に並ぶので、
@@ -990,6 +1141,7 @@ Content-Type: application/json
   **事前計算の走行中は 409**（走者が alias を書き戻すため）。これが ⑷ 4-3 の「話者を消す 4 つ」の ⒜〜⒞ を担う。
 - **既定 ON は `rocm-*` だけ**＝env `YWK_PRECOMPUTE_ON_START`（**未設定なら変種で決まる＝`rocm-*` は 1・
   `cuda`／`cpu` は 0**・明示すれば両方向に上書き）。ON なら **ready 直後に `all` を 1 回**走らせる。
+  **v5 では焼かない**（v2.2.0）＝明示しても自動では走らず、口を叩けば 202 のあと全員 `skipped`（理由つき）で `done` になる。
   口そのものは**変種に依らず在る**（CUDA 機で試したい利用者は叩ける）。
 - **優先度は暖機と同じ作法**＝本物の `POST /v1/audio/speech` が走っている間は**次の 1 件の前で待つ**
   （最大 **30 s**・以後は 1 件だけ焼いて再確認）。焼く処理そのものも**上流の合成セマフォ**に並ぶので、
@@ -1052,6 +1204,11 @@ Content-Type: application/json
   `schema: 1`）を持ち、上げる規則はここと同じ（欄を消す・意味を変えるときだけ）。
 - **v2.1.4 の `gpu_pressure`（⑹・⑽ 10-2）も `schema` を上げない**（`decisions.md` 172）＝`/ywk/status` と
   `/ywk/control` に欄が 1 つずつ・任意の応答ヘッダが 2 つ（⑶ 3-4）増えるだけ。
+- **v2.2.0 の「CPU（高速）」と v5 のモデルも `schema` を上げない**（`decisions.md` 173-2）＝消えた欄も、v4 で意味の変わった欄も無い。
+  増えるのは `/ywk/status` と `/params` の `model`・`/params.irodori` の 2 行と `effective`・`/params.rules` の `captions` と
+  `emoji.mapped_to_tags`・要求の 2 欄（⑶ 3-1）・`code` 1 つ（`ywk_unsupported_on_model`）・任意の応答ヘッダ 1 つ（`X-Ywk-Ignored`）。
+  **応答の側は「知らない欄は無視」で足りるが、要求の側は違う**＝古い個体は知らない欄を 400 にするので、新しい 2 欄は
+  `rules.captions` が在ると見てから送る。
 - **配布版の版**＝`/ywk/status.version`。
 - **変更時の告知**＝本書を直し、契約テストの題目を書き換え、本体側（便 F）に知らせる。
   **本書と実装が食い違ったら実装が正で本書が誤り**ではなく、**契約テストが正**である
@@ -1059,7 +1216,7 @@ Content-Type: application/json
 
 ---
 
-## ⑼ 本体アダプタ側の差分 D-1〜D-10
+## ⑼ 本体アダプタ側の差分 D-1〜D-11
 
 > `research/report/irodori-native-handoff-2026-09-04.md` §5 の表から**原文で写した**（原文＝調査便の
 > 断定であり、本書の推奨ではない）。**18088 にする以上、D-9 は必ず要る。**
@@ -1076,9 +1233,10 @@ Content-Type: application/json
 | D-8 | `/health` 200 だけで発見 | `voices.json` 破損（一覧だけ 500）を検知できない | 発見段のエラー処理に 1 態増える |
 | D-9 | 接続先は `IrodoriConstants.cs:35` の固定値（8088）で `App.xaml.cs:131` は baseUrl を渡していない | 決定 16 で 8088 以外にするなら本体 1 件の改修（`36` C-4 は 8088 既定を互換の下限に置く） | G-2「本体無改造」が成り立つのは 8088 のときだけ |
 | D-10 | 参照ボイスは配布版の画面でしか足せない（本体は一覧から名前で選ぶだけ＝D-3・D-6） | **v2.0.7 で本体から渡せる口が建った**＝`POST /ywk/voices/import`（⑷ 4-5・裁定 160）に参照音声のバイト列を base64 で渡すと、配布版が話者を 1 名増やす。**登録口ではなく受け箱**（JSON だけ・`Origin`／`Referer` は 403・32 MiB の上限）で、所有者は配布版のまま（4-3） | 本体アダプタに**新しい 1 手**＝渡して 202 を受け、`GET /ywk/voices/import/{id}` が `done` になってから一覧を読み直す。**実体（バイト列）を渡す**ので本体と別の PC で動いていてもよい。**渡さないなら改修は要らない**＝既存の口は 1 つも変わっていない |
+| D-11 | キャプションは 1 本（`irodori.caption`）・モデルは 1 系統 | **v2.2.0 で v5 の系統と 2 本立てのキャプションが加わった**＝`model.family`（⑹ 6-2）・`voice_caption`／`instructions`（⑶ 3-1・3-6） | **任意**＝⒜ 何もしない（今の body がどちらの系統でも 200）⒝ `rules.captions` が在れば両方の型をいつも送る（系統を見ない）⒞ `model.family` を読んで画面を替える、のどれでもよい |
 
 **本書の読み替え**（原文の記号 ④⑦・決定 16 は調査便のもの）：④＝`/params`（⑸）、⑦＝話者 N 件（⑷）、
-決定 16＝`decisions.md` 2（**18088 に確定**）。**D-10 は調査便の表に無い**＝v2.0.7 で新しく建った口（⑷ 4-5）なので、配布版の側から足した行である。**D-8 は配布版で消える**＝配布版の
+決定 16＝`decisions.md` 2（**18088 に確定**）。**D-10 は調査便の表に無い**＝v2.0.7 で新しく建った口（⑷ 4-5）なので、配布版の側から足した行である（D-11 も同じ・v2.2.0）。**D-8 は配布版で消える**＝配布版の
 `GET /v1/audio/voices` は台帳が壊れても 500 を返さず「0 件＋理由」を返す（⑷）。
 
 ---
@@ -1172,8 +1330,10 @@ Content-Type: application/json
   ＝再開・切り替え・開き直しで数え直して埋まる）。読み上げはふつうに出来る。呼ぶ側は「GPU が分からない」を
   壊れた扱いにせず、要るなら `/ywk/status` の `device.name` を読む（wrapper が実際に載せた板の名前）。
   入れ替えた直後やパソコンを起こした直後の 1 回目（torch の読み込みが冷えている回）に起きた。
+  **CPU で動いている間（「CPU（高速）」と従来の CPU）も `null`**（v2.2.0）＝この場合は「分からない」ではなく「GPU を使っていない」。
+  見分けは `/ywk/status.device.actual`（`"cpu"`）。
   **`gpu.selected`**＝次に起こすときに使う GPU（利用者がランチャの画面で選んだ物・本体が select した物＝
-  **同じ 1 か所**＝ランチャの `settings.json`）。
+  **同じ 1 か所**＝ランチャの `settings.json`）。CPU で動いている間も、前に選んだ GPU がここに残っていることがある。
   **`gpu.previous`**＝**直前に動いていた GPU**（切り替えの前に `current` だった物）。切り替えが
   失敗したとき、`selected` は**失敗した方のまま**で、`previous` に元の GPU が残る＝本体は
   ［元の GPU に戻す］を `previous` への select で出せる。1 度も切り替えていなければ `null`。
@@ -1280,7 +1440,9 @@ Content-Type: application/json
 - **`current`／`selected` は 10-2 の `gpu.current`／`gpu.selected` の写し**（正は control）。
 - **即答**＝ランチャが起動時に調べた物を返す。**調べ直しは `GET /ywk/gpus?refresh=true`**（数秒かかる＝
   Radeon の列挙は torch を起こすので 1.2〜4 s の実測）。頼み事の進行中の `refresh` は 409 `ywk_control_busy`。
-- **CPU は一覧に出さない**（配信に使える速さではない）。
+- **CPU は一覧に出さない**＝ここは **GPU の**一覧だからである。「CPU（高速）」（v2.2.0）は配信に使える速さで動くが、GPU ではないので
+  並ばない＝**CPU へ移す頼み事の口は無く、利用者がアプリの設定で選ぶ**。いま CPU で動いているかは `/ywk/status` で判る。
+  （従来の `cpu` は今も配信に使える速さではない。）
 
 ### 10-4 `POST /ywk/gpu/select`＝切り替え
 
@@ -1296,6 +1458,10 @@ body＝`{"id":"<GPU の id>","drain_seconds":15}`（`drain_seconds` は任意・
 | **409** `ywk_gpu_unusable` | `usable: false` の GPU（`message` に理由） |
 | **409** `ywk_control_busy` | 別の頼み事が進行中（body の `error` に加えて `operation` を返す） |
 
+- **CPU で動いている間の select**（v2.2.0）＝**ふつうの切り替えとして受ける**（202）。その GPU を動かす一式が入っていれば、
+  動かし方ごと GPU 用に替えて起こし直す＝**CPU（高速）から移ると系統も v5 → v4 に変わる**（⑹ 6-2 の 4）。前に選んだ GPU と同じ id でも
+  「もうその GPU で動いている」の 200 にはならない（`gpu.current` が `null` だから）。`gpu.previous` に CPU は入らない＝
+  **CPU へ戻す手は、この口には無い**。〔コードと単体の釘の範囲・実機では未確認〕
 - **`drain_seconds` の外れ**＝0〜60 の外は 400 `ywk_out_of_range`・整数でなければ 400 `ywk_type_error`
   （どちらも `param` は `drain_seconds`）。`null` は省いたのと同じ。
 - **draining の間に来た新しい合成は、待たせずに 503 で断る**（`ywk_runtime_unavailable`＝本体が
@@ -1329,6 +1495,7 @@ body＝sleep は `{"drain_seconds":15}`（任意・同上）／wake は `{}`。
 | 両方 | **409** `ywk_control_busy` | 別の頼み事が進行中 |
 
 - **休止＝wrapper のプロセスを終える**＝VRAM もメインメモリも OS に返る。ランチャと 18089 は残る。
+  CPU（高速）でも同じ口で休止・復帰する（返るのはメインメモリだけ・復帰は選んである動かし方のまま）〔コードの範囲・実機では未確認〕。
 - **休止は次の起動へ持ち越さない**（ランチャを起こし直せば普通に起動する）。**選んだ GPU は持ち越す**
   （司令官の裁定 2026-12-24 夜＝「休止のまま起こす」起動引数は作らない）。
 - **利用者が休止と再開を押せる所は、当面ランチャの画面だけ**（同じ裁定＝本体はまだ休止と再開の画面を

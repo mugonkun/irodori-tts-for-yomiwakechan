@@ -86,11 +86,19 @@ public static class VariantRecommendation
     /// <item>それ以外（まだ撃っていない・落ちた・<b>理由つきの 0 台</b>）＝<b>並びの先頭のまま</b>＝
     /// 判らないことを勝手に決めない。</item>
     /// </list>
+    /// <para>
+    /// 上の <c>cpu</c> は、<b>CPU（高速）が一覧に在り、CPU が AVX2 を持つなら <c>cpu-fast</c></b> と読む
+    /// （<see cref="BestCpu"/>）。GPU が使える機体の勧めは動かない。
+    /// </para>
     /// </summary>
-    public static string Recommend(IReadOnlyList<string> choices, DriverProbe probe)
+    /// <param name="choices">選べる動かし方（一覧の並び）。</param>
+    /// <param name="probe">ドライバの検分。</param>
+    /// <param name="hasAvx2">CPU が AVX2 を持つか（null＝この機体を見る。試験は値を差す）。</param>
+    public static string Recommend(IReadOnlyList<string> choices, DriverProbe probe, bool? hasAvx2 = null)
     {
         ArgumentNullException.ThrowIfNull(choices);
         ArgumentNullException.ThrowIfNull(probe);
+        var cpu = BestCpu(choices, hasAvx2 ?? CpuFeatures.HasAvx2);
         if (choices.Count == 0)
         {
             return RuntimeVariants.Cpu;
@@ -127,7 +135,7 @@ public static class VariantRecommendation
                 return rocm;
             }
 
-            return Has(choices, RuntimeVariants.Cpu) ? RuntimeVariants.Cpu : choices[0];
+            return cpu ?? choices[0];
         }
 
         // ドライバの版が読めない＝NVIDIA の道具が答えない。Radeon 用が選べるなら、そちらが確かな方。
@@ -140,13 +148,29 @@ public static class VariantRecommendation
         // 無く（`ResolvePythonExe` は null）、列挙は nvidia-smi しか試せない。それが無い・落ちた・
         // 期限切れの回も 0 台で返る（理由 1 行つき）ので、理由を見ずに cpu へ倒すと
         // **NVIDIA の機体が黙って CPU 版（数百分の一の速さ）を落とす**。
-        if (probe.Probed && probe.GpuCount == 0 && probe.FailureReason is null
-            && Has(choices, RuntimeVariants.Cpu))
+        if (probe.Probed && probe.GpuCount == 0 && probe.FailureReason is null && cpu is not null)
         {
-            return RuntimeVariants.Cpu;
+            return cpu;
         }
 
-        return choices[0];
+        // 一覧が CPU だけの回（在る GPU に合う一式が無い機体）は、並びの先頭ではなく CPU の選び方で決める＝
+        // cpu-fast が先頭に並ぶので、AVX2 の無い CPU に動かない方を勧めないため。
+        return RuntimeVariants.IsCpu(choices[0]) && cpu is not null ? cpu : choices[0];
+    }
+
+    /// <summary>
+    /// CPU で動かすなら、どちらか（<b>純関数</b>・一覧に CPU の動かし方が無ければ null）。
+    /// <c>cpu-fast</c> が在って AVX2 を持つならそちら、でなければ従来の <c>cpu</c>。
+    /// </summary>
+    public static string? BestCpu(IReadOnlyList<string> choices, bool hasAvx2)
+    {
+        ArgumentNullException.ThrowIfNull(choices);
+        if (hasAvx2 && Has(choices, RuntimeVariants.CpuFast))
+        {
+            return RuntimeVariants.CpuFast;
+        }
+
+        return Has(choices, RuntimeVariants.Cpu) ? RuntimeVariants.Cpu : null;
     }
 
     /// <summary>
@@ -223,6 +247,10 @@ public static class VariantRecommendation
         "このパソコンには対応する GPU が見つかりませんでした。"
         + "とても遅い方法（CPU）で試すこともできますが、配信には使えません。";
 
+    /// <summary>同・CPU（高速）を選んでいる回（遅いとも、配信に使えないとも言わない）。</summary>
+    public const string NoGpuNoteCpuFast =
+        "このパソコンには対応する GPU が見つかりませんでした。CPU（高速）は GPU を使わずに動きます。";
+
     /// <summary>
     /// 検分の結果を 1 行で名乗る（<b>純関数</b>・名乗る物が無ければ null）。
     /// <para>
@@ -231,16 +259,29 @@ public static class VariantRecommendation
     /// <see cref="UnknownDriverNote"/>（<b>列挙が返した理由も添える</b>＝捨てない）。
     /// </para>
     /// </summary>
-    public static string? ProbeNote(DriverProbe? probe)
+    /// <param name="probe">検分の結果。</param>
+    /// <param name="variant">いま選んでいる動かし方（CPU（高速）の回だけ字が変わる）。</param>
+    public static string? ProbeNote(DriverProbe? probe, string? variant = null)
     {
         if (probe is null || !probe.Probed || !string.IsNullOrWhiteSpace(probe.DriverVersion))
         {
             return null;
         }
 
+        if (probe.FailureReason is null && probe.GpuCount == 0)
+        {
+            return RuntimeVariants.IsCpuFast(variant) ? NoGpuNoteCpuFast : NoGpuNote;
+        }
+
+        // CPU（高速）はドライバを使わない＝版が読めなかった事を告げても、することが無い。
+        if (RuntimeVariants.IsCpuFast(variant))
+        {
+            return null;
+        }
+
         if (probe.FailureReason is null)
         {
-            return probe.GpuCount == 0 ? NoGpuNote : UnknownDriverNote;
+            return UnknownDriverNote;
         }
 
         return UnknownDriverNote + "（検分＝" + probe.FailureReason.Trim() + "）";

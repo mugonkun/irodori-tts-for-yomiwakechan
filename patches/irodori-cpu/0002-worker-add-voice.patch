@@ -1,0 +1,112 @@
+add_voice in the worker of irodori-cpu v0.2.1, for irodori-tts-for-yomiwakechan. Applies after 0001.
+
+{"type":"add_voice","id":"...","name":"...","path":"....voice.gguf"} adds a voice, or replaces the one of that name,
+without a new process; the answer is an end or an error, as of speech.cpp's worker. Only with --parallel 1, where the
+thread that reads the requests also speaks them, so nothing can be using the voice that is replaced.
+
+diff --git a/tools/worker.cpp b/tools/worker.cpp
+index 3a1b00b..720e8fb 100644
+--- a/tools/worker.cpp
++++ b/tools/worker.cpp
+@@ -1,9 +1,12 @@
++// Modified for irodori-tts-for-yomiwakechan (December 2026), a change to irodori-cpu v0.2.1:
++// the worker takes add_voice, as speech.cpp's does, with --parallel 1.
+ // The worker reads JSON Lines on stdin and answers on stdout as speech.cpp's `speech worker` does for synthesis: a
+ // `ready` line, then for each {"type":"synthesize","id","text","voice",...options} its `chunk` lines (base64 of 16-bit
+ // little-endian mono samples at the model's rate) and one `end` or `error`. A continuation is the `chunk` lines of the
+ // speech it follows ({"type":"chunk","id","seq":0,1,...,"pcm"}), which may interleave with other requests' lines, then
+ // its synthesize with their "sample_rate" and the speech's words as original_text. With --parallel N, N lanes speak
+-// the requests and answer as each ends.
++// the requests and answer as each ends. With --parallel 1, {"type":"add_voice","id","name","path"} adds the voice file at
++// path under name, or replaces the voice of that name, and answers with an `end` or an `error`.
+ 
+ #include "worker.h"
+ 
+@@ -229,22 +232,54 @@ void read_chunk(const std::map<std::string, JsonScalar> & message, Collecting &
+ 
+ }  // namespace
+ 
++namespace {
++
++/** Adds the voice of an add_voice message to `voices`, or throws RequestError, `voices` unchanged. */
++void add_voice(const std::map<std::string, JsonScalar> & message, const Synthesizer & synth, std::map<std::string, Voice> & voices) {
++    for (const auto & [key, value] : message) {
++        if (key != "type" && key != "id" && key != "name" && key != "path") {
++            throw RequestError("invalid_argument", "add_voice has no member \"" + key + "\"; its members are type, id, name and path", key);
++        }
++    }
++    const auto text = [&](const char * key) -> const std::string & {
++        const auto it = message.find(key);
++        const std::string * s = it == message.end() ? nullptr : std::get_if<std::string>(&it->second);
++        if (!s || s->empty()) throw RequestError("invalid_argument", std::string("add_voice needs a \"") + key + "\", a string that is not empty", key);
++        return *s;
++    };
++    const std::string & name = text("name");
++    const std::string & path = text("path");
++    if (name == "none") throw RequestError("invalid_argument", "none is the voice without a reference; give another name", "name");
++    Voice voice;
++    try {
++        voice = synth.load_voice(path);
++    } catch (const std::runtime_error & e) {
++        throw RequestError("invalid_argument", e.what(), "path");
++    }
++    voices[name] = std::move(voice);
++}
++
++}  // namespace
++
+ int worker(const CommandLine & o, Synthesizer & synth, const Options & options, const Gguf & model) {
+     const Values defaults = flag_values(o, options, true);
+     std::map<std::string, Voice> voices;
+     voices["none"] = Voice{};
+     for (const auto & [name, path] : o.voices) voices[name] = synth.load_voice(path);
+     synth.release_speaker_encoder();
+-    std::string names;
+-    for (const auto & [name, voice] : voices) names += (names.empty() ? "" : ",") + json_string(name);
+-    const std::string information = ",\"defaults\":" + values_json(defaults) + ",\"model\":{\"name\":" + json_string(info_name(model, synth)) +
+-                                    ",\"sample_rate\":" + std::to_string(synth.sample_rate()) + ",\"voices\":[" + names + "],\"low_memory\":" +
+-                                    (synth.low_memory() ? "true" : "false") + ",\"precision\":" + json_string(precisions_name(o.precision)) +
+-                                    ",\"parallel\":" + std::to_string(o.parallel) + ",\"options\":" + options.json() + "}";
++    // The names change with add_voice.
++    const auto information = [&] {
++        std::string names;
++        for (const auto & [name, voice] : voices) names += (names.empty() ? "" : ",") + json_string(name);
++        return ",\"defaults\":" + values_json(defaults) + ",\"model\":{\"name\":" + json_string(info_name(model, synth)) +
++               ",\"sample_rate\":" + std::to_string(synth.sample_rate()) + ",\"voices\":[" + names + "],\"low_memory\":" +
++               (synth.low_memory() ? "true" : "false") + ",\"precision\":" + json_string(precisions_name(o.precision)) +
++               ",\"parallel\":" + std::to_string(o.parallel) + ",\"options\":" + options.json() + "}";
++    };
+     // With --parallel 1 the reading thread speaks each request itself, as before there were lanes.
+     std::optional<Lanes> lanes;
+     if (o.parallel > 1) lanes.emplace(synth, o.parallel, lane_threads(o.parallel));
+-    write_line("{\"type\":\"ready\",\"protocol\":4" + information + "}");
++    write_line("{\"type\":\"ready\",\"protocol\":4" + information() + "}");
+     std::random_device device;
+     // The requests collecting chunks, and the ids of those answered while they did, whose later chunks are dropped up
+     // to their synthesize, which frees the id, or a chunk 0, which starts a new request under it.
+@@ -304,10 +339,23 @@ int worker(const CommandLine & o, Synthesizer & synth, const Options & options,
+                                    "id");
+             }
+             if (kind == "info") {
+-                write_line("{\"type\":\"end\",\"id\":" + json_string(id) + information + "}");
++                write_line("{\"type\":\"end\",\"id\":" + json_string(id) + information() + "}");
++                continue;
++            }
++            if (kind == "add_voice") {
++                // A lane may be speaking with the voice a new one of its name would replace; without lanes nothing speaks now.
++                if (lanes) throw RequestError("unsupported", "add_voice needs --parallel 1; give the voices with --add-voice instead", "type");
++                try {
++                    add_voice(request, synth, voices);
++                } catch (...) {
++                    synth.release_speaker_encoder();
++                    throw;
++                }
++                synth.release_speaker_encoder();
++                write_line("{\"type\":\"end\",\"id\":" + json_string(id) + "}");
+                 continue;
+             }
+-            if (kind != "synthesize") throw RequestError("unsupported", "this worker answers chunk, synthesize, info and cancel", "type");
++            if (kind != "synthesize") throw RequestError("unsupported", "this worker answers chunk, synthesize, add_voice, info and cancel", "type");
+             // A synthesize ends the chunks under its id: the speech it continues, or a refused request's, which it frees.
+             if (dropping.erase(id)) continue;
+             std::optional<Collecting> chunks;

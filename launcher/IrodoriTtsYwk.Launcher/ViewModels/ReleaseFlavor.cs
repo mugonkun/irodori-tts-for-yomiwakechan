@@ -150,14 +150,20 @@ public static class ReleaseFlavors
     /// 在る Radeon の世代に合う Radeon 用の一式（<see cref="RadeonGenerations"/> の表から）。
     /// null＝世代を見ていない（今までどおり gfx1151 の一式を出す）。空＝在る Radeon に合う一式が無い。
     /// </param>
+    /// <param name="cpuFastExePresent">
+    /// CPU（高速）の実行ファイルが在るか。真で、しかも一式の台帳と v5 のモデルの台帳が
+    /// <paramref name="ledgerNames"/> に在る回だけ、CPU（高速）を従来の CPU の前に出す（GPU の有無は問わない＝
+    /// GPU で問題が出た人も選べるように）。
+    /// </param>
     public static IReadOnlyList<string> RuntimeChoices(
-        IEnumerable<string> ledgerNames, bool? hasNvidia, bool? hasAmd, IReadOnlyList<string>? rocmVariants)
+        IEnumerable<string> ledgerNames, bool? hasNvidia, bool? hasAmd, IReadOnlyList<string>? rocmVariants,
+        bool cpuFastExePresent = false)
     {
         ArgumentNullException.ThrowIfNull(ledgerNames);
         var names = ledgerNames.Where(static n => !string.IsNullOrWhiteSpace(n)).Select(static n => n.Trim()).ToArray();
         if (!HasBothFamilies(names))
         {
-            return AvailableChoices(Detect(names), names);
+            return WithCpuFast(AvailableChoices(Detect(names), names), names, cpuFastExePresent);
         }
 
         var present = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
@@ -195,7 +201,26 @@ public static class ReleaseFlavors
         }
 
         Add(RuntimeVariants.Cpu);
-        return found.Count > 0 ? found : [RuntimeVariants.Cpu];
+        return WithCpuFast(found.Count > 0 ? found : [RuntimeVariants.Cpu], names, cpuFastExePresent);
+    }
+
+    /// <summary>出せる回だけ、CPU（高速）を従来の CPU の前へ差し込む（<b>純関数</b>）。</summary>
+    private static IReadOnlyList<string> WithCpuFast(
+        IReadOnlyList<string> choices, IReadOnlyCollection<string> ledgerNames, bool exePresent)
+    {
+        if (!exePresent
+            || !ledgerNames.Contains(
+                RuntimeVariants.LedgerName(RuntimeVariants.CpuFast), StringComparer.OrdinalIgnoreCase)
+            || !ledgerNames.Contains(
+                Services.Ledger.LedgerFileNames.ModelsV5, StringComparer.OrdinalIgnoreCase))
+        {
+            return choices;
+        }
+
+        var list = choices.ToList();
+        var cpu = list.FindIndex(static v => RuntimeVariants.IsCpu(v));
+        list.Insert(cpu >= 0 ? cpu : list.Count, RuntimeVariants.CpuFast);
+        return list;
     }
 
     private static string? VariantOf(string? ledgerName)

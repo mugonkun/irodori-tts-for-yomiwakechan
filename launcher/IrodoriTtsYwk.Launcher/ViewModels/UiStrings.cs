@@ -146,6 +146,9 @@ public static class UiStrings
     /// <summary>一覧は読めているが、どの板も使っていない回（止まっている・起こせなかった）。</summary>
     public const string GpuPickerNone = "いま使っている GPU：（なし）";
 
+    /// <summary>CPU で動かしている回（どの板も使っていない）。</summary>
+    public const string GpuPickerOnCpu = "いま使っている GPU：（なし・CPU で動かしています）";
+
     public const string GpuPickerSwitchButton = "切り替える";
 
     /// <summary>部品の取得が要る板を選んでいる回の釦。</summary>
@@ -163,6 +166,28 @@ public static class UiStrings
 
     /// <summary>部品を取得すれば使える板の添え書き。</summary>
     public const string GpuPickerNeedsAcquisitionSuffix = "　— はじめに、動かすための一式の取得が要ります";
+
+    /// <summary>終わりの行「CPU（高速）」の添え書き（司令官の裁定 2026-12-29）。</summary>
+    public const string GpuPickerCpuSuffix = "　— GPU は使いません";
+
+    /// <summary>その行を選んでいる間の 1 行（押す前に言う）。</summary>
+    public const string GpuPickerCpuNote =
+        "GPU を使わずに、CPU で読み上げます。切り替えの間、この声での読み上げは止まります。";
+
+    /// <summary>もう CPU（高速）で動かしていた回。</summary>
+    public const string GpuPickerCpuAlready = "もう、CPU（高速）で動かしています。";
+
+    /// <summary>一覧を出した後で、アプリに入っているはずのファイルが無くなっていた回。</summary>
+    public const string GpuPickerCpuUnavailable =
+        "CPU（高速）は、いまは使えません。このアプリを入れ直してから、お試しください。";
+
+    /// <summary>CPU（高速）から GPU へ切り替えられなかった回（戻り先は GPU ではない）。</summary>
+    public const string GpuPickerSwitchFailedFromCpu =
+        "切り替えられませんでした。理由は上の帯に出ています。「CPU（高速）」を選んで「切り替える」を押すと戻せます。";
+
+    public const string GpuPickerDriverTooOldFormat =
+        "グラフィックスドライバが古いため、この GPU には切り替えられません"
+        + "（いまの版 {0}・{1} 以上が必要です）。ドライバを更新してからお試しください。";
 
     public const string GpuPickerUnusable = "この GPU は使えません。";
 
@@ -221,6 +246,12 @@ public static class UiStrings
     /// <summary>休止中の帯の 1 手＝再開（1 押し）。</summary>
     public const string WakeButton = "再開（VRAM を確保）";
 
+    /// <summary>帯の右の 1 手＝休止（CPU で動いている回＝空くのは GPU ではなくパソコンのメモリ）。</summary>
+    public const string SleepButtonCpu = "休止（メモリを解放）";
+
+    /// <summary>休止中の帯の 1 手＝再開（CPU で動かす回）。</summary>
+    public const string WakeButtonCpu = "再開（メモリを確保）";
+
     /// <summary>確かめの段の〔休止する〕。</summary>
     public const string SleepConfirmButton = "休止する";
 
@@ -233,6 +264,10 @@ public static class UiStrings
     /// <summary>確かめの 1 行目（空く量が判る回＝{0} は「4.5 GB」の形）。</summary>
     public const string SleepConfirmLineWithAmountFormat =
         "GPU のメモリを約 {0} 空けます。再開には 30 秒〜1 分かかります。";
+
+    /// <summary>確かめの 1 行目（CPU で動いている回）。秒の数は言わない＝機体ごとの差を測っていない。</summary>
+    public const string SleepConfirmLineCpu =
+        "読み上げに使っているパソコンのメモリを空けます。再開には少し時間がかかります。";
 
     /// <summary>
     /// 確かめの 2 行目＝読み上げがどうなるか（<b>全部読まれなくなる</b>とも<b>すぐ代読される</b>とも思わせない）。
@@ -309,6 +344,9 @@ public static class UiStrings
     /// <summary>詳細 3 行目＝動かし方（旧「変種」）。</summary>
     public const string StatusVariantLabel = "動かし方";
 
+    /// <summary>詳細＝読み込む声のデータの系統（v4／v5）。</summary>
+    public const string StatusModelLabel = "声のデータ";
+
     /// <summary>詳細 4 行目＝準備運転（旧「暖機」）。</summary>
     public const string StatusWarmupLabel = "準備運転";
 
@@ -349,6 +387,11 @@ public static class UiStrings
 
     /// <summary>品質＝高品質（旧「きれい」←旧 釦「40」）。</summary>
     public const string TryQualityFine = "高品質";
+
+    /// <summary>品質の 2 択が効かない回（v5 の声のデータ）の註。</summary>
+    public const string TryQualityNotUsed =
+        "いまの声のデータでは、品質の切り替えは効きません（いつも同じ品質で読みます）。"
+        + "音質と速さは「設定」の「詳細」で変えられます。";
 
     /// <summary>キャプション（演技指示）（旧「話し方の指示」←旧「演技指示（caption・空＝既定）」）。</summary>
     public const string TryCaptionLabel = "キャプション（演技指示・任意・例：明るく／落ち着いて）";
@@ -520,6 +563,40 @@ public static class UiStrings
     /// <summary>詳細 2 行目の註（押す前に代金を告げる）。</summary>
     public const string SettingsVariantNote =
         "変えると、動かすための一式を 5 GB 前後ダウンロードし直します（10 分ほど）。";
+
+    /// <summary>詳細 2 行目の註（CPU（高速）を選んでいる回＝落とす量がちがう）。</summary>
+    public const string SettingsVariantNoteCpuFast =
+        "はじめて選んだときは、動かすための一式と声のデータを 2 GB 前後ダウンロードします。";
+
+    /// <summary>使うグラフィックスの欄の代わりに出す 1 行（CPU（高速）を選んでいる回）。</summary>
+    public const string SettingsGpuNotUsed = "この動かし方は GPU を使いません。";
+
+    /// <summary>CPU（高速）だけ＝使うスレッドの数。</summary>
+    public const string SettingsCpuFastThreadsLabel = "CPU をどれだけ使うか（スレッドの数）";
+
+    /// <summary>その一覧の先頭。</summary>
+    public const string SettingsCpuFastThreadsAuto = "自動";
+
+    /// <summary>その註。</summary>
+    public const string SettingsCpuFastThreadsNote =
+        "ふつうは自動のままでかまいません（CPU の半分まで・多くても 8）。"
+        + "ゲームや配信が重くなるときは、小さい数にしてください。";
+
+    /// <summary>CPU（高速）だけ＝音質と速さの 3 択。</summary>
+    public const string SettingsCpuFastQualityLabel = "音質と速さ";
+
+    /// <summary>その 1 つ目。</summary>
+    public const string SettingsCpuFastQualityFast = "はやさ優先";
+
+    /// <summary>その 2 つ目（既定）。</summary>
+    public const string SettingsCpuFastQualityStandard = "標準";
+
+    /// <summary>その 3 つ目。</summary>
+    public const string SettingsCpuFastQualityBest = "音質優先";
+
+    /// <summary>その註。</summary>
+    public const string SettingsCpuFastQualityNote =
+        "音質優先にすると、読み始めるまでの時間がのびます。";
 
     /// <summary>詳細 3 行目＝音質と速さ（旧「精度（上級者）」）。</summary>
     public const string SettingsPrecisionLabel = "音質と速さ";
@@ -697,7 +774,7 @@ public static class UiStrings
 
     /// <summary>末尾の註（旧「実行系・モデル・vc_redist は配布物に入っていません。…」）。</summary>
     public const string AboutLicensesNote =
-        "動かすための一式と声のデータは、このアプリには入っていません。"
+        "動かすための一式の大部分と声のデータは、このアプリには入っていません。"
         + "はじめの準備のときに、公式の配布元からこのパソコンへダウンロードします。"
         + "それぞれのライセンス文も一緒に入ります。";
 
@@ -959,6 +1036,9 @@ public static class UiStrings
 
     /// <summary>精度の註（おまかせのとき）。</summary>
     public const string SettingsPrecisionAuto = "おまかせだと、GPU では bf16、CPU では FP32 になります。";
+
+    /// <summary>精度の註（CPU（高速）＝int8 だけ）。</summary>
+    public const string SettingsPrecisionCpuFast = "この動かし方は int8 だけです。";
 
     /// <summary>精度の註（bf16 だけの動かし方）。</summary>
     public const string SettingsPrecisionFixed = "この動かし方は bf16 だけです。";
@@ -1384,6 +1464,16 @@ public static class UiStrings
     public const string SmartAppControlFailedWhy =
         "このパソコンのスマート アプリ コントロールが、"
         + "初回にダウンロードした部品（例＝_spline.cp312-win_amd64.pyd）を止めました。"
+        + "スマート アプリ コントロールの設定は、Windows セキュリティ → アプリとブラウザー コントロール → "
+        + "スマート アプリ コントロール にあります。";
+
+    /// <summary>
+    /// 同・CPU（高速）で動かしている回（止められるのは同梱の読み上げの実行ファイルなので、
+    /// 「初回にダウンロードした部品」も上の例の檔名も当たらない）。
+    /// </summary>
+    public const string SmartAppControlFailedWhyCpuFast =
+        "このパソコンのスマート アプリ コントロールが、"
+        + "このアプリが使う部品（例＝irodori-cpu.exe）を止めました。"
         + "スマート アプリ コントロールの設定は、Windows セキュリティ → アプリとブラウザー コントロール → "
         + "スマート アプリ コントロール にあります。";
 

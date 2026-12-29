@@ -138,18 +138,24 @@ public static class AppServices
     public static Func<System.Collections.Generic.IReadOnlyList<string>?> RocmVariantsPresent { get; set; } =
         ReadRocmVariants;
 
-    /// <summary>台帳に在る物のうち、在る GPU の分の動かし方（<see cref="ViewModels.ReleaseFlavors.RuntimeChoices"/>）。</summary>
-    public static System.Collections.Generic.IReadOnlyList<string> RuntimeChoices(string ledgerDir)
+    /// <summary>
+    /// 台帳に在る物のうち、在る GPU の分の動かし方（<see cref="ViewModels.ReleaseFlavors.RuntimeChoices"/>）。
+    /// CPU（高速）は実行ファイルも要るので、台帳の置き場だけでなく場所の束を受ける。
+    /// </summary>
+    public static System.Collections.Generic.IReadOnlyList<string> RuntimeChoices(AppPaths paths)
     {
-        var names = ViewModels.ReleaseFlavors.LedgerNames(ledgerDir);
+        ArgumentNullException.ThrowIfNull(paths);
+        var names = ViewModels.ReleaseFlavors.LedgerNames(paths.LedgerDir);
+        var cpuFast = paths.CanOfferCpuFast();
         if (!ViewModels.ReleaseFlavors.HasBothFamilies(names))
         {
             // 片方の台帳しか無い樹は GPU を見ない（今までどおり・COM も叩かない）。
-            return ViewModels.ReleaseFlavors.RuntimeChoices(names, null, null);
+            return ViewModels.ReleaseFlavors.RuntimeChoices(names, null, null, null, cpuFast);
         }
 
         var (nvidia, amd) = GpuPresence();
-        return ViewModels.ReleaseFlavors.RuntimeChoices(names, nvidia, amd, amd == true ? RocmVariantsPresent() : null);
+        return ViewModels.ReleaseFlavors.RuntimeChoices(
+            names, nvidia, amd, amd == true ? RocmVariantsPresent() : null, cpuFast);
     }
 
     private static System.Collections.Generic.IReadOnlyList<string>? ReadRocmVariants()

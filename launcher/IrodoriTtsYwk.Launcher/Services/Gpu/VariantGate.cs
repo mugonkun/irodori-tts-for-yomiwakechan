@@ -92,6 +92,7 @@ public static class VariantGate
         "rocm-gfx1031",
         "rocm-gfx1032",
         "rocm-gfx1010",
+        RuntimeVariants.CpuFast,
         RuntimeVariants.Cpu,
     ];
 
@@ -120,7 +121,7 @@ public static class VariantGate
         var name = variant.Trim();
         var installed = installedVariants ?? [];
 
-        // ⑴ cpu 変種は門を通さない（裁定 88 ⑴）。
+        // ⑴ CPU で動く変種（cpu・cpu-fast）は門を通さない（裁定 88 ⑴）。
         if (RuntimeVariants.IsCpu(name))
         {
             return new GateDecision(true, null, null, []);
@@ -306,12 +307,18 @@ public static class VariantGate
     /// ⑵ 読めなければ NVIDIA が居ない機体＝<c>rocm-*</c> が組んであればそれ、で決める。
     /// <b>いま落ちた変種は勧めない</b>。
     /// </para>
+    /// <para>
+    /// CPU へ落とす回は、<c>cpu-fast</c> が入っていて CPU が AVX2 を持つならそちら（配信に使える速さ）、
+    /// でなければ従来どおり <c>cpu</c>。
+    /// </para>
     /// </summary>
+    /// <param name="hasAvx2">CPU が AVX2 を持つか（null＝この機体を見る。試験は値を差す）。</param>
     public static string? Suggest(
         string variant,
         TorchGpuProbe.TorchProbeResult? probe,
         string? driverVersion,
-        IReadOnlyList<string>? installedVariants)
+        IReadOnlyList<string>? installedVariants,
+        bool? hasAvx2 = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(variant);
         var failing = variant.Trim();
@@ -354,6 +361,11 @@ public static class VariantGate
             return null;
         }
 
+        if (Has(RuntimeVariants.CpuFast) && (hasAvx2 ?? CpuFeatures.HasAvx2))
+        {
+            return RuntimeVariants.CpuFast;
+        }
+
         // **在りもしない変種を勧めない**（是正・便 D（2）＝low）。台帳が rocm だけの配布
         // （§12-2 ⑵＝選択肢は台帳が実在する変種だけ）で「cpu に切り替えてください」と出すと、
         // 設定の一覧に無い名前を指すことになる。**組んである変種が判らない（空）ときだけ**
@@ -365,12 +377,22 @@ public static class VariantGate
     /// この機体に組んである変種を配布樹の台帳から数える（<c>ledger/runtime-&lt;変種&gt;.json</c> の在否）。
     /// <b>読むだけ</b>（配布樹は書き換えない）。
     /// </summary>
-    public static IReadOnlyList<string> DetectInstalled(string ledgerDir)
+    /// <param name="ledgerDir">配布樹の <c>ledger/</c>。</param>
+    /// <param name="cpuFastOffered">
+    /// CPU（高速）を選ばせてよいか（<see cref="AppPaths.CanOfferCpuFast"/>）。偽なら台帳が在っても数えない＝
+    /// 実行ファイルやモデルの台帳が欠けた樹で、門が選べない物を勧めない。
+    /// </param>
+    public static IReadOnlyList<string> DetectInstalled(string ledgerDir, bool cpuFastOffered = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ledgerDir);
         var found = new List<string>(KnownVariants.Length);
         foreach (var variant in KnownVariants)
         {
+            if (RuntimeVariants.IsCpuFast(variant) && !cpuFastOffered)
+            {
+                continue;
+            }
+
             if (File.Exists(Path.Combine(ledgerDir, RuntimeVariants.LedgerName(variant) + ".json")))
             {
                 found.Add(variant);
@@ -426,7 +448,8 @@ public static class VariantGate
             return ViewModels.UiStrings.SwitchInSettings;
         }
 
-        return RuntimeVariants.IsCpu(suggested)
+        // 従来の CPU は名指して勧めない（とても遅い）。CPU（高速）は配信に使えるので名指す。
+        return RuntimeVariants.IsCpu(suggested) && !RuntimeVariants.IsCpuFast(suggested)
             ? ViewModels.UiStrings.SwitchInSettings
             : RuntimeVariants.ShortDisplayName(suggested) + " に切り替えるか、"
               + ViewModels.UiStrings.SwitchInSettings;

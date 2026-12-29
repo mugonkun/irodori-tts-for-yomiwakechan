@@ -380,6 +380,39 @@ public sealed class AutomationIdsTests
     }
 
     /// <summary>
+    /// 動かし方「CPU（高速）」（<c>docs/design/cpu-fast.md</c> §7）で足した 5 つ。退役・改名は無い。
+    /// 設定の 2 つは音質と速さ・GPU メモリの上限ほかと<b>入れ替わりに</b>出る＝詳細の行は 12 を超えない。
+    /// </summary>
+    [Fact]
+    public void CPU高速で新設したidが揃っている()
+    {
+        var found = AllIds();
+        string[] added =
+        [
+            "SettingsCpuFastQualityCombo", "SettingsCpuFastThreadsCombo", "SettingsGpuNotUsedText", "StatusModelText",
+            "TryQualityNoteText",
+        ];
+
+        var missing = added.Where(id => !found.Contains(id)).ToArray();
+        Assert.True(missing.Length == 0, "新設できていない AutomationId：" + string.Join("・", missing));
+    }
+
+    /// <summary>
+    /// 「使う GPU」の終わりの行「CPU（高速）」（司令官の裁定 2026-12-29）。一覧の行の形の中で付ける id なので
+    /// 要素の属性ではなく <c>Setter</c> に綴る＝上の数え方には入らない。
+    /// </summary>
+    [Fact]
+    public void 使うGPUのCPU高速の行にidが在る()
+    {
+        var xaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Views", "SettingsView.xaml"));
+        var at = xaml.IndexOf("Value=\"SettingsGpuPickerCpuFastItem\"", StringComparison.Ordinal);
+        Assert.True(at > 0);
+        var trigger = xaml.LastIndexOf("<DataTrigger", at, StringComparison.Ordinal);
+        Assert.Contains("{Binding RunsOnCpuFast}", xaml[trigger..at], StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.AutomationId", xaml[trigger..at], StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// <b>退役させた id は本当に画面から消えているか</b>（段 C）＝
     /// 「消した」と帳面に書いておいて XAML に残っている、を止める錠である。
     /// </summary>

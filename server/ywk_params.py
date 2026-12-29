@@ -9,7 +9,8 @@ once the checkpoint is loaded, against the live ``InferenceRuntime``.
 Sources of fact (read-only; the upstream trees are never modified):
 
 * ``upstream/Irodori-TTS-Server/src/irodori_openai_tts/app.py``
-  - ``IrodoriOptions`` (:37-83) -- the 44 fields listed here, in this order.
+  - ``IrodoriOptions`` (:37-83) -- 44 of the 46 fields listed here, in this
+    order; the other two (:data:`CAPTION_PAIR`) are the distribution's own.
   - ``SpeechRequest`` (:86-95) -- the top-level fields and ``speed``'s ge/le.
   - ``_build_sampling_request`` (:832-1045) -- which ``settings.default_*``
     feeds which ``SamplingRequest`` field (this is what "effective default"
@@ -46,7 +47,8 @@ crucially, whether a ``null`` default is a fact or a bug:
                      behaviour.  ``null`` is the fact.
 ===================  =========================================================
 
-Two more machine-readable flags ride on every field (design §4-2 ⑴⑵):
+Three more machine-readable flags ride on every field (design §4-2 ⑴⑵,
+``docs/design/cpu-fast.md`` §4-3):
 
 ``exposed_to_ywk``   true only for the eight fields the 本体 turns into a
                      ``ParamDescriptor`` (:data:`EXPOSED_TO_YWK`).  The
@@ -57,6 +59,9 @@ Two more machine-readable flags ride on every field (design §4-2 ⑴⑵):
                      "upstream default", i.e. for every source above that can
                      report ``null`` plus the two ``ywk`` fields whose ``""``
                      means the same thing.
+``effective``        false when the running model accepts the field, checks its
+                     type and range, and then has no use for it.  Every field is
+                     effective on v4; see :data:`INERT_ON_V5` for v5.
 
 ``tests/contract/test_params.py`` nails all of this down.
 """
@@ -66,6 +71,7 @@ from __future__ import annotations
 from typing import Any
 
 import ywk_emoji
+import ywk_emoji_tags
 
 SCHEMA = 1
 ENGINE = "irodori-ywk"
@@ -88,6 +94,38 @@ DEFAULT_VOICE_ID = "デフォルト"
 #: ``cuda`` is the default (decisions.md 4); the Radeon build names its arch
 #: (``rocm-gfx1151``) because that is the only one measured (decisions.md 5).
 DEFAULT_VARIANT = "cuda"
+
+#: The one variant that runs a different model: irodori-cpu, a C++ child process
+#: (``docs/design/cpu-fast.md`` §2).  Every other name -- ``cuda``, ``rocm-*``,
+#: the old slow ``cpu``, and anything unknown -- runs the v4 checkpoint.
+VARIANT_CPU_FAST = "cpu-fast"
+
+FAMILY_V4 = "v4"
+FAMILY_V5 = "v5"
+
+#: family -> the publisher's name for the model (``model.name``).
+MODEL_NAMES = {
+    FAMILY_V4: "Aratako/Irodori-TTS-v4.1-Small",
+    FAMILY_V5: "dena-ai/Irodori-TTS-v5-Small-PDD-4step",
+}
+
+
+def model_family(variant: str | None) -> str:
+    """Which model family a variant runs: ``"v4"`` or ``"v5"``.
+
+    Decided from the *configured name* alone, never from what is loaded: the
+    本体 reads it once at discovery, which may well be before the model is in,
+    and the answer has to be right then too (``docs/design/cpu-fast.md`` §4-1).
+    """
+    name = str(variant or "").strip().lower()
+    return FAMILY_V5 if name == VARIANT_CPU_FAST else FAMILY_V4
+
+
+def model_info(variant: str | None) -> dict[str, str]:
+    """The ``model`` object of ``GET /ywk/status`` and ``GET /params``."""
+    family = model_family(variant)
+    return {"family": family, "name": MODEL_NAMES[family]}
+
 
 #: ``/ywk/status.warmup.state`` (便 C 設計書 §2-3).  ``cancelled`` is 便 C's
 #: addition to the four the design lists: ``DELETE /ywk/warmup/{id}`` has to be
@@ -169,8 +207,94 @@ REFERENCE_KEYS = ("ref_wav", "ref_wavs", "ref_latent", "ref_latents", "ref_embed
 #: String fields whose ``""`` the wrapper folds away instead of forwarding: the
 #: upstream 400s an empty ``caption`` and would type-error an empty ``seed``,
 #: yet ``""`` is exactly what ``/params`` reports as their default (design §4-2
-#: ⑵ -- an exposed field must not carry ``default: null``).
-EMPTY_STRING_MEANS_UNSET = ("caption", "seed")
+#: ⑵ -- an exposed field must not carry ``default: null``).  The caption pair
+#: follows ``caption``; the upstream never sees those two at all.
+EMPTY_STRING_MEANS_UNSET = ("caption", "seed", "voice_caption", "instructions")
+
+#: The v5 way of saying what ``caption`` says in one text: who speaks, then how
+#: they speak.  The names are irodori-cpu's own; the order is the order they are
+#: joined in for v4 (:func:`join_captions`).
+CAPTION_PAIR = ("voice_caption", "instructions")
+
+#: v5 cannot use these, and ignoring them would speak in *somebody else's
+#: voice*, so they are refused (400 ``ywk_unsupported_on_model``) rather than
+#: ignored.  The 本体 never sends them.
+UNSUPPORTED_ON_V5 = (
+    "ref_wav",
+    "ref_latent",
+    "ref_embed",
+    "ref_wavs",
+    "ref_latents",
+    "lora_adapter",
+)
+
+#: Accepted and checked on v5, then not passed on.  A 400 here would break the
+#: 本体 and the launcher's own 〔しゃべらせる〕, both of which send ``num_steps``
+#: and the ``cfg_*`` values with every request.  Why each has no effect: the
+#: 4-step distilled model has a fixed schedule and no guidance branch (steps,
+#: sway, every CFG / rescale / K/V knob); it clamps length and token counts
+#: itself; and a speaker's reference is prepared once, when its voice file is
+#: made (``max_ref_seconds``, ``ref_*``).
+#:
+#: The three chunking fields are *not* here: the wrapper keeps splitting long
+#: text itself on v5 as well (§4-5 step 6).
+INERT_ON_V5 = frozenset(
+    {
+        "min_seconds",
+        "max_seconds",
+        "max_ref_seconds",
+        "ref_normalize_db",
+        "ref_ensure_max",
+        "num_steps",
+        "t_schedule_mode",
+        "sway_coeff",
+        "num_candidates",
+        "decode_mode",
+        "cfg_scale_text",
+        "cfg_scale_caption",
+        "cfg_scale_speaker",
+        "cfg_guidance_mode",
+        "cfg_scale",
+        "cfg_min_t",
+        "cfg_max_t",
+        "truncation_factor",
+        "rescale_k",
+        "rescale_sigma",
+        "context_kv_cache",
+        "speaker_kv_scale",
+        "speaker_kv_min_t",
+        "speaker_kv_max_layers",
+        "max_text_len",
+        "max_caption_len",
+    }
+)
+
+
+def is_effective(key: str, family: str) -> bool:
+    """``/params.irodori[].effective`` for one field on one model family."""
+    if family != FAMILY_V5:
+        return True
+    return key not in INERT_ON_V5 and key not in UNSUPPORTED_ON_V5
+
+
+#: What may already end a sentence, and what may close a quotation after it.
+_SENTENCE_END = "。．.｡！!？?…‥⋯"
+_CLOSERS = "」』）)】］]〉》”’\"'"
+
+
+def join_captions(voice_caption: str | None, instructions: str | None) -> str:
+    """The caption pair as the one text v4 is conditioned on.
+
+    Voice first, then the way of speaking -- the order the v4 model card writes
+    its own captions in.  ``。`` goes between them unless the first part already
+    ends a sentence (「…です。」 and 「（低い声。）」 both do).
+    """
+    parts = [text.strip() for text in (voice_caption, instructions) if text and text.strip()]
+    if len(parts) < 2:
+        return "".join(parts)
+    head, tail = parts
+    closed = head.rstrip(_CLOSERS).endswith(tuple(_SENTENCE_END))
+    return f"{head}{'' if closed else '。'}{tail}"
 
 _G_TEXT = "text"
 _G_REF = "reference"
@@ -187,7 +311,9 @@ _SRC_YWK = "配布版の推奨（上流の HTTP API に範囲検査はない）"
 _SRC_RUNTIME = "上流 inference_runtime.py の検査"
 _SRC_SERVER = "上流 app.py の検査"
 
-#: ``IrodoriOptions`` の 44 欄。並びは app.py:40-83 のとおり。
+#: ``IrodoriOptions`` の 44 欄（並びは app.py:40-83 のとおり）＋配布版の 2 欄（末尾）。
+#: 配布版の欄は ``wrapper_only`` を立てる＝上流の openapi に無いのが正しい
+#: （:func:`openapi_mismatches`）。
 IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
     {
         "key": "caption",
@@ -196,6 +322,10 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "label": "演技指示（キャプション）",
         "description": (
             "声質・話し方を日本語の文で指示する。v4.1-Small のキャプション条件付けに渡る。"
+            "空文字＝未指定（既定に戻る）。"
+        ),
+        "description_v5": (
+            "声質・話し方を日本語の文で指示する。参照音声のある話者では話し方だけに効く。"
             "空文字＝未指定（既定に戻る）。"
         ),
         "max_length": 2048,
@@ -798,6 +928,41 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
             "配布版は明示 null を欄ごと削って「null＝未指定」を成立させる"
         ),
     },
+    {
+        "key": "voice_caption",
+        "wrapper_only": True,
+        "type": "string",
+        "group": _G_EMOTION,
+        "label": "声の指定",
+        "description": (
+            "どんな声かを日本語の文で指示する（話し方は instructions へ）。空文字＝未指定。"
+        ),
+        "max_length": 2048,
+        "range_source": _SRC_YWK,
+        "default_source": "ywk",
+        "ywk_default": "",
+        "nullable": True,
+        "note": (
+            "配布版の欄（上流には無い）。v4 では instructions とつないで caption として渡す。"
+            "v5 では参照音声のある話者のとき使わない"
+        ),
+    },
+    {
+        "key": "instructions",
+        "wrapper_only": True,
+        "type": "string",
+        "group": _G_EMOTION,
+        "label": "話し方の指定",
+        "description": (
+            "どう話すかを日本語の文で指示する（声そのものは voice_caption へ）。空文字＝未指定。"
+        ),
+        "max_length": 2048,
+        "range_source": _SRC_YWK,
+        "default_source": "ywk",
+        "ywk_default": "",
+        "nullable": True,
+        "note": "配布版の欄（上流には無い）。v4 では voice_caption の後ろにつないで caption として渡す",
+    },
 )
 
 #: top-level（``SpeechRequest``）の欄。``irodori`` は別扱い。
@@ -820,6 +985,11 @@ REQUEST_PARAMS: tuple[dict[str, Any], ...] = (
         "description": (
             "読み上げる本文。対応する絵文字（45 種）はそのまま通し、それ以外の絵文字は"
             "取り除く（字数はそのぶん詰まる）。取り除いて読む字が残らなければ無音の wav を"
+            " 200 で返す。空白だけは 400。"
+        ),
+        "description_v5": (
+            "読み上げる本文。対応する絵文字（45 種）は気持ちや音の指示に置き換え、それ以外の"
+            "絵文字は取り除く（字数はそのぶん詰まる）。取り除いて読む字が残らなければ無音の wav を"
             " 200 で返す。空白だけは 400。"
         ),
         "min_length": 1,
@@ -876,16 +1046,16 @@ REQUEST_PARAMS: tuple[dict[str, Any], ...] = (
     },
 )
 
-#: ``POST /v1/audio/speech`` の top-level で受ける欄名。``irodori`` の 44 欄のうち
+#: ``POST /v1/audio/speech`` の top-level で受ける欄名。``irodori`` の欄のうち
 #: Literal 3 欄を除いたものは、上流が ``model_extra`` から読むので受ける
-#: （優先順＝irodori.X > top-level X > env）。
+#: （優先順＝irodori.X > top-level X > env）。配布版の 2 欄も同じ規則で受ける。
 TOP_LEVEL_KEYS: frozenset[str] = frozenset(
     {spec["key"] for spec in REQUEST_PARAMS}
     | {"irodori"}
     | {spec["key"] for spec in IRODORI_PARAMS if spec["key"] not in LITERAL_NESTED_ONLY}
 )
 
-#: ``irodori`` ネストで受ける欄名（44 欄ちょうど）。
+#: ``irodori`` ネストで受ける欄名（上流の 44 欄＋配布版の 2 欄）。
 IRODORI_KEYS: frozenset[str] = frozenset(spec["key"] for spec in IRODORI_PARAMS)
 
 _IRODORI_BY_KEY: dict[str, dict[str, Any]] = {spec["key"]: spec for spec in IRODORI_PARAMS}
@@ -919,13 +1089,15 @@ _PUBLIC_KEYS = (
 )
 
 
-def _public(spec: dict[str, Any]) -> dict[str, Any]:
+def _public(spec: dict[str, Any], family: str = FAMILY_V4) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for name in _PUBLIC_KEYS:
         if name not in spec:
             continue
         value = spec[name]
         out[name] = list(value) if isinstance(value, tuple) else value
+    if family == FAMILY_V5 and "description_v5" in spec:
+        out["description"] = spec["description_v5"]
     return out
 
 
@@ -956,24 +1128,35 @@ def _resolve_default(spec: dict[str, Any], settings: Any, runtime: Any) -> Any:
     return None
 
 
-def build_irodori_params(settings: Any, runtime: Any = None) -> list[dict[str, Any]]:
-    """The 44 ``irodori`` fields with their *effective* defaults filled in."""
+def build_irodori_params(
+    settings: Any, runtime: Any = None, family: str = FAMILY_V4
+) -> list[dict[str, Any]]:
+    """Every ``irodori`` field with its *effective* default filled in.
+
+    No row disappears on v5 and no default changes there: ``num_steps`` keeps
+    saying 40 although the model always takes 4, because a client that stored a
+    4 would send it back after the user returned to v4 and get 4-step v4 speech.
+    ``effective`` is where the difference is told.
+    """
     out: list[dict[str, Any]] = []
     for spec in IRODORI_PARAMS:
-        item = _public(spec)
+        item = _public(spec, family)
         item["default"] = _resolve_default(spec, settings, runtime)
         item["default_source"] = spec["default_source"]
         item["nullable"] = _nullable(spec)
         item["exposed_to_ywk"] = spec["key"] in EXPOSED_TO_YWK
+        item["effective"] = is_effective(spec["key"], family)
         out.append(item)
     return out
 
 
-def build_request_params(settings: Any, runtime: Any = None) -> dict[str, Any]:
+def build_request_params(
+    settings: Any, runtime: Any = None, family: str = FAMILY_V4
+) -> dict[str, Any]:
     """The top-level fields, keyed by field name (design §4-2 ``request``)."""
     out: dict[str, Any] = {}
     for spec in REQUEST_PARAMS:
-        item = _public(spec)
+        item = _public(spec, family)
         item.pop("key", None)
         item["default"] = _resolve_default(spec, settings, runtime)
         item["default_source"] = spec["default_source"]
@@ -1022,7 +1205,29 @@ def build_request_params(settings: Any, runtime: Any = None) -> dict[str, Any]:
     return out
 
 
-def build_rules() -> dict[str, Any]:
+def _emoji_rules(family: str) -> dict[str, Any]:
+    """decisions.md 165: what the wrapper does to emoji in ``input``.
+
+    The 本体 does not read this today; it is here so the list is visible without
+    opening the model repo.  v5 was not trained on emoji: the same 45 are turned
+    into its English tags instead of passing through, but for the ones its tag
+    vocabulary has nothing for (📢): those are removed.
+    """
+    supported = list(ywk_emoji.SUPPORTED_EMOJIS)
+    rules: dict[str, Any] = {"passthrough": supported}
+    if family == FAMILY_V5:
+        tagged = [e for e in supported if ywk_emoji_tags.EMOJI_TAGS[e].kinds != ("remove",)]
+        rules = {
+            "passthrough": [],
+            "mapped_to_tags": tagged,
+            "removed": [e for e in supported if e not in tagged],
+        }
+    rules["others"] = "removed"
+    rules["nothing_to_pronounce"] = "silent_wav_200"
+    return rules
+
+
+def build_rules(family: str = FAMILY_V4) -> dict[str, Any]:
     return {
         "priority": "irodori.X > top-level X > env",
         "literal_must_be_nested": list(LITERAL_NESTED_ONLY),
@@ -1033,21 +1238,24 @@ def build_rules() -> dict[str, Any]:
         "response_format": list(RESPONSE_FORMATS),
         "null_means_unset": True,
         # The three fields upstream would otherwise read as "explicitly unset";
-        # the wrapper deletes them so the line above is true for all 44.
+        # the wrapper deletes them so the line above is true for every field.
         "null_normalized_by_wrapper": list(EXPLICIT_NULL_WINS),
         "empty_string_means_unset": list(EMPTY_STRING_MEANS_UNSET),
         "no_ref_voice_aliases": sorted(NO_REF_VOICE_IDS),
         "default_voice": DEFAULT_VOICE_ID,
         "exposed_to_ywk": sorted(EXPOSED_TO_YWK | EXPOSED_REQUEST_KEYS),
         "error_code_prefix": "ywk_",
-        # decisions.md 165: what the wrapper does to emoji in ``input``.  The
-        # 本体 does not read this today; it is here so the list the wrapper
-        # passes through is visible without opening the model repo.
-        "emoji": {
-            "passthrough": list(ywk_emoji.SUPPORTED_EMOJIS),
-            "others": "removed",
-            "nothing_to_pronounce": "silent_wav_200",
+        # Its presence is also how a client learns that this build takes the
+        # pair at all (an older one answers 400 ``ywk_unknown_field``).
+        "captions": {
+            "single": "caption",
+            "pair": list(CAPTION_PAIR),
+            # Both may be sent at once: a client need not know which model is
+            # running.  Each family uses its own form and names the other one in
+            # ``X-Ywk-Ignored`` (docs/design/cpu-fast.md 裁定 10).
+            "when_both": {FAMILY_V4: "single", FAMILY_V5: "pair"},
         },
+        "emoji": _emoji_rules(family),
     }
 
 
@@ -1062,11 +1270,41 @@ OPENAPI_TYPE = {
 }
 
 
+#: On the schema properties that are ours and not the upstream's.
+WRAPPER_MARK = "x-ywk-wrapper-only"
+
+
+def add_wrapper_fields(properties: dict[str, Any]) -> None:
+    """List the ``wrapper_only`` rows among ``IrodoriOptions.properties``.
+
+    One the upstream has grown itself is left alone, for the check below to find.
+    """
+    for spec in IRODORI_PARAMS:
+        if spec.get("wrapper_only"):
+            properties.setdefault(
+                spec["key"],
+                {
+                    "anyOf": [
+                        {"type": OPENAPI_TYPE[spec["type"]], "maxLength": spec["max_length"]},
+                        {"type": "null"},
+                    ],
+                    "default": None,
+                    "description": spec["description"],
+                    WRAPPER_MARK: True,
+                },
+            )
+
+
 def openapi_mismatches(openapi_schema: dict[str, Any]) -> list[str]:
     """Compare this table against the live upstream openapi (腐り検知).
 
     Returns one human-readable line per disagreement; an empty list means the
     table still matches ``IrodoriOptions``.
+
+    ``wrapper_only`` rows are held to the opposite rule: the upstream must *not*
+    have them.  If it ever grows a field of the same name, ours would shadow a
+    real one, and that has to be noticed.  Those the wrapper itself added to the
+    schema (:func:`add_wrapper_fields`) carry a mark and are not meant.
     """
     problems: list[str] = []
     try:
@@ -1075,7 +1313,13 @@ def openapi_mismatches(openapi_schema: dict[str, Any]) -> list[str]:
         return ["openapi: components.schemas.IrodoriOptions.properties が読めない"]
 
     upstream_keys = set(props)
-    ours = set(IRODORI_KEYS)
+    wrapper_only = {spec["key"] for spec in IRODORI_PARAMS if spec.get("wrapper_only")}
+    ours = set(IRODORI_KEYS) - wrapper_only
+    for clash in sorted(upstream_keys & wrapper_only):
+        if props[clash].get(WRAPPER_MARK):
+            continue
+        problems.append(f"配布版だけの欄が openapi にも在る: {clash}")
+    upstream_keys -= wrapper_only
     for missing in sorted(upstream_keys - ours):
         problems.append(f"openapi にあって ywk_params に無い欄: {missing}")
     for extra in sorted(ours - upstream_keys):
@@ -1083,7 +1327,7 @@ def openapi_mismatches(openapi_schema: dict[str, Any]) -> list[str]:
 
     for spec in IRODORI_PARAMS:
         key = spec["key"]
-        if key not in props:
+        if key not in props or key in wrapper_only:
             continue
         want = OPENAPI_TYPE[spec["type"]]
         got = _openapi_types(props[key])

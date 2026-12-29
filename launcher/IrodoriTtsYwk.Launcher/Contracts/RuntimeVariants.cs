@@ -25,13 +25,30 @@ public static class RuntimeVariants
     /// <summary>上級者・「遅い」の注記つき（裁定 13）。</summary>
     public const string Cpu = "cpu";
 
+    /// <summary>
+    /// CPU（高速）＝C++ の読み上げ器（irodori-cpu・v5 PDD 4 ステップ・int8）を、torch 無しの小さい一式の
+    /// python が子として使う動かし方（<c>docs/design/cpu-fast.md</c>）。<c>YWK_VARIANT</c> にもこの綴りのまま載る。
+    /// </summary>
+    public const string CpuFast = "cpu-fast";
+
+    /// <summary>モデルの系統＝v4（従来の動かし方の全部）。契約の <c>model.family</c> と同じ綴り。</summary>
+    public const string FamilyV4 = "v4";
+
+    /// <summary>モデルの系統＝v5（<see cref="CpuFast"/> だけ）。</summary>
+    public const string FamilyV5 = "v5";
+
     /// <summary>Radeon 版だけが持つ（裁定 5＝別リリース・CUDA 版の選択肢には出さない）。</summary>
     public const string RocmGfx1151 = "rocm-gfx1151";
 
     /// <summary>env <c>YWK_VARIANT</c> の値（wrapper の <c>DEFAULT_VARIANT</c> と同じ）。</summary>
     public const string CudaLabel = "cuda";
 
-    /// <summary>CUDA 版のリリースが UI に出す 3 択（Radeon 版は別リリース＝裁定 5）。</summary>
+    /// <summary>
+    /// CUDA 版のリリースが UI に出す 3 択（Radeon 版は別リリース＝裁定 5）。
+    /// <see cref="CpuFast"/> はここに入れない＝台帳だけでなく実行ファイルも要るので、
+    /// 出せる回だけ <c>ReleaseFlavors.RuntimeChoices</c> が <see cref="Cpu"/> の前へ差し込む
+    /// （この表は「台帳が読めなかった回」の控えにも使われる）。
+    /// </summary>
     public static readonly string[] CudaReleaseChoices = [Cu130, Cu126, Cpu];
 
     /// <summary>Radeon 版のリリースが UI に出す 2 択。</summary>
@@ -59,8 +76,30 @@ public static class RuntimeVariants
     public static bool IsRocm(string? variant) =>
         variant is not null && variant.TrimStart().StartsWith("rocm", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// <b>CPU で動く</b>動かし方か（従来の <see cref="Cpu"/> と <see cref="CpuFast"/> の両方）。
+    /// 従来の遅い方だけを指したい所は、<see cref="IsCpuFast"/> と組にして見分ける。
+    /// </summary>
     public static bool IsCpu(string? variant) =>
-        string.Equals(variant, Cpu, StringComparison.OrdinalIgnoreCase);
+        string.Equals(variant?.Trim(), Cpu, StringComparison.OrdinalIgnoreCase) || IsCpuFast(variant);
+
+    /// <summary>CPU（高速）か。</summary>
+    public static bool IsCpuFast(string? variant) =>
+        string.Equals(variant?.Trim(), CpuFast, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>一式に torch が入る動かし方か（<see cref="CpuFast"/> だけが持たない）。</summary>
+    public static bool UsesTorch(string? variant) => !IsCpuFast(variant);
+
+    /// <summary>
+    /// Microsoft の部品（<c>vc_redist</c>）が要る動かし方か。要るのは torch だけ（<c>msvcp140.dll</c>）。
+    /// CPU（高速）は要らない＝組んだ一式の全 <c>.pyd</c>／<c>.dll</c> と実行ファイルの import を調べた
+    /// （2026-12-29・<c>ledger/README.md</c> §4-7）。<c>vcruntime140</c> は埋め込み Python が、numpy の
+    /// <c>msvcp140</c> は numpy の wheel 自身が、それぞれ自分の分を持っている。
+    /// </summary>
+    public static bool NeedsVcRedist(string? variant) => UsesTorch(variant);
+
+    /// <summary>その動かし方が読むモデルの系統（<c>v4</c>／<c>v5</c>）。</summary>
+    public static string ModelFamily(string? variant) => IsCpuFast(variant) ? FamilyV5 : FamilyV4;
 
     /// <summary>GPU で動く変種か（＝device に <c>cuda:N</c> を載せる変種か）。</summary>
     public static bool UsesGpu(string? variant) => !IsCpu(variant);
@@ -68,11 +107,13 @@ public static class RuntimeVariants
     /// <summary>
     /// 精度の既定（裁定 7＝device 連動。GPU→bf16・CPU→fp32）。
     /// <c>rocm-*</c> は bf16 固定（裁定 5・36＝fp32 を載せると wrapper が exit 2）。
+    /// <c>cpu-fast</c> は int8 固定（重みの檔がその形で配られている）。
     /// </summary>
-    public static string DefaultPrecision(string variant) => IsCpu(variant) ? "fp32" : "bf16";
+    public static string DefaultPrecision(string variant) =>
+        IsCpuFast(variant) ? "int8" : IsCpu(variant) ? "fp32" : "bf16";
 
-    /// <summary>利用者が精度を選べる変種か（Radeon 版は選べない＝bf16 固定）。</summary>
-    public static bool AllowsPrecisionOverride(string variant) => !IsRocm(variant);
+    /// <summary>利用者が精度を選べる変種か（Radeon 版は bf16 固定・CPU（高速）は int8 固定）。</summary>
+    public static bool AllowsPrecisionOverride(string variant) => !IsRocm(variant) && !IsCpuFast(variant);
 
     /// <summary>
     /// 参照潜在の事前計算の既定（裁定 65＝<c>rocm-*</c> だけ ON・CUDA 版は設定で ON にできる）。
@@ -80,9 +121,12 @@ public static class RuntimeVariants
     /// </summary>
     public static bool PrecomputeOnStartDefault(string variant) => IsRocm(variant);
 
-    /// <summary>ready 待ちの既定（契約 ⑵＝120 s。CPU 変種だけ 300 s＝設計書 §2）。</summary>
+    /// <summary>
+    /// ready 待ちの既定（契約 ⑵＝120 s。従来の CPU 変種だけ 300 s＝設計書 §2）。
+    /// <c>cpu-fast</c> は読み込みが 0.4 秒なので長い方は要らない。
+    /// </summary>
     public static TimeSpan ReadyTimeoutDefault(string variant) =>
-        IsCpu(variant) ? TimeSpan.FromSeconds(300) : TimeSpan.FromSeconds(120);
+        IsCpu(variant) && !IsCpuFast(variant) ? TimeSpan.FromSeconds(300) : TimeSpan.FromSeconds(120);
 
     /// <summary>UI の表示名（日本語のみ＝裁定 52）。</summary>
     public static string DisplayName(string variant) => variant switch
@@ -91,6 +135,7 @@ public static class RuntimeVariants
         // 一覧の札が cu130 を既定と名乗ると、門が断る側へ利用者を呼び戻すことになる。
         Cu130 => "CUDA 13.0（ドライバ 580.00 以上）",
         Cu126 => "CUDA 12.6（ドライバ 528.33 以上）",
+        CpuFast => "CPU（高速・GPU を使いません）",
         Cpu => "CPU（とても遅い・配信には向きません）",
         RocmGfx1151 => "ROCm（Radeon 向け・bf16 固定）",
 
@@ -110,6 +155,7 @@ public static class RuntimeVariants
     {
         Cu130 => "CUDA 13.0",
         Cu126 => "CUDA 12.6",
+        CpuFast => "CPU（高速）",
         Cpu => "CPU",
         RocmGfx1151 => "ROCm",
         CudaLabel => "CUDA（版を指定しない既定）",

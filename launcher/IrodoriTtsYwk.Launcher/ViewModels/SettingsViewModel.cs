@@ -81,7 +81,7 @@ public sealed class SettingsViewModel : ObservableObject
         _warmupVoicesText = string.Join(", ", _draft.WarmupVoices);
 
         Flavor = ReleaseFlavors.Detect(ReleaseFlavors.LedgerNames(paths.LedgerDir));
-        VariantChoices = AppServices.RuntimeChoices(paths.LedgerDir);
+        VariantChoices = AppServices.RuntimeChoices(paths);
 
         RefreshGpusCommand = new AsyncRelayCommand(RefreshGpusAsync);
         GpuMemoryLimitAdviceCommand = new RelayCommand(
@@ -230,6 +230,8 @@ public sealed class SettingsViewModel : ObservableObject
             RaisePropertyChanged(nameof(PrecomputeNote));
             RaisePropertyChanged(nameof(ReadyTimeoutNote));
 
+            RaiseCpuFast();
+
             // CPU で動かす回はおすすめを出さない（上限そのものが env に載らない）＝裁定 160。
             RaiseGpuMemoryLimitAdvice();
             Touch();
@@ -284,7 +286,78 @@ public sealed class SettingsViewModel : ObservableObject
 
     public string PrecisionNote => PrecisionEnabled
         ? UiStrings.SettingsPrecisionAuto
-        : UiStrings.SettingsPrecisionFixed;
+        : IsCpuFast ? UiStrings.SettingsPrecisionCpuFast : UiStrings.SettingsPrecisionFixed;
+
+    // ---- CPU（高速）だけの欄（docs/design/cpu-fast.md §7） ------------------------
+
+    /// <summary>
+    /// 編集中の動かし方が CPU（高速）か＝真の間は、GPU・精度・声の下ごしらえの欄を畳み、
+    /// スレッド数と音質の 2 つを出す。
+    /// </summary>
+    public bool IsCpuFast => RuntimeVariants.IsCpuFast(_draft.Variant);
+
+    /// <summary>GPU と torch の動かし方でだけ意味の在る欄を出すか。</summary>
+    public bool GpuFieldsVisible => !IsCpuFast;
+
+    /// <summary>動かし方の註＝変えると何をどれだけ落とすか。</summary>
+    public string VariantCostNote =>
+        IsCpuFast ? UiStrings.SettingsVariantNoteCpuFast : UiStrings.SettingsVariantNote;
+
+    /// <summary>この機体の論理プロセッサの数（試験は差し替える）。</summary>
+    public int LogicalProcessors { get; init; } = Environment.ProcessorCount;
+
+    /// <summary>スレッド数の一覧（機体に在る分まで）。</summary>
+    public IReadOnlyList<CpuFastChoice<int>> CpuFastThreadChoices =>
+        CpuFastOptions.ThreadChoices(LogicalProcessors, _draft.CpuFastThreads);
+
+    /// <summary>使うスレッド数（0＝自動）。</summary>
+    public int CpuFastThreads
+    {
+        get => _draft.CpuFastThreads;
+        set
+        {
+            if (_draft.CpuFastThreads == value)
+            {
+                return;
+            }
+
+            _draft.CpuFastThreads = value;
+            RaisePropertyChanged();
+            Touch();
+        }
+    }
+
+    /// <summary>音質の 3 択。</summary>
+    public static IReadOnlyList<CpuFastChoice<string>> CpuFastDecoderChoices => CpuFastOptions.DecoderChoices;
+
+    /// <summary>復号器（保存する綴り）。</summary>
+    public string CpuFastDecoder
+    {
+        get => CpuFastOptions.NormalizeDecoder(_draft.CpuFastDecoder);
+        set
+        {
+            // 一覧が作り直される間に null が来る事が在る＝選び直しと読まない。
+            if (string.IsNullOrWhiteSpace(value)
+                || string.Equals(_draft.CpuFastDecoder, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _draft.CpuFastDecoder = value;
+            RaisePropertyChanged();
+            Touch();
+        }
+    }
+
+    private void RaiseCpuFast()
+    {
+        RaisePropertyChanged(nameof(IsCpuFast));
+        RaisePropertyChanged(nameof(GpuFieldsVisible));
+        RaisePropertyChanged(nameof(VariantCostNote));
+        RaisePropertyChanged(nameof(CpuFastThreadChoices));
+        RaisePropertyChanged(nameof(CpuFastThreads));
+        RaisePropertyChanged(nameof(CpuFastDecoder));
+    }
 
     /// <summary>精度の選択（「（device 連動・既定）」＝載せない）。</summary>
     public string PrecisionChoice
@@ -664,6 +737,13 @@ public sealed class SettingsViewModel : ObservableObject
             return;
         }
 
+        // CPU（高速）では板を選ばない＝数えると、見つけた 1 枚目を写しに書いてしまう。
+        if (IsCpuFast)
+        {
+            GpuMessage = UiStrings.SettingsGpuNotUsed;
+            return;
+        }
+
         GpuMessage = UiStrings.SettingsGpuSearching;
         var pythonExe = _paths.ResolvePythonExe(_draft.Variant);
         try
@@ -912,6 +992,7 @@ public sealed class SettingsViewModel : ObservableObject
         RaisePropertyChanged(nameof(GpuMemoryLimitGiB));
         RaisePropertyChanged(nameof(GpuMemoryLimitNote));
         RaiseGpuMemoryLimitAdvice();
+        RaiseCpuFast();
         RaisePropertyChanged(nameof(ShowMemoryPanel));
         RaisePropertyChanged(nameof(AutoStartServer));
         RaisePropertyChanged(nameof(DifferentialUpdate));
@@ -960,6 +1041,8 @@ public sealed class SettingsViewModel : ObservableObject
         to.PrecomputeOnStart = from.PrecomputeOnStart;
         to.EmptyCacheInterval = from.EmptyCacheInterval;
         to.GpuMemoryLimitGiB = from.GpuMemoryLimitGiB;
+        to.CpuFastThreads = from.CpuFastThreads;
+        to.CpuFastDecoder = from.CpuFastDecoder;
         to.UiScale = from.UiScale;
         to.ReadyTimeoutSeconds = from.ReadyTimeoutSeconds;
         to.AutoStartServer = from.AutoStartServer;

@@ -102,6 +102,17 @@ public sealed class LauncherSettings
     /// </summary>
     public const int MinGpuMemoryLimitGiB = 5;
 
+    /// <summary>
+    /// CPU（高速）が使うスレッド数（<b>0＝自動</b>＝wrapper の決め方に任せる）。
+    /// ほかの動かし方では読まれない＝切り替えても値は残す。
+    /// </summary>
+    [JsonPropertyName("cpuFastThreads")]
+    public int CpuFastThreads { get; set; }
+
+    /// <summary>CPU（高速）の復号器（<see cref="CpuFastOptions"/>＝音質と速さの 3 択）。</summary>
+    [JsonPropertyName("cpuFastDecoder")]
+    public string CpuFastDecoder { get; set; } = CpuFastOptions.DefaultDecoder;
+
     /// <summary>UI の拡大率。</summary>
     [JsonPropertyName("uiScale")]
     public double UiScale { get; set; } = 1.0;
@@ -345,17 +356,21 @@ public sealed class LauncherSettings
         ? TimeSpan.FromSeconds(ReadyTimeoutSeconds)
         : RuntimeVariants.ReadyTimeoutDefault(Variant);
 
-    /// <summary>解決済みの事前計算の可否（null なら変種の既定＝裁定 65）。</summary>
+    /// <summary>
+    /// 解決済みの事前計算の可否（null なら変種の既定＝裁定 65）。
+    /// CPU（高速）は参照潜在を持たないので、設定に関わらず偽。
+    /// </summary>
     public bool EffectivePrecomputeOnStart() =>
-        PrecomputeOnStart ?? RuntimeVariants.PrecomputeOnStartDefault(Variant);
+        !RuntimeVariants.IsCpuFast(Variant) && (PrecomputeOnStart ?? RuntimeVariants.PrecomputeOnStartDefault(Variant));
 
     /// <summary>
-    /// 解決済みの精度。Radeon 変種は利用者の指定を無視して bf16（裁定 5・36＝載せると exit 2）。
+    /// 解決済みの精度。Radeon 変種は利用者の指定を無視して bf16（裁定 5・36＝載せると exit 2）・
+    /// CPU（高速）は int8 固定なので同じく無視する。
     /// null を返したときは env に精度を<b>載せない</b>＝wrapper の device 連動に任せる。
     /// </summary>
     public string? EffectivePrecision()
     {
-        if (RuntimeVariants.IsRocm(Variant))
+        if (!RuntimeVariants.AllowsPrecisionOverride(Variant))
         {
             return null;
         }
@@ -381,6 +396,8 @@ public sealed class LauncherSettings
         PrecomputeOnStart = PrecomputeOnStart,
         EmptyCacheInterval = EmptyCacheInterval,
         GpuMemoryLimitGiB = GpuMemoryLimitGiB,
+        CpuFastThreads = CpuFastThreads,
+        CpuFastDecoder = CpuFastDecoder,
         UiScale = UiScale,
         VoiceOrder = [.. VoiceOrder],
         ReadyTimeoutSeconds = ReadyTimeoutSeconds,

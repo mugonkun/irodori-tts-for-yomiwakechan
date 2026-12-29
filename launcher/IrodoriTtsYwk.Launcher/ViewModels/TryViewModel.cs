@@ -38,6 +38,7 @@ public sealed class TryViewModel : ObservableObject
     private string _input = UiStrings.TrySampleInput;
     private string? _selectedVoice;
     private int _numSteps = 40;
+    private string _modelFamily = RuntimeVariants.FamilyV4;
     private double? _cfgScaleText;
     private double? _cfgScaleCaption;
     private double? _cfgScaleSpeaker;
@@ -227,6 +228,31 @@ public sealed class TryViewModel : ObservableObject
         get => _selectedVoice;
         set => SetProperty(ref _selectedVoice, value);
     }
+
+    /// <summary>
+    /// 走っている声のデータの系統（<c>/ywk/status.model.family</c>・<see cref="MainViewModel"/> が標本ごとに渡す）。
+    /// </summary>
+    public string ModelFamily
+    {
+        get => _modelFamily;
+        set
+        {
+            if (SetProperty(ref _modelFamily, value))
+            {
+                RaisePropertyChanged(nameof(QualityEnabled));
+                RaisePropertyChanged(nameof(QualityNoteVisible));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 品質の 2 択と歩数の欄を触らせるか＝v5 は歩数が決まっていて、送っても使われない
+    /// （<c>docs/design/cpu-fast.md</c> §4-3）。効かない欄を、効くように見せない。
+    /// </summary>
+    public bool QualityEnabled => ModelFamily != RuntimeVariants.FamilyV5;
+
+    /// <summary>触れない理由の 1 行を出すか。</summary>
+    public bool QualityNoteVisible => !QualityEnabled;
 
     public int NumSteps
     {
@@ -571,7 +597,7 @@ public sealed class TryViewModel : ObservableObject
         }
 
         SmartAppControlBlocked?.Invoke(this, raw ?? string.Empty);
-        return SmartAppControlNotice.Message();
+        return SmartAppControlNotice.Message(_settings.Variant);
     }
 
     /// <summary>

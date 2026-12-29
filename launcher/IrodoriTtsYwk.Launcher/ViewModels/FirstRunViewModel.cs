@@ -31,7 +31,7 @@ public enum FirstRunStep
     /// <summary>展開（wheel＝zip・sdist＝tar・<c>._pth</c>）。</summary>
     Install,
 
-    /// <summary>モデル（<c>ywk_fetch_models.py</c> の進捗 JSON 行）。</summary>
+    /// <summary>モデル（v4＝<c>ywk_fetch_models.py</c> の進捗 JSON 行・v5＝<c>CpuFastModelFetcher</c>）。</summary>
     Models,
 
     /// <summary>
@@ -59,7 +59,8 @@ public enum FirstRunStep
 /// </summary>
 /// <param name="Line">詳細（畳みの中）に出す 1 行。</param>
 /// <param name="Fraction">その段の進み（0〜1）。分母が判らない通は null。</param>
-public sealed record ModelFetchProgress(string Line, double? Fraction = null);
+/// <param name="Eta">残りの見積り（判る取得系だけ＝v5 の 1 檔）。判らなければ null。</param>
+public sealed record ModelFetchProgress(string Line, double? Fraction = null, TimeSpan? Eta = null);
 
 /// <summary>
 /// 初回取得ウィザード（設計書 §6・受け入れ条件 D-5＝利用者操作 ≤ 6）。
@@ -181,7 +182,7 @@ public sealed class FirstRunViewModel : ObservableObject
 
         var ledgerNames = ReleaseFlavors.LedgerNames(paths.LedgerDir);
         Flavor = ReleaseFlavors.Detect(ledgerNames);
-        VariantChoices = AppServices.RuntimeChoices(paths.LedgerDir);
+        VariantChoices = AppServices.RuntimeChoices(paths);
         _variant = VariantChoices.Contains(settings.Variant, StringComparer.Ordinal)
             ? settings.Variant
             : VariantChoices[0];
@@ -328,6 +329,13 @@ public sealed class FirstRunViewModel : ObservableObject
             }
         }
 
+        // 検分が版を読めず、板が名乗っている回は、その版を以後の判断ぜんぶに使う＝板の動かし方を断った版と、
+        // 下の勧め・錠が見る版を食い違わせない。
+        if (_defaultGpu is not null)
+        {
+            _probe = WithBoardDriver(_probe, _defaultGpu);
+        }
+
         var belowMinimum = VariantRecommendation.IsBelowMinimum(_variant, _probe.DriverVersion);
         if (!_variantChosen || belowMinimum)
         {
@@ -386,7 +394,8 @@ public sealed class FirstRunViewModel : ObservableObject
 
     /// <summary>
     /// その板を動かす動かし方（<b>純関数</b>）。板が無い・一覧に合う物が無い回は null（＝今までの勧めへ）。
-    /// NVIDIA の板＝ドライバの版で cu130／cu126 を選ぶ。AMD の板＝Radeon 用。
+    /// NVIDIA の板＝ドライバの版で cu130／cu126 を選ぶ（<b>どちらの下限にも届かない回は null</b>＝動かない物を
+    /// 選んでおかず、一覧ぜんぶからの勧めに任せる）。AMD の板＝Radeon 用。
     /// </summary>
     public static string? VariantForGpu(
         Services.Control.GpuEntry? gpu, IReadOnlyList<string> choices, DriverProbe probe)
@@ -418,12 +427,18 @@ public sealed class FirstRunViewModel : ObservableObject
             return null;
         }
 
-        // ドライバの版が読めていない回は、板が名乗る版（NVIDIA の道具が読んだ物）を足す。
-        var withDriver = string.IsNullOrWhiteSpace(probe.DriverVersion) && !string.IsNullOrWhiteSpace(gpu.DriverVersion)
+        var withDriver = WithBoardDriver(probe, gpu);
+        var chosen = VariantRecommendation.Recommend(cuda, withDriver);
+        return VariantRecommendation.IsBelowMinimum(chosen, withDriver.DriverVersion) ? null : chosen;
+    }
+
+    /// <summary>ドライバの版が読めていない回は、NVIDIA の板が名乗る版（NVIDIA の道具が読んだ物）を足す。</summary>
+    private static DriverProbe WithBoardDriver(DriverProbe probe, Services.Control.GpuEntry gpu) =>
+        gpu.Vendor == "nvidia"
+        && string.IsNullOrWhiteSpace(probe.DriverVersion)
+        && !string.IsNullOrWhiteSpace(gpu.DriverVersion)
             ? probe with { DriverVersion = gpu.DriverVersion }
             : probe;
-        return VariantRecommendation.Recommend(cuda, withDriver);
-    }
 
     /// <summary>
     /// 決まりで選ばれた板が、いま選んである動かし方の板か（＝その板を設定に覚えてよいか）。
@@ -777,12 +792,18 @@ public sealed class FirstRunViewModel : ObservableObject
     /// 技術語（bf16・製品名）は詳細の中なので出してよい（`v2-spec.md` §6-2）。
     /// </para>
     /// </summary>
-    public string VariantNote => RuntimeVariants.IsCpu(_variant)
+    public string VariantNote => RuntimeVariants.IsCpuFast(_variant)
+        ? CpuFastNote
+        : RuntimeVariants.IsCpu(_variant)
         ? "CPU は GPU の数百分の一の速さです。配信用途では勧めません（試すためだけの選択肢です）。"
         : RuntimeVariants.IsRocm(_variant)
             ? "Radeon（ROCm）で動かします。精度は bf16 に固定されます"
               + "（Ryzen AI MAX+ 395 ／ Radeon 8060S で確認済み。ほかの Radeon では試していません）。"
             : "NVIDIA の GPU で動きます。ドライバの版が下限に届いているか下の行を確かめてください。";
+
+    /// <summary>CPU（高速）の注記（<see cref="VariantNote"/>）。</summary>
+    public const string CpuFastNote =
+        "GPU を使わずに、CPU だけで読み上げます。GPU の無いパソコンや、GPU でうまく動かないときに向いています。";
 
     /// <summary>
     /// <b>アプリが決めた動かし方を告げる 1 行</b>（決裁 130 Q1・`v2-copy.md` §2 段 2・<b>純関数</b>）。
@@ -852,6 +873,15 @@ public sealed class FirstRunViewModel : ObservableObject
 
         return chosen switch
         {
+            // CPU（高速）＝遅いとも配信に使えないとも言わない。GPU が在るのに自分で選んだ人も来るので、
+            // 「見つかりませんでした」は**見た上で 0 台だった回だけ**言う。
+            RuntimeVariants.CpuFast =>
+                VariantRecommendation.IsBelowMinimum(RuntimeVariants.Cu126, driver)
+                    ? DriverTooOldHead(name, driver) + CpuFastDecisionTail + DriverTooOldTail
+                    : probe is { Probed: true, GpuCount: 0, FailureReason: null } && string.IsNullOrWhiteSpace(driver)
+                        ? NoGpuDecisionHead + CpuFastDecisionTail
+                        : CpuFastDecisionTail,
+
             // ⑴ **版が読めていて下限未満**の cpu＝GPU は在る（A4）＝数字ごと名乗る。
             RuntimeVariants.Cpu =>
                 VariantRecommendation.IsBelowMinimum(RuntimeVariants.Cu126, driver)
@@ -974,9 +1004,15 @@ public sealed class FirstRunViewModel : ObservableObject
         + "いま入れてあるのは RTX（CUDA）版です。"
         + "公式ページから Radeon（ROCm）版をダウンロードして入れ直してください。";
 
+    /// <summary>GPU が見つからなかった機体の 1 行の頭。</summary>
+    private const string NoGpuDecisionHead = "このパソコンには対応する GPU が見つかりませんでした。";
+
+    /// <summary>CPU（高速）で動かすことを告げる 1 文（頭に事情が付く回と、付かない回が在る）。</summary>
+    public const string CpuFastDecisionTail = "CPU（高速）で動かします。GPU は使いません。";
+
     /// <summary>GPU が見つからなかった機体の 1 行（憲章 §7・`v2-copy.md` §2 段 2）。</summary>
     public const string NoGpuDecisionLine =
-        "このパソコンには対応する GPU が見つかりませんでした。"
+        NoGpuDecisionHead
         + "とても遅い方法（CPU）で試すこともできますが、配信には使えません。";
 
     /// <summary>
@@ -985,11 +1021,17 @@ public sealed class FirstRunViewModel : ObservableObject
     /// ⑵ の綴りは帯の E-02 と同じ形（`v2-copy.md` §3-2）にする。
     /// </summary>
     private static string DriverTooOldDecisionLine(string? name, string? driverVersion) =>
+        DriverTooOldHead(name, driverVersion)
+        + "とても遅い方法（CPU）で試すこともできますが、配信には使えません。"
+        + DriverTooOldTail;
+
+    private const string DriverTooOldTail =
+        "グラフィックスドライバを新しくしてから、はじめの準備をやり直すこともできます。";
+
+    private static string DriverTooOldHead(string? name, string? driverVersion) =>
         "このパソコンの GPU" + name + "は、いまのグラフィックスドライバでは使えません"
         + "（いまの版 " + (driverVersion?.Trim() ?? UiText.Missing)
-        + "・必要なのは " + DriverRequirement.Minimum(RuntimeVariants.Cu126) + " 以上です）。"
-        + "とても遅い方法（CPU）で試すこともできますが、配信には使えません。"
-        + "グラフィックスドライバを新しくしてから、はじめの準備をやり直すこともできます。";
+        + "・必要なのは " + DriverRequirement.Minimum(RuntimeVariants.Cu126) + " 以上です）。";
 
     /// <summary>
     /// <b>グラフィックスを確かめられなかった</b>回の 1 行（<see cref="VariantRecommendation.Recommend"/>
@@ -1011,12 +1053,37 @@ public sealed class FirstRunViewModel : ObservableObject
     public bool VariantFromSettings => _variantFromSettings;
 
     /// <summary>
-    /// これから落とす量と時間の 1 行（`v2-copy.md` §2 段 2）。
+    /// はじめの準備で落とす量の合計（動かし方ごと・<b>純関数</b>）。
     /// <b>丸めた散文の定数</b>である（`v2-spec.md` §1-3＝実数は詳細の中に <c>GiB</c> のまま残す）。
-    /// 数は憲章 §4 の「数字の 1 枚表」だけを引く。
+    /// 綴りは「全文を見る」で開く一覧（`licenses/first-run-notices.md` §D の表）と同じにし、
+    /// 取得の一覧（`ledger/*.json`）の合計との一致は試験（<c>FirstRunSizeTests</c>）が見張る。
     /// </summary>
-    public const string PlanLine =
-        "これから約 5.3 GB をダウンロードします。10 分ほどかかります（回線の速さによります）。";
+    public static string DownloadSizeFor(string? variant)
+    {
+        if (RuntimeVariants.IsCpuFast(variant))
+        {
+            return "約 1.8 GB";
+        }
+
+        if (RuntimeVariants.IsRocm(variant))
+        {
+            // GPU の世代で変わる（ほかは 1 つに決まる）。
+            return "約 4.8〜5.3 GB";
+        }
+
+        return variant?.Trim() switch
+        {
+            RuntimeVariants.Cpu => "約 3.8 GB",
+            RuntimeVariants.Cu126 => "約 6.3 GB",
+            _ => "約 5.6 GB",
+        };
+    }
+
+    /// <summary>これから落とす量と時間の 1 行（`v2-copy.md` §2 段 2・<b>純関数</b>）。</summary>
+    public static string PlanLineFor(string? variant) =>
+        "これから" + DownloadSizeFor(variant) + " をダウンロードします。"
+        + (RuntimeVariants.IsCpuFast(variant) ? "数分" : "10 分ほど")
+        + "かかります（回線の速さによります）。";
 
     /// <summary>
     /// <b>なぜ落とすのか</b>の 1 行（`v2-copy.md` §2 段 1 の 3 行目と<b>同じ 1 文</b>）。
@@ -1029,16 +1096,37 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </summary>
     public const string WhyLine = "ほかの方が作った物を勝手に配って回らない方針だからです。";
 
+    /// <summary>
+    /// お知らせの要約の前半（動かし方で変わるのは、間に入る量と時間だけ）。
+    /// <b>「入っていない」と言い切らない</b>＝読み上げのプログラムの写しと <c>irodori-cpu.exe</c> は
+    /// アプリに入っている（`licenses/first-run-notices.md` の冒頭）。
+    /// </summary>
+    private const string NoticesSummaryHead =
+        "このアプリは、ほかの方が作ったプログラムと音声モデルを使って動きます。\n"
+        + "その大部分はこのアプリには入っていないので、これからこのパソコンへダウンロードします";
+
+    private const string NoticesSummaryTail =
+        "\nほかの方が作った物を勝手に配って回らない方針だからです。\n"
+        + "それぞれに作者と利用条件があり、その全文はダウンロードのあと、このパソコンにも残ります。";
+
+    /// <summary>CPU（高速）の回だけ足す 1 文＝計算に使うプログラムは、はじめからアプリに入っている。</summary>
+    private const string NoticesSummaryCpuFastTail =
+        "\n計算に使う irodori-cpu は、公開されている元のプログラムに手を入れた物を、"
+        + "許諾文を添えてこのアプリに入れてあります。";
+
     /// <summary>途中でやめられることを告げる 1 行（`v2-copy.md` §2 段 2）。</summary>
     public const string ResumeLine = "途中でやめられます。次に開いたときは、続きから始めます。";
 
-    /// <summary>お知らせの段の要約（`v2-copy.md` §2 段 1＝全文は〔全文を見る〕で開く）。</summary>
-    public const string NoticesSummary =
-        "このアプリは、ほかの方が作ったプログラムと音声モデルを使って動きます。\n"
-        + "それらはこのアプリには入っていないので、これからこのパソコンへダウンロードします"
-        + "（約 5.3 GB・10 分ほど）。\n"
-        + "ほかの方が作った物を勝手に配って回らない方針だからです。\n"
-        + "それぞれに作者と利用条件があり、その全文はダウンロードのあと、このパソコンにも残ります。";
+    /// <summary>
+    /// お知らせの段の要約（`v2-copy.md` §2 段 1＝全文は〔全文を見る〕で開く・<b>純関数</b>）。
+    /// この段でも、勧めが決まれば量は判っている。
+    /// </summary>
+    public static string NoticesSummaryFor(string? variant)
+    {
+        var fast = RuntimeVariants.IsCpuFast(variant);
+        return NoticesSummaryHead + "（" + DownloadSizeFor(variant) + "・" + (fast ? "数分" : "10 分ほど") + "）。"
+            + NoticesSummaryTail + (fast ? NoticesSummaryCpuFastTail : string.Empty);
+    }
 
     /// <summary>準備中に常設で出す 1 行（`v2-copy.md` §2 段 3）。</summary>
     public const string WaitLine =
@@ -1056,11 +1144,11 @@ public sealed class FirstRunViewModel : ObservableObject
 
     // ---- 画面が束縛する口（XAML から定数を直に引かない＝綴りが 2 つに割れない）----
 
-    /// <summary>お知らせの要約（<see cref="NoticesSummary"/>）。</summary>
-    public string NoticesSummaryText => NoticesSummary;
+    /// <summary>お知らせの要約（<see cref="NoticesSummaryFor"/>）。</summary>
+    public string NoticesSummaryText => NoticesSummaryFor(_variant);
 
-    /// <summary>これから落とす量と時間の 1 行（<see cref="PlanLine"/>）。</summary>
-    public string PlanText => PlanLine;
+    /// <summary>これから落とす量と時間の 1 行（<see cref="PlanLineFor"/>）。</summary>
+    public string PlanText => PlanLineFor(_variant);
 
     /// <summary>なぜ落とすのかの 1 行（<see cref="WhyLine"/>）。</summary>
     public string WhyText => WhyLine;
@@ -1160,6 +1248,15 @@ public sealed class FirstRunViewModel : ObservableObject
     public const string FreeSpaceLine =
         "ディスクの空きが足りません。準備には空き 約 12 GB が要ります。"
         + "要らないファイルを消してから〔もう一度〕を押してください。";
+
+    /// <summary>同・CPU（高速）＝落とす分 1.79 GB と展開した一式 0.08 GB で、いちばん多いときが 1.87 GB。</summary>
+    public const string FreeSpaceLineCpuFast =
+        "ディスクの空きが足りません。準備には空き 約 2 GB が要ります。"
+        + "要らないファイルを消してから〔もう一度〕を押してください。";
+
+    /// <summary>空きが足りない回の 1 行を選ぶ（<b>純関数</b>）。</summary>
+    public static string FreeSpaceLineFor(string? variant) =>
+        RuntimeVariants.IsCpuFast(variant) ? FreeSpaceLineCpuFast : FreeSpaceLine;
 
     /// <summary>W4＝ダウンロードできなかった（`v2-spec.md` §3 W4・E-10 の ⑶ を 1 文で添える）。</summary>
     public const string DownloadFailedLine = "ダウンロードできませんでした。";
@@ -1482,7 +1579,7 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </summary>
     private void ApplyProgress()
     {
-        ProgressFraction = FirstRunProgress.Overall(Step, _stepFraction);
+        ProgressFraction = FirstRunProgress.Overall(Step, _stepFraction, _variant);
         ProgressText = FirstRunProgress.Line(ProgressFraction, _eta);
     }
 
@@ -1490,7 +1587,7 @@ public sealed class FirstRunViewModel : ObservableObject
     /// 「いま何をしているか」の 1 行を組む（<b>純関数</b>・`v2-copy.md` §2 段 3＝<b>5 文のどれか 1 つ</b>）。
     /// <para>
     /// <b>数を添えない</b>（是正・検分＝`v2-spec.md` §1-3）＝利用者向けの面に出す数は
-    /// ⑴ 割合（<c>42 %</c>）⑵ 丸めた残り（<c>あと 6 分ほど</c>）⑶ 散文の総量（<c>約 5.3 GB</c>）の
+    /// ⑴ 割合（<c>42 %</c>）⑵ 丸めた残り（<c>あと 6 分ほど</c>）⑶ 散文の総量（<see cref="DownloadSizeFor"/>）の
     /// 3 つだけで、<b>この 3 つ以外の数を利用者向けの面に書かない</b>。実測の内訳は
     /// <see cref="ProgressDetailText"/>／<see cref="SizeText"/>（＝詳細の中）に <c>GiB</c> のまま残る。
     /// </para>
@@ -1918,6 +2015,8 @@ public sealed class FirstRunViewModel : ObservableObject
     {
         RaisePropertyChanged(nameof(VariantDisplayName));
         RaisePropertyChanged(nameof(VariantNote));
+        RaisePropertyChanged(nameof(PlanText));
+        RaisePropertyChanged(nameof(NoticesSummaryText));
         RaisePropertyChanged(nameof(VariantFromSettings));
         RaisePropertyChanged(nameof(DecisionLine));
         RaisePropertyChanged(nameof(FirstGpuVisible));
@@ -1935,7 +2034,7 @@ public sealed class FirstRunViewModel : ObservableObject
         // 検分の 1 行は**結果ごとに言い分ける**（是正・検分）＝見た上で 0 台なら「CPU を選んでいる」、
         // 列挙が落ちた回は「読めなかった」＋**列挙が返した理由**（捨てない）。
         var verdict = _driverCheck.Check(_variant, _probe.DriverVersion);
-        DriverText = VariantRecommendation.ProbeNote(_probe) is string note
+        DriverText = VariantRecommendation.ProbeNote(_probe, _variant) is string note
             ? verdict.Message + " " + note
             : verdict.Message;
 
@@ -2091,7 +2190,7 @@ public sealed class FirstRunViewModel : ObservableObject
                 embed,
                 runtime,
                 ReadLedgerFile<VcRedistLedger>(paths.LedgerPath(LedgerFileNames.VcRedist)),
-                ReadLedgerFile<ModelsLedger>(paths.LedgerPath(LedgerFileNames.Models)),
+                ReadLedgerFile<ModelsLedger>(paths.LedgerPath(LedgerFileNames.ModelsFor(variant))),
                 new FetchPlanOptions(SkipVcRedist: skipVcRedist));
         }
         catch (LedgerException ex)
@@ -2261,7 +2360,7 @@ public sealed class FirstRunViewModel : ObservableObject
             if (FreeSpaceShortfall(plan.EstimatedPeakDiskBytes, free) is string shortfall)
             {
                 // W3＝E-09 の 3 部品（`v2-copy.md` §3-2）。**実数（GiB）はログと詳細の中だけ**。
-                Fail(FreeSpaceLine, shortfall + "空けてから「もう一度」を押してください。");
+                Fail(FreeSpaceLineFor(_variant), shortfall + "空けてから「もう一度」を押してください。");
                 return false;
             }
 
@@ -2308,6 +2407,13 @@ public sealed class FirstRunViewModel : ObservableObject
     private async Task<bool> RunVcRedistAsync(
         IProgress<DownloadProgress> progress, CancellationToken cancellationToken)
     {
+        // CPU（高速）は Microsoft の部品を使わない＝Windows の許可の窓を出さない。
+        // **_skipVcRedist は立てない**＝同じ画面で GPU の動かし方へ選び直した回は、そこで判定する。
+        if (!RuntimeVariants.NeedsVcRedist(_variant))
+        {
+            return true;
+        }
+
         if (VcRedistRunner is null)
         {
             // 台帳が無い配布（Radeon 版の一部）なら黙って飛ばしてよいが、
@@ -2519,7 +2625,8 @@ public sealed class FirstRunViewModel : ObservableObject
     }
 
     /// <summary>
-    /// モデルの取得（<c>server/ywk_fetch_models.py</c> を変種の python で走らせる＝設計書 §6）。
+    /// モデルの取得（v4＝<c>server/ywk_fetch_models.py</c> を変種の python で走らせる＝設計書 §6・
+    /// v5＝<c>CpuFastModelFetcher</c> が 1 檔だけ取る）。どちらを使うかは差す側が決める。
     /// 差し替えの口を開けてあるのは、子プロセスの扱いが取得席の管掌だからである。
     /// </summary>
     public Func<IProgress<ModelFetchProgress>, CancellationToken, Task<bool>>? ModelFetcher { get; set; }
@@ -2599,7 +2706,7 @@ public sealed class FirstRunViewModel : ObservableObject
         if (progress.Fraction is { } fraction)
         {
             _stepFraction = Math.Clamp(fraction, 0, 1);
-            _eta = null;
+            _eta = progress.Eta;
             ApplyProgress();
         }
     }
@@ -2630,10 +2737,18 @@ public sealed class FirstRunViewModel : ObservableObject
     /// そこで<b><c>blobs</c> を数えず、<c>snapshots</c> の繋ぎは辿る</b>＝どちらの形でも
     /// 「本体が実際に開く檔」をちょうど 1 度ずつ読む。
     /// </para>
+    /// <para>
+    /// <b>読むのは、いまの動かし方のモデルだけ</b>（v4＝<c>models\hub</c>・v5＝<c>models\v5</c>）＝
+    /// 動かし方を行き来した機体で、使わない方の数 GB まで読ませない。
+    /// </para>
     public IReadOnlyList<Services.Ledger.NewFileScanRoot> WarmupRoots() =>
     [
         new(_paths.ResolveRuntimeDir(_variant) ?? Path.Combine(_paths.RuntimeRoot, _variant)),
-        new(_paths.HfHomeDir, FollowLinks: true, SkipDirectory: "blobs"),
+        RuntimeVariants.IsCpuFast(_variant)
+            ? new(Path.GetDirectoryName(_paths.CpuFastModelPath)!)
+            : new(
+                Path.Combine(_paths.HfHomeDir, Services.Models.AcquisitionCheck.HubSubdirectory),
+                FollowLinks: true, SkipDirectory: "blobs"),
     ];
 
     /// <summary>確認し終えたことを残す 1 行（<b>純関数</b>＝件数と秒だけ・記録用）。</summary>

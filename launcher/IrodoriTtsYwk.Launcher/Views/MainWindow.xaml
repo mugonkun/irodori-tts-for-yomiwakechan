@@ -125,7 +125,7 @@
               Visibility="{Binding Status.CanSleep, Converter={StaticResource BoolToVis}}">
           <Button Padding="12,3"
                   AutomationProperties.AutomationId="MainSleepButton"
-                  Content="{x:Static vm:UiStrings.SleepButton}"
+                  Content="{Binding Status.SleepButtonText, Mode=OneWay}"
                   Click="OnSleepClick">
             <Button.Style>
               <Style TargetType="Button">
@@ -219,8 +219,10 @@
           リソース モニターの棒と同じ読み方＝左から このアプリ（濃）／ほかのプログラム（淡）／空き（灰）。
           3 列の星幅が割合そのもの（StatusViewModel.GpuMeter＝OS の計数・裁定 110＝
           RTX（CUDA）でも Radeon（ROCm）でも同じ道）。数が読めない回は棒が空で文は「—」。
+          CPU で動かす回は、ずっと空のままになるので出さない。
         -->
         <Grid Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="7" Margin="0,10,0,0" Height="28"
+              Visibility="{Binding Status.GpuMeterVisible, Converter={StaticResource BoolToVis}}"
               AutomationProperties.AutomationId="MainGpuMeter">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />

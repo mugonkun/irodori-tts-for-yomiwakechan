@@ -329,17 +329,26 @@ public sealed class ControlStateTracker
     /// 2 度目が出所を <c>launcher_ui</c> に書き換えていた（実機で見つけた・2026-12-24）。
     /// </para>
     /// </summary>
-    public void NoteGpu(string? gpuId)
+    /// <param name="gpuId">板の id（判らなければ null）。</param>
+    /// <param name="runsOnCpu">
+    /// CPU で動かす起動か。null の意味が 2 つ在るので分ける＝GPU で動かすのに板が判らない回は前の覚えを残し、
+    /// <b>CPU で動かす回は消す</b>（GPU から CPU へ替えた後も「前の GPU を使っている」と答え続けないため）。
+    /// </param>
+    public void NoteGpu(string? gpuId, bool runsOnCpu = false)
     {
-        NoteGpuCore(gpuId);
+        NoteGpuCore(gpuId, runsOnCpu);
         Notify();
     }
 
-    private void NoteGpuCore(string? gpuId)
+    private void NoteGpuCore(string? gpuId, bool runsOnCpu)
     {
         lock (_gate)
         {
-            if (gpuId is not null)
+            if (runsOnCpu)
+            {
+                _current = null;
+            }
+            else if (gpuId is not null)
             {
                 _current = gpuId;
             }

@@ -29,17 +29,28 @@
 | `silentcipher/LICENSE` | 透かしの**コード** `sony/silentcipher`（上流の pin は fork `SesameAILabs/silentcipher@d46d7d0893a583d8968ab3a6626e2289faec9152`） | **MIT**（`Copyright (c) 2024 Sony Research Inc.`） | **原文** | `https://raw.githubusercontent.com/sony/silentcipher/master/LICENSE` | **2026-09-04**（UTC 13:57） | `157b6af8c1bc4eac646abdf17473934a85e8815ade3a346cd83a58a171586a73` / 1,075 B。**pin commit の LICENSE と sha256 一致**（`research/lab/notes/16-verify-license.md` (f) の実測値と一致） |
 | `dacvae/LICENSE` | コーデックの由来 `facebookresearch/dacvae` | **Apache-2.0** | **原文** | `https://raw.githubusercontent.com/facebookresearch/dacvae/main/LICENSE` | **2026-09-04**（UTC 13:57） | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` / 11,358 B。**5 リビジョン全部で sha256 一致**（`research/lab/notes/16` (a)）。**§4 も読むこと** |
 | `irodori-tts-for-yomiwakechan/LICENSE` | **本リポジトリの自作分** | **MIT**（`Copyright (c) 2026 mugonkun`） | **自作** | — | 2026-09-04 | — |
-| `first-run-notices.md` | 初回取得で利用者の機体に入る第三者物の通知 | — | 自作（逐語は `research/lab/notes/22` から） | — | 2026-09-04 | **配布物に入れる**（初回取得 UI が取得前に表示＝`decisions.md` 46） |
+| `first-run-notices.md` | 初回取得で利用者の機体に入る第三者物の通知 | — | 自作（逐語は `research/lab/notes/22` から） | — | 2026-09-04（**2026-12-29 に改訂**＝CPU（高速）と `irodori-cpu.exe`・ほかの Radeon の世代を足し、透かしの重みを外し、量を直した） | **配布物に入れる**（初回取得 UI が取得前に表示＝`decisions.md` 46） |
 | `dotnet/README.md` | ランチャの exe に焼かれる第三者物（v2.0.12 からは exe の隣のネイティブ 5 檔も）の記帳（**裁定 51 の例外**） | — | 自作 | — | 2026-09-05 | — |
 | `dotnet/dotnet-runtime-LICENSE.txt` | .NET ランタイム 10.0.11（`Microsoft.NETCore.App.Runtime.win-x64`・SelfContained publish で 1 exe に焼かれる＝v2.0.12 からは WPF のネイティブ 5 檔だけ exe の隣） | **MIT**（`Copyright (c) .NET Foundation and Contributors`） | **原文** | NuGet の runtime pack（`microsoft.netcore.app.runtime.win-x64/10.0.11/LICENSE.TXT`） | 2026-09-05 | `d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b` / 1,139 B |
 | `dotnet/windowsdesktop-runtime-LICENSE.txt` | WPF／WinForms ランタイム 10.0.11（`Microsoft.WindowsDesktop.App.Runtime.win-x64`・同上） | **MIT**（同上） | **原文** | NuGet の runtime pack（`microsoft.windowsdesktop.app.runtime.win-x64/10.0.11/LICENSE`） | 2026-09-05 | `a89886665765362eb77e0f8e26602c924520041d1711b2eedc136434fe4d01ab` / 1,137 B |
 | `dotnet/dotnet-runtime-THIRD-PARTY-NOTICES.txt` | .NET ランタイムが同梱する第三者物の通知 | 各記載 | **原文** | NuGet の runtime pack（同 10.0.11 の `THIRD-PARTY-NOTICES.TXT`） | 2026-09-05 | `6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21` / 78,041 B |
+| `irodori-cpu/LICENSE` | 同梱する実行ファイル `irodori-cpu.exe` の元＝`nyosegawa/irodori-cpu` v0.2.1（`471bd7b`）。元のソースに NOTICE は無い | **Apache-2.0**（`Copyright 2026 Sakasegawa`） | **原文** | 元のソースの `LICENSE`（`https://github.com/nyosegawa/irodori-cpu`） | 2026-12-29 | `36dbd4235ba07efde1f88e70f553403b04a0d964892d21afbcdb28f41bcd3bd8` / 11,341 B |
+| `irodori-cpu/CHANGES.md` | 上の実行ファイルのために**元のソースから変更した所**の一覧（Apache-2.0 §4 (b) の表示） | — | 自作 | — | 2026-12-29 | —（直しを足すたびに変わる。変更の全文＝`patches/irodori-cpu/`） |
+| `llvm-mingw/LICENSE.TXT` | `irodori-cpu.exe` の中に入る LLVM の実行時の部品（libc++・libunwind・compiler-rt） | **Apache-2.0 WITH LLVM-exception** ほか（原文のとおり） | **原文** | llvm-mingw 20261215（ucrt・x86_64）の `LICENSE.TXT` | 2026-12-29 | `8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee` / 15,141 B |
+| `llvm-mingw/COPYING.MinGW-w64-runtime.txt` | 同じく mingw-w64 の実行時の部品 | 原文のとおり（複数の許諾文の集まり） | **原文** | 同・`x86_64-w64-mingw32/share/mingw32/` | 2026-12-29 | `1db8da07b436c68833c0673ffee3d9fcb2526047f3820b81661865dfedc79a1f` / 12,155 B |
+| `llvm-mingw/COPYING.winpthreads.txt` | 同じ道具の winpthreads（いまの exe には**つながれていない**。道具の許諾文をそろえて置く） | **MIT** ほか（原文のとおり） | **原文** | 同上 | 2026-12-29 | `63263614cdd29f2f93cba85e992f041b31f9fc7b4033692f31269489a8a1b177` / 2,883 B |
+| `irodori-tts-v5-small-pdd/LICENSE` | 動かし方「CPU（高速）」の声のデータ（`dena-ai/Irodori-TTS-v5-Small-PDD-4step`） | **MIT**（`Copyright (c) 2026 Aratako`） | **原文** | HF の同リポの `LICENSE`（revision と URL は隣の `LICENSE.md`） | 2026-12-29 | `dfd47cc99fd79cced8e0cab04ed81f70b3d4f2f475a75746b341671bd3991c00` / 1,064 B |
+| `irodori-tts-v5-small-pdd/LICENSE.distilled-decoder.txt` | 同じ檔に入っている蒸留した復号器（`dena-ai/Semantic-DACVAE-Japanese-32dim-Distilled-Decoder`） | **MIT** ＋ 由来の旨の一文 ＋ **Apache-2.0** 全文 | **原文** | HF の同リポの `LICENSE`（同上） | 2026-12-29 | `33e2d2f3688dda4065c6fc025713b854d228d9ca0d3d6030a60d426d48458b39` / 12,728 B |
+| `irodori-tts-v5-small-pdd/LICENSE.md` | 同じ声のデータの公開元 5 つの記録（カードの逐語・**Ethical Restrictions 4 条**・`Prohibited uses`） | **MIT（宣言）** ほか | 自作（引用は原文） | 各 HF モデルカード（URL・revision は本文） | 2026-12-29 | `cbd1c823570459dc8e473b8f6f0aea42f4a3eb200c6d464c435bb028cf6bce22` / 11,430 B |
 
-**檔は 13 件**（この `README.md` を含む）。`build/check-licenses.ps1` はこの表の行と実檔を突合する。
+**檔は 21 件**（この `README.md` を含む）。`build/check-licenses.ps1` はこの表の行と実檔を突合する。
 `dotnet/` の 4 件は**便 D（ランチャ）が足した**＝裁定 51 で SelfContained publish（1 exe）が確定し、
 .NET ランタイム（MIT）が成果物に焼かれるようになったため。**版が上がったらこの 4 行も更新する**
 （`licenses/dotnet/README.md` §1 に版の読み方を書いた）。NAudio 2.2.1 の許諾全文が未取得である旨は
 同 §3 に欠落として記帳してある。
+`irodori-cpu/` の 2 件と `llvm-mingw/` の 3 件は、**セットアップに同梱する** `irodori-cpu.exe`（自分たちで組んだ物・
+`docs/design/cpu-fast.md` §1 の 7・§8）の分。`irodori-tts-v5-small-pdd/` の 3 件は、はじめの準備で取る v5 の
+声のデータの分（同梱しない）。**元の版・道具・`patches/irodori-cpu/` を変えたら、この行と `CHANGES.md` も見直す**。
 
 ---
 
@@ -70,6 +81,8 @@
 
 ## 3. Ethical Restrictions（重みの利用条件）の所在
 
+- v5（「CPU（高速）」）の分＝`irodori-tts-v5-small-pdd/LICENSE.md` §2（v4.1 の 4 条と逐語同一）と、
+  DeNA のカードの `Prohibited uses`（同 §3・§4）。下は v4.1 の分である。
 - 原文（逐語 4 条）＝`irodori-tts-v4.1-small/LICENSE.md` §3、および `README.md`（リポジトリ直下）§4。
 - 出典＝`Aratako/Irodori-TTS-v4.1-Small` の `README.md`:69-82。
   `Aratako/Irodori-TTS-v4-Small` の `README.md`:183-196 と**当該節が sha256 一致**（`63b5ad44…`）

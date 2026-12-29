@@ -132,7 +132,7 @@ public sealed class FirstRunProgressTests
 
     /// <summary>
     /// <b>利用者向けの面に出す数は 3 つだけ</b>（`v2-spec.md` §1-3・是正・検分）＝
-    /// ⑴ 割合 ⑵ 丸めた残り ⑶ 散文の総量（<c>約 5.3 GB</c>＝憲章 §4 の 1 枚表の定数）。
+    /// ⑴ 割合 ⑵ 丸めた残り ⑶ 散文の総量（<c>約 5.6 GB</c> など＝<see cref="FirstRunViewModel.DownloadSizeFor"/> の定数）。
     /// <b>実測を綴る入口をここに足さない</b>（1 巡目の <c>Gb(long)</c> は削った）＝実数は
     /// <see cref="UiText.Bytes"/>（<c>GiB</c>）のまま、置き場は詳細の中に限る。
     /// </summary>
@@ -148,6 +148,6 @@ public sealed class FirstRunProgressTests
         Assert.Equal(["Line", "Overall", "Remaining"], entries);
 
         // 散文の総量を綴るのは文言の定数 1 箇所だけ（席が数を作らない）。
-        Assert.Contains("約 5.3 GB", FirstRunViewModel.PlanLine, StringComparison.Ordinal);
+        Assert.Contains("約 5.6 GB", FirstRunViewModel.PlanLineFor("cu130"), StringComparison.Ordinal);
     }
 }

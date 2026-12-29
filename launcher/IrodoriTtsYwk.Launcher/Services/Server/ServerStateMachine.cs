@@ -272,6 +272,12 @@ public sealed class ServerStateMachine
     /// <summary>直近の stderr 1 行（<see cref="ServerExitCodes.Describe"/> の材料）。</summary>
     public string? LastStderrLine { get; private set; }
 
+    /// <summary>
+    /// 声が載る前の stderr に出た、スマート アプリ コントロールに止められた 1 行（無ければ null）。
+    /// <b>最終行だけを見ていると、後ろに続く後始末の行に隠れる</b>ので、別に覚えて終了の理由に使う。
+    /// </summary>
+    private string? _blockedAtStartup;
+
     /// <summary>実測した device（<c>ywk_server: device actual=</c>）。</summary>
     public string? DeviceActual { get; private set; }
 
@@ -289,6 +295,7 @@ public sealed class ServerStateMachine
             Banner = null;
             FailureReason = null;
             LastStderrLine = null;
+            _blockedAtStartup = null;
             DeviceActual = null;
             RuntimeLoadedSeen = false;
             OwnListenLineSeen = false;
@@ -310,6 +317,10 @@ public sealed class ServerStateMachine
             if (isStandardError && !string.IsNullOrWhiteSpace(line))
             {
                 LastStderrLine = line;
+                if (_blockedAtStartup is null && !RuntimeLoadedSeen && ViewModels.SmartAppControlNotice.Blocked(line))
+                {
+                    _blockedAtStartup = line;
+                }
             }
 
             if (read.Signal == ServerLogSignal.Banner)
@@ -452,7 +463,8 @@ public sealed class ServerStateMachine
         ServerStateChangedEventArgs? changed;
         lock (_gate)
         {
-            var reason = FailureReason ?? ServerExitCodes.Describe(exitCode, LastStderrLine);
+            var reason = FailureReason ?? ServerExitCodes.Describe(
+                exitCode, exitCode == 0 || RuntimeLoadedSeen ? LastStderrLine : _blockedAtStartup ?? LastStderrLine);
             changed = MoveToUnlocked(ServerState.Failed, reason);
         }
 

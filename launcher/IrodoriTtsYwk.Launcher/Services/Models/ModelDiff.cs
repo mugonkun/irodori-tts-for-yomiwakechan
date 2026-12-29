@@ -56,14 +56,39 @@ public static class ModelDiff
     /// <summary>
     /// 適用済みのモデル台帳の写し（<c>&lt;データ樹&gt;\models\.ledger.json</c>＝<c>HF_HOME</c> の直下）。
     /// <c>hub\</c> の外なので huggingface_hub の作法には一切触れない。
+    /// <b>v5 は <c>models\v5\.ledger.json</c></b>＝系統ごとに別の檔（1 つを使い回すと、動かし方を
+    /// 替えるたびに相手の写しを潰し、「全部新しくなった」と数えてしまう）。
     /// </summary>
     public const string AppliedLedgerFileName = ".ledger.json";
 
     /// <summary>写しの路。</summary>
-    public static string AppliedLedgerPath(AppPaths paths)
+    public static string AppliedLedgerPath(AppPaths paths, string? variant)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        return Path.Combine(paths.HfHomeDir, AppliedLedgerFileName);
+        return RuntimeVariants.IsCpuFast(variant)
+            ? Path.Combine(Path.GetDirectoryName(paths.CpuFastModelPath)!, AppliedLedgerFileName)
+            : Path.Combine(paths.HfHomeDir, AppliedLedgerFileName);
+    }
+
+    /// <summary>
+    /// 写しが名乗る v5 の檔の sha256（写しが無い・読めない・v4 の回は null）。
+    /// </summary>
+    public static string? AppliedSha256(AppPaths paths, string? variant)
+    {
+        if (!RuntimeVariants.IsCpuFast(variant)
+            || ReadLedger(AppliedLedgerPath(paths, variant)) is not { } applied)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Trim(CpuFastModelFetcher.FileIn(applied).File.Sha256);
+        }
+        catch (LedgerException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -136,11 +161,13 @@ public static class ModelDiff
     /// いまの配布樹の台帳と、この機体に適用済みの写しを突き合わせる（薄い殻）。
     /// 写しが無い・台帳が読めない回は <see cref="ModelDiffPlan.Empty"/>＝<b>黙る</b>。
     /// </summary>
-    public static ModelDiffPlan PlanAgainstApplied(AppPaths paths)
+    public static ModelDiffPlan PlanAgainstApplied(AppPaths paths, string? variant)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        var fresh = ReadLedger(paths.LedgerPath(LedgerFileNames.Models));
-        return fresh is null ? ModelDiffPlan.Empty : Plan(ReadLedger(AppliedLedgerPath(paths)), fresh);
+        var fresh = ReadLedger(paths.LedgerPath(LedgerFileNames.ModelsFor(variant)));
+        return fresh is null
+            ? ModelDiffPlan.Empty
+            : Plan(ReadLedger(AppliedLedgerPath(paths, variant)), fresh);
     }
 
     /// <summary>
@@ -151,25 +178,35 @@ public static class ModelDiff
     /// 写しが新しくなり、その次の版でまた差分が数えられる。
     /// </para>
     /// </summary>
+    /// <param name="paths">場所。</param>
+    /// <param name="variant">いまの動かし方＝<b>その系統の</b>台帳と写しだけを見る。</param>
     /// <returns>置き直したか。</returns>
     public static bool RecordAppliedIfReady(AppPaths paths, string? variant)
     {
         ArgumentNullException.ThrowIfNull(paths);
 
+        // まだ揃っていない＝写しは前の版のまま（差分の元を消さない）
+        return AcquisitionCheck.MissingModelFiles(paths, variant).Count == 0 && RecordApplied(paths, variant);
+    }
+
+    /// <summary>
+    /// 揃っているかを見ずに置き直す＝<b>検証つきで取り終えた直後</b>だけが呼ぶ
+    /// （v5 は、古い写しが残っている間「足りない」と読まれるので、取った側が置き直す）。
+    /// </summary>
+    /// <returns>置き直したか。</returns>
+    public static bool RecordApplied(AppPaths paths, string? variant)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+
         try
         {
-            var source = paths.LedgerPath(LedgerFileNames.Models);
-            if (!File.Exists(source) || !Directory.Exists(paths.HfHomeDir))
+            var source = paths.LedgerPath(LedgerFileNames.ModelsFor(variant));
+            var destination = AppliedLedgerPath(paths, variant);
+            if (!File.Exists(source) || !Directory.Exists(Path.GetDirectoryName(destination)))
             {
                 return false;
             }
 
-            if (AcquisitionCheck.MissingModelFiles(paths).Count > 0)
-            {
-                return false; // まだ揃っていない＝写しは前の版のまま（差分の元を消さない）
-            }
-
-            var destination = AppliedLedgerPath(paths);
             if (File.Exists(destination)
                 && string.Equals(
                     RuntimeStamp.Sha256OfFile(source),
@@ -190,9 +227,6 @@ public static class ModelDiff
         {
             return false;
         }
-
-        // variant はいまの見積りには効かない（モデルは変種に依らない）。
-        // 呼ぶ側の綴りを 1 本に保つために受け取るだけにしてある。
     }
 
     /// <summary>押す前に量を告げる 1 行（<b>純関数</b>＝0 バイトなら null）。</summary>

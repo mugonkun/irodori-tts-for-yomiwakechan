@@ -28,12 +28,20 @@
   ※ **両版を入れた機体で本体が自動で選ぶのは ROCm 版**である（候補順が `…-radeon\` → `…-cuda\` で、
   実在する最初の 1 つを採る）。CUDA 版を起こさせたいときは本体の元栓のパス欄で exe を手で指す
   ＝**候補順そのものは本体側の話**なので卓へ回す票（このリポの範囲外）。
-- 中身＝ランチャ exe（便 D）・`server\`（wrapper ＋ **パッチ適用済みの上流の写し**＝MIT・数 MB の
-  テキスト）・`ledger\`（**版ごとに間引く**）・`licenses\`・`voices\`（プリセット話者・便 P）・`docs\`（**明示列挙**）。
-- **第三者バイナリ（wheel・exe・dll・モデル）は 1 つも入れない**（`decisions.md` 8）。
+- 中身（v2.2.0 の時点・`irodori-tts-ywk.iss` の `[Files]` が正）＝
+  - ランチャ exe（便 D）と、その隣の WPF のネイティブ 5 檔
+  - **`cpu-fast\irodori-cpu.exe`**＝動かし方「CPU（高速）」の実行ファイル（自分たちで組んだ物・約 2 MB・
+    `docs/design/cpu-fast.md` §8）。元＝`build\out\cpu-fast\`。**アプリの樹 `build\out\app` の外**から名指しで 1 行入れる
+  - `server\`（wrapper ＋ **パッチ適用済みの上流の写し**＝MIT・数 MB のテキスト）
+  - `ledger\`（**両対応版からは、どちらの setup にも全部**＝`decisions.md` 168-2。v2.2.0 で `runtime-cpu-fast.json` と
+    `models-v5.json` が加わった。1 檔ずつ名指しなので、足したら `.iss` と `installer-build.ps1` の両方に書く）
+  - `licenses\`・`voices\`（プリセット話者・便 P）・`docs\`（**明示列挙**）・`release-flavor.txt`（どちらの setup かの印）
+- **wheel・モデル・第三者の exe／dll は入れない**（`decisions.md` 8）。
   実行系もモデルも `vc_redist.x64.exe` も**初回起動時にランチャが取得する**。
-  ＝Release 資産は **約 81 MiB** に収まり、GitHub Releases の 1 資産 2 GiB 上限に触れない。
-  ※ 唯一の例外は .NET ランタイム（ランチャ exe に焼き込み＝`decisions.md` 51）。
+  ＝Release 資産は **約 57 MB**（v2.1.4＝57,486,360 B）に収まり、GitHub Releases の 1 資産 2 GiB 上限に触れない。
+  ※ **例外は 2 つ**＝⑴ .NET ランタイム（ランチャ exe に焼き込み＝`decisions.md` 51）、
+  ⑵ `irodori-cpu.exe`（Apache-2.0 の irodori-cpu を変更して自分たちで組んだ物。llvm-mingw の実行時の部品を含む＝
+  `docs/design/cpu-fast.md` §1 の 7・許諾文＝`licenses\irodori-cpu\`・`licenses\llvm-mingw\`）。
 - 道具＝**Inno Setup 6.7.3**（この機体にある＝`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`・
   `decisions.md` 25。版の逐語＝実射ログの `Setup version: Inno Setup version 6.7.3`）。
   `.iss` は CRLF（`.gitattributes` で強制済み）・UTF-8 **BOM 付き**。
@@ -63,7 +71,8 @@
 
 **あわせて決めた 5 つ**
 
-1. **`[InstallDelete]` を 4 行置く**（`{app}\server`・`{app}\ledger`・`{app}\licenses`・`{app}\voices\presets`）。
+1. **`[InstallDelete]` を 4 行置く**（`{app}\server`・`{app}\ledger`・`{app}\licenses`・`{app}\voices\presets`。
+   v2.2.0 で `{app}\cpu-fast` が加わって 5 行）。
    Inno は「新版で消えた檔」を消さないので、⒜ 上流の写しから減った `.py` が `._pth` 経由で import され続ける、
    ⒝ 種を跨いだ上書きで `ledger\` が混ざり **cu130／cu126 が UI から消える**（`ReleaseFlavor.Detect` は
    `runtime-rocm-*` を 1 件見た瞬間 ROCm 版と判定する）。
@@ -76,7 +85,12 @@
    無人では黙って残る（実射で確認）。**もう一方の版がまだ入っていれば 1 段目を出さない**（取得物は共有）。
 4. **環境変数を 1 本も立てない**（`YWK_LAUNCHER_*` を `setx` しない）＝1 本でも立つとランチャが「開発起動」を名乗る。
 5. **生産ラインは `build/installer-build.ps1`**（新設・ASCII・CRLF・PS 5.1／7）。
-   `assemble-app.ps1` → `release-build.ps1 -SkipZip` → 門 A（**7 本**）→ ISCC → 門 B（3 本）→ sha256。
+   `assemble-app.ps1` → `release-build.ps1 -SkipZip` → 門 A（**8 本**）→ ISCC → 門 B（3 本）→ sha256。
+   **先に `build/build-irodori-cpu.ps1` を通しておく**（この台本は組まない）。**A-8（v2.2.0）**＝
+   `build\out\cpu-fast\irodori-cpu.exe` が在る・8 MiB 未満・`.sha256` と `build-info.json` に一致・声のデータつきの検査を
+   通っている・いまの `patches/irodori-cpu/` から組まれている・`--version` が記録どおり・読み込む DLL が
+   KERNEL32 と UCRT だけ（`llvm-objdump` が無い機体では警告を出して飛ばす）。
+   **B-1** は、その 1 檔が setup に 1 回だけ入ったことと、名簿に無い exe／dll が入っていないことも見る。
    **A-7 は是正席が足した 1 本**＝「名指しの檔（`server\ywk_server.py`・`ywk_params.py`・`ywk_fetch_models.py`・
    `python312._pth.template`・`voices\presets.json`・`licenses\first-run-notices.md`）が配布樹に在って空でない」。
    A-1 の檔数不一致も **WARN から失敗に**した（総バイトの drift は WARN のまま）。

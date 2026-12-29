@@ -42,6 +42,21 @@ public sealed class AppPaths
     public const string DataDirEnvName = "YWK_LAUNCHER_DATA_DIR";
 
     /// <summary>
+    /// CPU（高速）の読み上げ器（irodori-cpu）を差し替える env（開発用）。
+    /// これだけでは <see cref="DeveloperMode"/> は立てない＝樹の在り処は動かない。
+    /// </summary>
+    public const string CpuFastExeEnvName = "YWK_LAUNCHER_CPU_FAST_EXE";
+
+    /// <summary>配布樹の中で、CPU（高速）の読み上げ器が居る部屋。</summary>
+    public const string CpuFastDirName = "cpu-fast";
+
+    /// <summary>CPU（高速）の読み上げ器の檔名。</summary>
+    public const string CpuFastExeName = "irodori-cpu.exe";
+
+    /// <summary>v5 のモデルの檔名（配布元の檔名のまま）。</summary>
+    public const string CpuFastModelFileName = "Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf";
+
+    /// <summary>
     /// <b>旧い共有樹</b>の名（≦ v1.1.0 は CUDA 版と ROCm 版が <c>%LOCALAPPDATA%</c> の下の
     /// この 1 本を分け合っていた）。<b>綴りは残す</b>＝v2.0 の初回起動で版の樹へ移すのに要る
     /// （<c>decisions.md</c> 133 ⑸・<c>v2-spec.md</c> §11-8）。<b>解決には二度と出ない。</b>
@@ -186,6 +201,36 @@ public sealed class AppPaths
 
     public string PthTemplatePath => Path.Combine(ServerDir, "python312._pth.template");
 
+    /// <summary><see cref="CpuFastExeEnvName"/> の値（無ければ null）。</summary>
+    public string? CpuFastExeOverride { get; init; }
+
+    /// <summary>
+    /// CPU（高速）の読み上げ器＝<c>&lt;アプリ&gt;\cpu-fast\irodori-cpu.exe</c>（env で差し替えられる）。
+    /// 在るかどうかは見ない。
+    /// </summary>
+    public string CpuFastExePath =>
+        CpuFastExeOverride ?? Path.Combine(AppDir, CpuFastDirName, CpuFastExeName);
+
+    /// <summary>
+    /// この機体の CPU が AVX2 を持つか（既定＝実際に見る。試験は値を差す）。無い機体では CPU（高速）の
+    /// 読み上げ器が実時間より遅い（実測）ので、選ばせない。
+    /// </summary>
+    public bool HasAvx2 { get; init; } = Services.Gpu.CpuFeatures.HasAvx2;
+
+    /// <summary>
+    /// CPU（高速）を<b>選ばせてよいか</b>＝CPU が AVX2 を持ち、一式の台帳・v5 のモデルの台帳・実行ファイルの
+    /// 3 つが揃っているか（<c>docs/design/cpu-fast.md</c> §7）。一覧・門・勧めは、みなこの 1 つを見る。
+    /// </summary>
+    /// <param name="fileExists">檔の在否（既定＝実際の檔検査。試験は述語を差す）。</param>
+    public bool CanOfferCpuFast(Func<string, bool>? fileExists = null)
+    {
+        fileExists ??= File.Exists;
+        return HasAvx2
+               && fileExists(LedgerPath(RuntimeVariants.LedgerName(RuntimeVariants.CpuFast)))
+               && fileExists(LedgerPath(Services.Ledger.LedgerFileNames.ModelsV5))
+               && fileExists(CpuFastExePath);
+    }
+
     public string LedgerPath(string ledgerName) => Path.Combine(LedgerDir, ledgerName + ".json");
 
     // ---- 利用者データ（書く） -----------------------------------------------
@@ -219,6 +264,13 @@ public sealed class AppPaths
 
     /// <summary><c>HF_HOME</c>。wrapper の既定と同じ場所。</summary>
     public string HfHomeDir => Path.Combine(DataDir, "models");
+
+    /// <summary>
+    /// v5 のモデルの在り処＝<c>&lt;data&gt;\models\v5\&lt;檔名&gt;</c>。<b>取る側も読む側もこの 1 箇所を見る</b>
+    /// （v4 は Hugging Face のキャッシュの形で <c>models\hub</c> の下に在る＝混ざらない）。
+    /// </summary>
+    public string CpuFastModelPath =>
+        Path.Combine(HfHomeDir, RuntimeVariants.FamilyV5, CpuFastModelFileName);
 
     /// <summary>取得中の <c>.part</c> と検証済みの原檔の置き場。</summary>
     public string DownloadCacheDir => Path.Combine(DataDir, "cache");
@@ -344,7 +396,10 @@ public sealed class AppPaths
 
         return new AppPaths(
             installDir, appDir, runtimeRoot, dataDir, developer, flavor, overridden, legacy,
-            flavorDetermined);
+            flavorDetermined)
+        {
+            CpuFastExeOverride = Trim(getEnv(CpuFastExeEnvName)),
+        };
     }
 
     /// <summary>

@@ -19,3 +19,8 @@ licenses/**/LICENSE      -text
 licenses/**/LICENSE.*    -text
 licenses/**/COPYING      -text
 licenses/**/NOTICE       -text
+# llvm-mingw の COPYING.<名>.txt も同じ理由でバイト同一に保つ（licenses/README.md §1 の sha256）。
+licenses/**/COPYING.*    -text
+# はじめの準備のお知らせ文は、全文の sha256 が同意の記録（settings の acceptedNoticesSha256）。改行が LF と CRLF の間で
+# 動くと、文面が同じでも同意を取り直す事になる。置いてあるバイト列（LF）のまま出し入れする。
+licenses/first-run-notices.md -text

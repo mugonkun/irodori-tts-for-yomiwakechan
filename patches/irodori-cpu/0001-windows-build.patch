@@ -1,0 +1,545 @@
+The Windows build of irodori-cpu v0.2.1 for irodori-tts-for-yomiwakechan (nyosegawa/irodori-cpu, 471bd7b, Apache-2.0).
+
+worker, say, options and voice, built with llvm-mingw: files are mapped with the Win32 API, the standard streams are
+binary, a manifest makes UTF-8 the code page of paths and arguments, and the kernels of each instruction set are linked
+after the code for any CPU, so that no copy of a shared function kept from them runs on a CPU without that set. serve,
+pull and update are left out. Applies from the root of the source with git apply -p1; see README.md beside this file.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a287738..ffdef12 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,3 +1,4 @@
++# Modified for irodori-tts-for-yomiwakechan (December 2026), a change to irodori-cpu v0.2.1: the Windows build at WIN32.
+ cmake_minimum_required(VERSION 3.20)
+ project(irodori-cpu VERSION 0.2.1 LANGUAGES CXX)
+ 
+@@ -103,6 +104,8 @@ function(add_isa NAME FLAGS)
+             DEPENDS ${NAME} $<TARGET_OBJECTS:${NAME}>
+             COMMAND_EXPAND_LISTS VERBATIM)
+         target_sources(irodori PRIVATE ${linked})
++    elseif(WIN32)
++        # Not in the library: the Windows build below puts each set's objects after all the others.
+     else()
+         target_sources(irodori PRIVATE $<TARGET_OBJECTS:${NAME}>)
+     endif()
+@@ -164,6 +167,46 @@ target_include_directories(irodori PUBLIC src)
+ target_compile_options(irodori PRIVATE -Wall -Wextra)
+ target_link_libraries(irodori PUBLIC Threads::Threads)
+ 
++# The Windows build: worker, say, options and voice, linked statically by llvm-mingw. serve, pull and update need POSIX
++# sockets, processes and curl; they, the tests of them and the benches are left out.
++if(WIN32)
++    enable_language(RC)
++    set(IRODORI_CPU_BUILD "local" CACHE STRING "What --version adds to the version")
++    # The encoders of serve's audio formats are of no use here.
++    get_target_property(BASELINE_SOURCES irodori SOURCES)
++    list(FILTER BASELINE_SOURCES EXCLUDE REGEX "^src/audio/(opus|mp3|aac|flac)")
++    set_property(TARGET irodori PROPERTY SOURCES ${BASELINE_SOURCES})
++    target_compile_options(irodori PRIVATE -march=x86-64)
++    # Windows 10, whose PrefetchVirtualMemory() gguf.cpp calls.
++    target_compile_definitions(irodori PRIVATE _WIN32_WINNT=0x0A00)
++
++    # COFF has neither `ld -r` in lld's MinGW driver nor llvm-objcopy's --keep-global-symbol, so add_isa's way of
++    # Linux is not open. What decides instead is the order: of the copies of an inline function or a template's instance
++    # the linker keeps the one it meets first, so the objects built for any CPU come first, and each instruction set's
++    # after those of the sets it includes. They are given as objects, since the members of a library are met in the order
++    # they are needed; and a program's own files, which CMake would put last, are objects of a library here too. A
++    # copy is then never one with instructions that one of its callers' CPUs may lack.
++    # isa-audit-win.py in irodori-tts-for-yomiwakechan checks that of every build, from the link's map.
++    set(IN_ORDER $<TARGET_OBJECTS:irodori> $<TARGET_OBJECTS:kernels-avx2> $<TARGET_OBJECTS:kernels-avx-vnni>
++        $<TARGET_OBJECTS:kernels-avx512>)
++    function(add_windows_program NAME)
++        add_library(${NAME}-files OBJECT ${ARGN})
++        target_include_directories(${NAME}-files PRIVATE ${CMAKE_BINARY_DIR}/generated src tools)
++        target_compile_options(${NAME}-files PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall$<SEMICOLON>-Wextra$<SEMICOLON>-march=x86-64>)
++        add_executable(${NAME} $<TARGET_OBJECTS:${NAME}-files> ${IN_ORDER})
++        set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
++        target_link_libraries(${NAME} PRIVATE Threads::Threads)
++        target_link_options(${NAME} PRIVATE -static -Wl,--no-insert-timestamp -Wl,-Map,${CMAKE_BINARY_DIR}/${NAME}.map)
++    endfunction()
++    add_windows_program(irodori-cpu tools/main.cpp tools/serve.cpp tools/worker.cpp tools/models.cpp tools/voice.cpp
++        tools/win-stubs.cpp tools/irodori-cpu.rc)
++    target_compile_definitions(irodori-cpu-files PRIVATE IRODORI_CPU_BUILD="${IRODORI_CPU_BUILD}")
++    set_source_files_properties(tools/irodori-cpu.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/tools/irodori-cpu.manifest)
++    # What the script that builds this runs against plain: every set the CPU has.
++    add_windows_program(kernels-check tests/kernels-check.cpp tests/kernels-check-codec.cpp)
++    return()
++endif()
++
+ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+     add_executable(peak bench/peak.cpp)
+     target_link_libraries(peak PRIVATE Threads::Threads)
+diff --git a/src/cores.cpp b/src/cores.cpp
+index c6a6904..f6fa67e 100644
+--- a/src/cores.cpp
++++ b/src/cores.cpp
+@@ -1,3 +1,5 @@
++// Modified for irodori-tts-for-yomiwakechan (December 2026), a change to irodori-cpu v0.2.1:
++// the physical cores are counted on Windows too.
+ #include "cores.h"
+ 
+ #include <algorithm>
+@@ -13,6 +15,12 @@
+ #include <sched.h>
+ #elif defined(__APPLE__)
+ #include <sys/sysctl.h>
++#elif defined(_WIN32)
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++
++#include <vector>
+ #endif
+ 
+ namespace irodori {
+@@ -87,6 +95,23 @@ int default_threads(std::string & why) {
+         why = std::to_string(n) + " physical cores";
+         return n;
+     }
++#elif defined(_WIN32)
++    // Performance and efficient cores alike, and without regard to the process's affinity; the app always gives --threads.
++    DWORD bytes = 0;
++    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bytes);
++    std::vector<char> buffer(bytes);
++    if (bytes && GetLogicalProcessorInformationEx(RelationProcessorCore, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX) buffer.data(), &bytes)) {
++        int n = 0;
++        for (DWORD at = 0; at < bytes;) {
++            const auto * info = (const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *) (buffer.data() + at);
++            if (info->Relationship == RelationProcessorCore) n++;
++            at += info->Size;
++        }
++        if (n > 0) {
++            why = std::to_string(n) + " physical cores";
++            return n;
++        }
++    }
+ #endif
+     const unsigned n_any = std::thread::hardware_concurrency();
+     why = std::to_string(std::max(1u, n_any)) + " CPUs, their cores unknown";
+diff --git a/src/gguf.cpp b/src/gguf.cpp
+index f987083..3c2bc6b 100644
+--- a/src/gguf.cpp
++++ b/src/gguf.cpp
+@@ -1,19 +1,31 @@
++// Modified for irodori-tts-for-yomiwakechan (December 2026), a change to irodori-cpu v0.2.1:
++// the file is mapped with the Win32 API on Windows.
+ #include "gguf.h"
+ 
+ #include <cstring>
+ #include <stdexcept>
+ 
++#if defined(_WIN32)
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#else
+ #include <fcntl.h>
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
++#endif
+ 
+ namespace irodori {
+ 
+ namespace {
+ 
+ uintptr_t page_size() {
++#if defined(_WIN32)
++    static const uintptr_t page = [] { SYSTEM_INFO si; GetSystemInfo(&si); return (uintptr_t) si.dwPageSize; }();
++#else
+     static const uintptr_t page = (uintptr_t) sysconf(_SC_PAGESIZE);
++#endif
+     return page;
+ }
+ 
+@@ -154,6 +166,32 @@ const Q8Block * Tensor::q8_0() const {
+     return static_cast<const Q8Block *>(data);
+ }
+ 
++#if defined(_WIN32)
++// The narrow file functions take UTF-8 here: tools/irodori-cpu.manifest makes it the process's code page.
++Gguf::Gguf(const std::string & path) : path_(path) {
++    const HANDLE file = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++    if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot open " + path);
++    LARGE_INTEGER size;
++    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0) {
++        CloseHandle(file);
++        throw std::runtime_error(path + " is not a file with something in it");
++    }
++    size_ = (size_t) size.QuadPart;
++    const HANDLE mapping = CreateFileMappingA(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
++    CloseHandle(file);
++    if (!mapping) throw std::runtime_error("cannot map " + path);
++    map_ = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
++    CloseHandle(mapping);
++    if (!map_) throw std::runtime_error("cannot map " + path);
++    try {
++        parse();
++    } catch (...) {
++        UnmapViewOfFile(map_);
++        map_ = nullptr;
++        throw;
++    }
++}
++#else
+ Gguf::Gguf(const std::string & path) : path_(path) {
+     const int fd = open(path.c_str(), O_RDONLY);
+     if (fd < 0) throw std::runtime_error("cannot open " + path);
+@@ -177,6 +215,7 @@ Gguf::Gguf(const std::string & path) : path_(path) {
+         throw;
+     }
+ }
++#endif
+ 
+ void Gguf::parse() {
+     const std::string & path = path_;
+@@ -237,7 +276,11 @@ void Gguf::parse() {
+ }
+ 
+ Gguf::~Gguf() {
++#if defined(_WIN32)
++    if (map_) UnmapViewOfFile(map_);
++#else
+     if (map_) munmap(map_, size_);
++#endif
+ }
+ 
+ void Gguf::release(const Tensor & t) const {
+@@ -248,16 +291,26 @@ void Gguf::release(const Tensor & t) const {
+     const uintptr_t page = page_size();
+     const uintptr_t begin = ((uintptr_t) t.data + page - 1) & ~(page - 1);
+     const uintptr_t end = ((uintptr_t) t.data + t.bytes) & ~(page - 1);
++#if defined(_WIN32)
++    // The pages of a read-only view leave the working set; the file cache may keep them, and a later access reads them back.
++    if (end > begin) VirtualUnlock((void *) begin, end - begin);
++#else
+     if (end > begin && madvise((void *) begin, end - begin, MADV_DONTNEED) != 0) {
+         throw std::runtime_error("cannot release the pages of " + t.name);
+     }
++#endif
+ }
+ 
+ void Gguf::prefetch(const void * data, size_t bytes) const {
+     const uintptr_t page = page_size();
+     const uintptr_t begin = (uintptr_t) data & ~(page - 1);
+     const uintptr_t end = ((uintptr_t) data + bytes + page - 1) & ~(page - 1);
++#if defined(_WIN32)
++    WIN32_MEMORY_RANGE_ENTRY range{(void *) begin, end - begin};
++    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
++#else
+     if (madvise((void *) begin, end - begin, MADV_WILLNEED) != 0) throw std::runtime_error("cannot read ahead in " + path_);
++#endif
+ }
+ 
+ void Gguf::read_rows_only(const Tensor & t) const {
+@@ -267,7 +320,11 @@ void Gguf::read_rows_only(const Tensor & t) const {
+     const uintptr_t page = page_size();
+     const uintptr_t begin = (uintptr_t) t.data & ~(page - 1);
+     const uintptr_t end = ((uintptr_t) t.data + t.bytes + page - 1) & ~(page - 1);
++#if defined(_WIN32)
++    (void) begin; (void) end;
++#else
+     if (madvise((void *) begin, end - begin, MADV_RANDOM) != 0) throw std::runtime_error("cannot advise the pages of " + t.name);
++#endif
+ }
+ 
+ const Tensor & Gguf::tensor(const std::string & name) const {
+diff --git a/src/pages.cpp b/src/pages.cpp
+index 7ab42b0..3c799c4 100644
+--- a/src/pages.cpp
++++ b/src/pages.cpp
+@@ -1,10 +1,14 @@
++// Modified for irodori-tts-for-yomiwakechan (December 2026), a change to irodori-cpu v0.2.1:
++// the headers of mmap() are left out on Windows, which has neither them nor MADV_HUGEPAGE.
+ #include "pages.h"
+ 
+ #include <cstdint>
+ #include <new>
+ 
++#if !defined(_WIN32)
+ #include <sys/mman.h>
+ #include <unistd.h>
++#endif
+ 
+ namespace irodori {
+ #ifdef MADV_HUGEPAGE
+diff --git a/tools/irodori-cpu.manifest b/tools/irodori-cpu.manifest
+new file mode 100644
+index 0000000..30076ea
+--- /dev/null
++++ b/tools/irodori-cpu.manifest
+@@ -0,0 +1,27 @@
++<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
++<!-- Added for irodori-tts-for-yomiwakechan (December 2026); not a file of irodori-cpu v0.2.1.
++     activeCodePage: the arguments, the environment and the narrow file functions carry UTF-8 whatever the system's code
++     page is (Windows 10 1903 and later; an older one ignores it). Without it a path outside that code page cannot be
++     opened, and the text of `say` arrives in it.
++     longPathAware: paths over 260 characters, where the system allows them. -->
++<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
++  <assemblyIdentity type="win32" name="irodori-cpu" version="0.2.1.0" processorArchitecture="amd64"/>
++  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
++    <security>
++      <requestedPrivileges>
++        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
++      </requestedPrivileges>
++    </security>
++  </trustInfo>
++  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
++    <application>
++      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
++    </application>
++  </compatibility>
++  <application xmlns="urn:schemas-microsoft-com:asm.v3">
++    <windowsSettings>
++      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
++      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
++    </windowsSettings>
++  </application>
++</assembly>
+diff --git a/tools/irodori-cpu.rc b/tools/irodori-cpu.rc
+new file mode 100644
+index 0000000..db5d4ff
+--- /dev/null
++++ b/tools/irodori-cpu.rc
+@@ -0,0 +1,34 @@
++// Added for irodori-tts-for-yomiwakechan (December 2026); not a file of irodori-cpu v0.2.1.
++#include <winver.h>
++
++// 1 is CREATEPROCESS_MANIFEST_RESOURCE_ID and 24 RT_MANIFEST.
++1 24 "irodori-cpu.manifest"
++
++1 VERSIONINFO
++FILEVERSION 0,2,1,0
++PRODUCTVERSION 0,2,1,0
++FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
++FILEFLAGS VS_FF_PRIVATEBUILD
++FILEOS VOS_NT_WINDOWS32
++FILETYPE VFT_APP
++FILESUBTYPE VFT2_UNKNOWN
++BEGIN
++    BLOCK "StringFileInfo"
++    BEGIN
++        BLOCK "040904B0"
++        BEGIN
++            VALUE "FileDescription", "irodori-cpu (modified Windows build)"
++            VALUE "FileVersion", "0.2.1"
++            VALUE "InternalName", "irodori-cpu"
++            VALUE "LegalCopyright", "Copyright 2026 Sakasegawa. Apache License 2.0."
++            VALUE "OriginalFilename", "irodori-cpu.exe"
++            VALUE "PrivateBuild", "Modified for irodori-tts-for-yomiwakechan"
++            VALUE "ProductName", "irodori-cpu"
++            VALUE "ProductVersion", "0.2.1"
++        END
++    END
++    BLOCK "VarFileInfo"
++    BEGIN
++        VALUE "Translation", 0x409, 1200
++    END
++END
+diff --git a/tools/main.cpp b/tools/main.cpp
+index b5558a7..c5181c8 100644
+--- a/tools/main.cpp
++++ b/tools/main.cpp
+@@ -1,3 +1,5 @@
++// Modified for irodori-tts-for-yomiwakechan (December 2026), a change to irodori-cpu v0.2.1:
++// binary standard streams and no error dialogs on Windows, where serve, pull and update are left out.
+ // irodori-cpu: Irodori-TTS v5-Small and its distillations on the CPU.
+ 
+ #include <cstdio>
+@@ -6,12 +8,33 @@
+ 
+ #include "models.h"
+ #include "serve.h"
++#if defined(_WIN32)
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++
++#include <fcntl.h>
++#include <io.h>
++#else
+ #include "update.h"
++#endif
+ #include "version.h"
+ #include "voice.h"
+ 
+ namespace {
+ 
++#if defined(_WIN32)
++const char * kUsage =
++    "usage: irodori-cpu COMMAND ...\n"
++    "  worker MODEL [options]           answers JSON Lines on stdin as speech.cpp's speech worker does\n"
++    "  say MODEL --text TEXT -o OUT.wav speaks a text into a WAVE file\n"
++    "  options MODEL [--json]           lists the options a request and the command line take\n"
++    "  voice [--lufs X | --keep-loudness] --model MODEL REF.wav... OUT.voice.gguf\n"
++    "                                   makes a voice file from recordings\n"
++    "  --version\n"
++    "MODEL is a .gguf file. This is a modified build for irodori-tts-for-yomiwakechan: serve, pull and update are\n"
++    "not in it.\n";
++#else
+ const char * kUsage =
+     "usage: irodori-cpu COMMAND ...\n"
+     "  worker MODEL [options]           answers JSON Lines on stdin as speech.cpp's speech worker does\n"
+@@ -25,24 +48,47 @@ const char * kUsage =
+     "  --version\n"
+     "MODEL is a .gguf file or one of irodori-tts-v5-mf, irodori-tts-v5, irodori-tts-v5-pdd4 and irodori-tts-v5-pdd2,\n"
+     "with :q8_0 (the default) or :f16.\n";
++#endif
+ 
+ }  // namespace
+ 
+ int main(int argc, char ** argv) {
++#if defined(_WIN32)
++    // A crash must end the process at once for the program that drives the worker, not wait behind a dialog.
++    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
++    // The worker's lines and base64 go through unchanged: no CRLF, no end of file at Ctrl-Z.
++    _setmode(_fileno(stdin), _O_BINARY);
++    _setmode(_fileno(stdout), _O_BINARY);
++#endif
+     const std::string command = argc > 1 ? argv[1] : "";
++#if defined(_WIN32)
++    if (command == "serve" || command == "pull" || command == "update") {
++        std::fprintf(stderr, "error: this Windows build has no %s command; it has worker, say, options and voice, which take a .gguf file's path\n",
++                     command.c_str());
++        return 2;
++    }
++#endif
+     if (command == "worker" || command == "say" || command == "serve" || command == "options") return irodori::serve(argc, argv);
+     try {
+         if (command == "--version" || command == "version") {
++#if defined(_WIN32)
++            std::printf("irodori-cpu %s+%s\n", IRODORI_CPU_VERSION, IRODORI_CPU_BUILD);
++#else
+             std::printf("irodori-cpu %s\n", IRODORI_CPU_VERSION);
++#endif
+             return 0;
+         }
++#if !defined(_WIN32)
+         if (command == "pull") {
+             if (argc < 3) throw std::runtime_error("usage: irodori-cpu pull NAME[:TYPE]...");
+             for (int i = 2; i < argc; i++) std::printf("%s\n", irodori::pull(argv[i]).c_str());
+             return 0;
+         }
++#endif
+         if (command == "voice") return irodori::voice(argc, argv);
++#if !defined(_WIN32)
+         if (command == "update") return irodori::update(argc, argv);
++#endif
+         std::fputs(kUsage, command.empty() || command == "--help" || command == "-h" ? stdout : stderr);
+         return command.empty() || command == "--help" || command == "-h" ? 0 : 2;
+     } catch (const std::exception & e) {
+diff --git a/tools/models.cpp b/tools/models.cpp
+index 4be82dc..1c6b3e2 100644
+--- a/tools/models.cpp
++++ b/tools/models.cpp
+@@ -1,3 +1,5 @@
++// Modified for irodori-tts-for-yomiwakechan (December 2026), a change to irodori-cpu v0.2.1:
++// on Windows nothing is fetched, so a model is the path of its .gguf file or already in the cache folder.
+ #include "models.h"
+ 
+ #include <algorithm>
+@@ -6,14 +8,17 @@
+ #include <chrono>
+ #include <cstdio>
+ #include <cstdlib>
+-#include <fcntl.h>
+ #include <fstream>
+ #include <stdexcept>
+-#include <sys/file.h>
+-#include <sys/stat.h>
+ #include <system_error>
+ #include <thread>
++
++#if !defined(_WIN32)
++#include <fcntl.h>
++#include <sys/file.h>
++#include <sys/stat.h>
+ #include <unistd.h>
++#endif
+ 
+ #include "fast-decoder.h"
+ #include "gguf-writer.h"
+@@ -88,6 +93,7 @@ fs::path path_of(const Choice & c) {
+     return model_dir() / folder / c.file->sha256 / c.file->file;
+ }
+ 
++#if !defined(_WIN32)
+ // speech.cpp's lock beside the file, so that the two never fetch one file at once: flock() on FILE.lock, removed by its
+ // holder, and taken again when another process removed the one it waited on.
+ class FileLock {
+@@ -142,6 +148,7 @@ std::string sha256_of(const fs::path & p) {
+     while (in.read(buffer.data(), (std::streamsize) buffer.size()) || in.gcount() > 0) hash.update(buffer.data(), (size_t) in.gcount());
+     return hash.hex();
+ }
++#endif
+ 
+ }  // namespace
+ 
+@@ -151,7 +158,11 @@ fs::path model_dir() {
+         if (!chosen.is_absolute()) throw std::runtime_error("SPEECH_MODEL_DIR is " + chosen.string() + ", not an absolute path");
+         return chosen;
+     }
++#if defined(_WIN32)
++    const fs::path home = environment("USERPROFILE");
++#else
+     const fs::path home = environment("HOME");
++#endif
+     if (home.empty()) throw std::runtime_error("HOME is not set, so there is no cache folder; set SPEECH_MODEL_DIR to a folder for the models");
+ #if defined(__APPLE__)
+     return home / "Library" / "Caches" / "speech.cpp" / "models";
+@@ -175,6 +186,10 @@ fs::path fast_decoder_file(bool fetch) {
+     std::error_code error;
+     if (fs::is_regular_file(path, error)) return path;
+     if (!fetch) return {};
++#if defined(_WIN32)
++    (void) url;
++    throw std::runtime_error("this Windows build fetches nothing, and fast-24k is not in " + path.parent_path().string());
++#else
+     fs::create_directories(path.parent_path());
+     const FileLock lock(path);
+     if (fs::is_regular_file(path)) return path;
+@@ -205,6 +220,7 @@ fs::path fast_decoder_file(bool fetch) {
+     }
+     fs::rename(part, path);
+     return path;
++#endif
+ }
+ 
+ fs::path pull(const std::string & name) {
+@@ -213,6 +229,9 @@ fs::path pull(const std::string & name) {
+     const fs::path path = path_of(c);
+     std::error_code e;
+     if (fs::is_regular_file(path, e)) return path;
++#if defined(_WIN32)
++    throw std::runtime_error("this Windows build fetches no models, and " + path.string() + " is not there; give the path of a .gguf file");
++#else
+     fs::create_directories(path.parent_path(), e);
+     if (e) throw std::runtime_error("cannot make the folder " + path.parent_path().string() + ": " + e.message());
+     const FileLock lock(path);
+@@ -267,6 +286,7 @@ fs::path pull(const std::string & name) {
+     if (e) throw std::runtime_error("cannot rename " + part.string() + ": " + e.message());
+     std::fprintf(stderr, "fetched %s and checked its SHA-256\n", name.c_str());
+     return path;
++#endif
+ }
+ 
+ std::string model_file(const std::string & argument) {
+diff --git a/tools/win-stubs.cpp b/tools/win-stubs.cpp
+new file mode 100644
+index 0000000..02ea3c1
+--- /dev/null
++++ b/tools/win-stubs.cpp
+@@ -0,0 +1,12 @@
++// Added for irodori-tts-for-yomiwakechan (December 2026); not a file of irodori-cpu v0.2.1.
++// The HTTP server is not in the Windows build. main.cpp refuses `serve` before this is reached; serve.cpp, which also
++// holds the worker's command line, only needs the name to link.
++#include <stdexcept>
++
++#include "server.h"
++
++namespace irodori {
++
++int run_server(CommandLine &, const Kernels &) { throw std::runtime_error("this Windows build has no serve command"); }
++
++}  // namespace irodori

@@ -355,7 +355,7 @@ public sealed class StageBCorrectionTests : IDisposable
         Assert.Equal(FirstRunStep.Variant, vm.Step);
         Assert.Equal("1 / 2", vm.StepNumberText);
 
-        Assert.Contains("約 5.3 GB", vm.PlanText, StringComparison.Ordinal);   // ⑴ 量
+        Assert.Contains(FirstRunViewModel.DownloadSizeFor(vm.Variant) + " をダウンロード", vm.PlanText, StringComparison.Ordinal); // ⑴ 量
         Assert.Contains("10 分", vm.PlanText, StringComparison.Ordinal);        // ⑵ 時間
         Assert.Equal(FirstRunViewModel.WhyLine, vm.WhyText);                    // ⑶ なぜ
         Assert.Contains("勝手に配って回らない", vm.WhyText, StringComparison.Ordinal);

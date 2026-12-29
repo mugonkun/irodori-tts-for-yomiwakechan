@@ -58,15 +58,16 @@
 ```json
 {"engine":"irodori-ywk",
  "version":"2.0.7",
- "variant":"cuda|cpu|rocm-gfx1151",
+ "variant":"cuda|cpu|cpu-fast|rocm-gfx1151",
  "upstream":{"irodori_tts":"8224daf","server":"841fb7c"},
+ "model":{"family":"v4|v5","name":"…"},
  "host":"127.0.0.1","port":18088,
  "pid":12345,
  "runtime":{"loaded":bool,"loading":bool,"error":"…|null"},
  "device":{"configured":"cuda:0","codec_configured":"cuda:0","actual":"cuda:0|null",
-           "precision":"bf16|fp32",
+           "precision":"bf16|fp32|int8",
            "name":"…|null","uuid":"…|null","pci_bus_id":"…|null","hip":"…|null","gcn_arch":"…|null"},
- "torch":{"version":"2.13.0+rocm10.0.0","cuda":"…|null","hip":"…|null"},
+ "torch":{"version":"2.13.0+rocm10.0.0|null","cuda":"…|null","hip":"…|null"},
  "voices":{"count":13,"dir":"<末尾 1 段のみ>","error":"…|null","inbox":0},
  "memory":{…契約 ⑹ 6-1（v2.0.7 で `"limit":int|null` が末尾に増えた）…},
  "requests":{"in_flight":0},
@@ -75,6 +76,9 @@
  "warmup":{…§5-2…},
  "precompute":{…§5-3…}}
 ```
+
+**`model` は v2.2.0 が足した欄である**（契約 ⑹ 6-2・本檔 §16）＝モデルの系統。`cpu-fast`・`int8`・`torch` の中の `null` も同じ版から。
+**欄が無ければ v4・知らない値も v4 として扱う**。`schema` は 1 のまま。
 
 **`voices.inbox` は v2.0.7 が足した欄である**（§3-7）＝**ほかのアプリから受け取って、まだ話者に
 していない参照ボイスの件数**（`queued`＋`registering`）。配布版のランチャが 2 秒ごとの標本で見て
@@ -190,16 +194,17 @@
 ### 2-2 応答の骨（**実装で確認した最上位 9 欄**）
 
 ```json
-{"schema": 1, "engine": "irodori-ywk", "version": "2.0.7", "model_loaded": false,
+{"schema": 1, "engine": "irodori-ywk", "version": "2.0.7", "model": {"family": "v4", "name": "…"}, "model_loaded": false,
  "checkpoint": {"hf": "Aratako/Irodori-TTS-v4.1-Small",
                 "max_text_len": null, "max_caption_len": null, "ref_max_seconds": null},
  "request": { … 6 欄（下） … },
- "irodori": [ … 44 欄の配列 … ],
+ "irodori": [ … 上流の 44 欄＋配布版の 2 欄（v2.2.0）＝46 行の配列 … ],
  "rules":  { … 下 … },
  "prefetch": {"available": false, "planned": "/ywk/prefetch"}}
 ```
 
 - **`schema` は `/params` にだけ載る**（§10 ⑴）。`model_loaded: false` でも 200。
+- **`model`（v2.2.0）は `/ywk/status.model` と同じ物**（§16）。
 - **checkpoint 依存の 3 欄（`max_text_len`・`max_caption_len`・`ref_max_seconds`）は読込前は `null`**
   ＝**モデルを読まないと分からない**ので、固定表に書くと必ず嘘になる（`docs/contract.md` ⑸ 5-3）。
 - **`prefetch.available` は `false`**＝**本体はこの口を叩かない**。`true` に変わるのは
@@ -222,7 +227,7 @@ range_source, note, required, default, default_source, nullable, exposed_to_ywk}
           "note":"voice を省くと IRODORI_DEFAULT_VOICE が使われる…（decisions.md 45）"}
 ```
 
-### 2-4 `irodori`（44 欄の配列）の 1 欄の読み方
+### 2-4 `irodori`（配列・上流の 44 欄＋v2.2.0 からは配布版の 2 欄）の 1 欄の読み方
 
 逐語（`docs/contract.md` ⑸ 5-1）：
 
@@ -239,11 +244,12 @@ range_source, note, required, default, default_source, nullable, exposed_to_ywk}
   `上流 gradio_app_voicedesign.py のスライダ（UI の範囲であって検査ではない）`／
   `配布版の推奨（上流の HTTP API に範囲検査はない）`／`上流 inference_runtime.py の検査`／
   `上流 app.py の検査`（`server/ywk_params.py` の `_SRC_*`）。
-- **`nullable` は全 44 欄に載る**＝`true` なら「欄を出さない・`null` を送る＝上流の既定」。
+- **`nullable` は全行に載る**＝`true` なら「欄を出さない・`null` を送る＝上流の既定」。
+- **`effective`**（v2.2.0・全行・`bool`）＝いまのモデルでその欄が効くか。**無ければ `true`**（§16）。
 - **`default_source`** の取りうる値＝`dataclass`／`ywk`／`settings`／`settings_optional`／`checkpoint`／
   `unset`。**`default: null` が許されるのは後ろの 3 つだけ**（`NULLABLE_SOURCES`）。
 
-### 2-5 `/params.rules`＝**本体が読む一枚**（実装の `build_rules()` の全 14 鍵）
+### 2-5 `/params.rules`＝**本体が読む一枚**（実装の `build_rules()` の 14 鍵＋`emoji`〔v2.0.10〕・`captions`〔v2.2.0〕）
 
 ```json
 {"priority": "irodori.X > top-level X > env",
@@ -255,12 +261,14 @@ range_source, note, required, default, default_source, nullable, exposed_to_ywk}
  "response_format": ["wav"],
  "null_means_unset": true,
  "null_normalized_by_wrapper": ["ref_normalize_db","max_ref_seconds","first_sentence_chunk_min_chars"],
- "empty_string_means_unset": ["caption","seed"],
+ "empty_string_means_unset": ["caption","seed","voice_caption","instructions"],
  "no_ref_voice_aliases": ["no-ref","no_ref","none","null","text-only"],
  "default_voice": "デフォルト",
  "exposed_to_ywk": ["caption","cfg_scale_caption","cfg_scale_speaker","cfg_scale_text",
                     "num_steps","seed","speed","sway_coeff","t_schedule_mode","voice"],
- "error_code_prefix": "ywk_"}
+ "error_code_prefix": "ywk_",
+ "captions": {"single":"caption","pair":["voice_caption","instructions"],"when_both":{"v4":"single","v5":"pair"}},
+ "emoji": {"passthrough":[…],"others":"removed","nothing_to_pronounce":"silent_wav_200"}}
 ```
 
 （`response_format` と `error_code_prefix` は `docs/contract.md` ⑸ 5-1 の**抜粋の外**・実装には在る＝§10 ⑷。
@@ -490,10 +498,11 @@ GET /ywk/voices/import/{id}
 | `voice` | top-level | 一覧の `id`。省略＝参照なし（§3-3） |
 | `speed` | top-level | 0.25〜4.0・step 0.05 |
 | `irodori.caption` | ネスト | 演技指示。**空文字・空白のみは「未指定」に畳まれる（200）** |
-| `irodori.num_steps` | ネスト | 1〜120・既定 **40**・UI のプリセットは **10／40**（`decisions.md` 10） |
+| `irodori.voice_caption`・`irodori.instructions`（v2.2.0） | ネスト | **任意**。声の指定／話し方の指定。`/params.rules.captions` が在る個体にだけ送る（古い個体は 400）。`caption` と同時に送ってよい（§16） |
+| `irodori.num_steps` | ネスト | 1〜120・既定 **40**・UI のプリセットは **10／40**（`decisions.md` 10）。v5 では受けるが効かない（§16） |
 | `irodori.seed` | ネスト | **`""` は「未指定」＝毎回の乱数**に畳まれる |
 | **`irodori.cfg_scale_text`** | ネスト | **本体の「感情表現の強さ」**（§6・`decisions.md` 99）＝Number・0.0〜10.0・step 0.1・既定は `/params` の `default`（現在 3.0・env で動く＝焼かない）。**0 は本文 CFG を切る**（実用下限 1.0 付近）。表示名は `/params` の `label` |
-| `irodori.cfg_scale_caption`／`cfg_scale_speaker`／`sway_coeff`／`t_schedule_mode` | ネスト | `exposed_to_ywk: true`（§2-5） |
+| `irodori.cfg_scale_caption`／`cfg_scale_speaker`／`sway_coeff`／`t_schedule_mode` | ネスト | `exposed_to_ywk: true`（§2-5）。`cfg_scale_text` も含めて、v5 では受けるが効かない（§16） |
 | **`irodori.duration_scale`** | ネスト | **送らない**＝`speed` と**除算で合成される**（両方送ると尺が二重に効く）。**どちらか一方**にする |
 | **`irodori.seconds`** | ネスト | **送らない**＝明示すると**チャンク分割が黙って無効**になり、**出力長が指定秒ちょうどになる**（14 字を 12 秒に間延びさせる・警告なし）。**暖機の射だけで使う欄**である |
 | `stream_format` | top-level | **`"sse"` だけ受ける・本体は使わない**（§4-6） |
@@ -664,7 +673,7 @@ VOICEROID2 参照で **14.8 s**＝`decisions.md` 40）。**CUDA では同じ罰�
 - **暖機・事前計算の口**＝ランチャの口。本体の UI には出さない（状態の表示に留める）。
 
 **表示に使える 3 つ**（`/ywk/status` から・読むだけ）：`device.actual`＋`device.name`（いま何で
-動いているか）・`variant`（`cuda`／`cpu`／`rocm-gfx1151`）・`warmup.state`／`precompute.state`
+動いているか）・`variant`（`cuda`／`cpu`／`cpu-fast`〔v2.2.0〕／`rocm-gfx1151`）・`warmup.state`／`precompute.state`
 （「いま暖機中なので遅い」の説明）。
 
 ---
@@ -763,6 +772,8 @@ VOICEROID2 参照で **14.8 s**＝`decisions.md` 40）。**CUDA では同じ罰�
 HTTP 所要 **4.56 s** ⇒ **RTF_http ≈ 1.44**。
 `docs/acceptance.md` の CPU 行の原文＝「CPU（fp32・OMP=8）＝RTF ≤ 4.0（速さは要求外）」・実測 3.27。
 ⇒ **CPU 変種は「動くが遅い」＝配信用途では非推奨**（`decisions.md` 13）。
+〔v2.2.0〕これは従来の `cpu` の話のまま。**別の動かし方 `cpu-fast`（v5・int8）は配信に使える速さ**＝短い文 0.1〜0.2 秒
+（Ryzen AI Max+ 395・8 スレッドの 1 台だけ・この機体は上の CPU 行の機体とは別）＝§16。
 
 ### 8-5 起動の条件（`docs/acceptance.md`）
 
@@ -1024,3 +1035,101 @@ class FakeRuntimeManager:
   同じ口（18088）に健全なサーバーが戻れば、本体は再検出なしでそのまま読めた（復旧のときの司令官の報告）。
   残した確かめ（宿題・`decisions.md` 167-3）のうち本体に関わる物＝**本体の一括起動からこの exe を起こしたときも
   道連れが効くか**（本体が起こしたランチャの子が Job に入るか）。本体側の契約の写しに書く文案は、公開の報告に添えて渡した。
+
+## §16 v2.2.0（公開前・2026-12-29 起こし）＝動かし方「CPU（高速）」と v5 のモデル＝**本体の改修は不要・してよい事が 3 つ・通知**
+
+正典＝`docs/contract.md` ⑶ 3-1・3-6／⑸ 5-4／⑹ 6-2／⑽ 10-3・10-4。設計＝`docs/design/cpu-fast.md`・裁定＝`decisions.md` 173-2。
+
+### 16-1 何が変わるか
+
+- GPU の無い人・GPU で問題が出た人向けに、**CPU だけで配信に使える速さ**の動かし方が 1 つ増える（`/ywk/status.variant` が
+  `"cpu-fast"`）。中のモデルが **Irodori-TTS v5**（4 ステップ）で、GPU の動かし方は今までどおり **v4**。
+- **本体から見た口・body・応答の形は同じ**（18088・`POST /v1/audio/speech`・`model:"irodori-tts"`・wav 48 kHz mono PCM16・`error.code`・
+  `runtime.loaded`・`engine:"irodori-ywk"`・`schema: 1`）。
+
+### 16-2 本体がしなければならない事＝**無い**
+
+今の本体が送っている body は、どちらの系統でもそのまま 200 になる。v5 で意味の無い欄（`num_steps`・`cfg_*` ほか）は受けて使わない。
+
+### 16-3 本体がしてよい事（どれか 1 つでも、全部でも、何もしなくてもよい）
+
+**⒜ いつも両方の型のキャプションを送る（系統を見なくてよい・いちばん手数が少ない）**
+
+```json
+{"model": "irodori-tts", "input": "こんにちは。", "voice": "デフォルト", "response_format": "wav",
+ "irodori": {"caption": "落ち着いた低い声の男性が、ゆっくり優しく話す",
+             "voice_caption": "落ち着いた低い声の男性。",
+             "instructions": "ゆっくり、優しく話す。",
+             "num_steps": 40, "seed": 7}}
+```
+
+| 動いている系統 | 使う物 | 応答ヘッダ |
+|---|---|---|
+| v4 | `caption` だけ | `X-Ywk-Ignored: voice_caption,instructions` |
+| v5・「デフォルト」 | `voice_caption` と `instructions` | `X-Ywk-Ignored: caption,num_steps` |
+| v5・参照音声のある話者 | `instructions` だけ | `X-Ywk-Ignored: caption,num_steps,voice_caption` |
+
+- **送る前に 1 度だけ `/params.rules.captions` が在るかを見る**＝無い個体（v2.1.4 以前）は新しい 2 欄を 400 `ywk_unknown_field` で断る。
+- **話し方は必ず `instructions` に入れる**＝`caption` と `voice_caption` だけを送ると、v5・参照音声のある話者では指示なしの読みになる。
+- 空の欄は `""` のまま送ってよい（未指定と読む）。
+
+**⒝ 2 本立てだけを送る**（同じく `rules.captions` を見てから）＝v4 では「声 → 話し方」の順につないで `caption` として使う
+（`低い声の男性` ＋ `ゆっくり話す` → `低い声の男性。ゆっくり話す`）。
+
+**⒞ 系統を読んで画面を替える**
+
+```json
+GET /ywk/status  → {"engine":"irodori-ywk", … "model":{"family":"v5","name":"dena-ai/Irodori-TTS-v5-Small-PDD-4step"}, …}
+GET /params      → {"schema":1, … "model":{"family":"v5", …},
+                    "irodori":[…, {"key":"num_steps","default":40,"exposed_to_ywk":true,"effective":false, …}, …],
+                    "rules":{…, "captions":{"single":"caption","pair":["voice_caption","instructions"],"when_both":{"v4":"single","v5":"pair"}}, …}}
+```
+
+- **欄が無い＝v4・知らない値＝v4 として扱う**。設定から決まるので `runtime.loaded` が `false` の間も正しい。**繋ぎ直したら読み直す**
+  （利用者が動かし方や GPU を替えると変わる）。`variant` の綴りから当てない。
+- **`effective: false` のつまみ**は灰色にしてよい・そのままでもよい。`exposed_to_ywk` の 10 個は系統で変わらない。
+  `num_steps.default` は v5 でも 40＝**保存してある値を書き換えない**こと。
+- 2 本立ての入力欄は `exposed_to_ywk: false`＝今の本体の画面には生えない。出すなら `rules.captions` を見て足す。
+
+### 16-4 本体から見て違って見える所（v5 で動いている間だけ）
+
+- **絵文字だけのコメントは、200 の無音**（`X-Ywk-Silent: 1`）。v4 では対応絵文字 45 種なら音が出る。§13 の「無音の 200」と同じ形。
+- 本文の対応絵文字は、英語の指示に置き換わって効く（v4 と同じ絵文字・同じ狙い。効き方は同じではない）。
+  `X-Ywk-Emoji-Removed` には、指示にならずに消えた対応絵文字も数に入る（読まなくてよい）。
+- 視聴者が打った `[お知らせ]` は `（お知らせ）` として読む。`<whisper>` のような綴りは消える。**v4 では今までどおり**。
+- 声は v4 と別人になる（同じ話者名・同じ `seed` でも、モデルが違う）。**先読みや名前のキャッシュは、系統が替わったら捨てる方がよい**
+  （古い声のまま鳴り続ける）＝見分けは `model.family`。
+- 新しい `error.code` は 1 つ＝**`ywk_unsupported_on_model`**（400）。本体が送らない欄（`ref_*`・`lora_adapter`）か、録音の見つからない
+  話者を選んだ回だけ＝**話者の側の失敗**として扱えばよい。
+
+  ```json
+  {"error": {"message": "irodori.ref_wav is not supported by the running model (v5); choose the speaker with voice",
+             "type": "invalid_request_error", "param": "irodori.ref_wav", "code": "ywk_unsupported_on_model"}}
+  ```
+
+- 制御の口（18089）＝CPU で動いている間は `gpu.current` が `null`。`GET /ywk/gpus` に CPU は並ばない。**GPU を select すると、動かし方ごと
+  GPU 用に移る（v5 → v4）**。CPU へ戻す口は無い（利用者がアプリの設定で選ぶ）。〔コードと単体の釘の範囲・実機では未確認〕
+
+### 16-5 変わらない所と、読み替え
+
+- 話者の一覧・`voice` の id・排他・期限・同時 1 本・取消なし・SSE の枠・辞書の順・`POST /ywk/voices/import` は、どれも同じ。
+- **長い本文は「デフォルト」の声でも 1 本の wav で返る**（配布版が分けてつなぐ・同じ seed）。
+- §4-1 と §7 の 8 が `wav` だけの理由に挙げる「第三者バイナリ不同梱」は、v2.2.0 から言い方が合わない（CPU（高速）の実行ファイルを、
+  自分たちで組んで同梱する）＝**理由は「mp3 などへ直す ffmpeg を同梱していない」と読み替える**。`wav` だけ、は変わらない。
+- §11 の表に 1 行足りない＝**D-11**（契約 ⑼）＝キャプションの 2 本立てと系統。**任意**。
+
+### 16-6 仮の既定＝司令官が聴いて決めるまで（`docs/design/cpu-fast.md` §9 の 2〜5）
+
+後の版で変わりうる。本体はこれを当てにした作りをしないこと（**欄の名前と形は動かない**）。
+
+1. `caption` 1 本・参照なし・v5 のとき、声と話し方の**両方の枠に同じ文**を入れる。
+2. 絵文字だけのコメントを v5 では無音にする。
+3. 音に戻す部品（復号器）の既定＝`w768-48k`（要求では選べない・アプリの設定）。
+4. 視聴者の括弧を無害にする・辞書の読みに v5 の指示（タグ）は書けない。
+5. 絵文字 → 指示の言い回しと、気持ちを次の文へ持ち越さない扱い。参照音声のある話者で `voice_caption` を使わず 200 にする扱い。
+
+### 16-7 まだ確かめていない事
+
+- **音を人が聴いていない**（形・長さ・大きさだけを見た）。本体を繋いだ通しもまだ。
+- 速さは 1 台だけ（Ryzen AI Max+ 395・8 スレッド・短い文 0.1〜0.2 秒・342 字で 1.7 秒）。ほかの CPU では未計測。
+- `speed` を 1.2 より上げると、v5 は文末を落とすことがある（元のプログラムの文書の記載・エラーは出ない）。
