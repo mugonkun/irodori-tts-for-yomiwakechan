@@ -177,7 +177,8 @@ def test_the_emoji_rule_per_family(client, monkeypatch):
     params = client.get("/params").json()
     assert params["rules"]["emoji"] == {
         "passthrough": [],
-        "mapped_to_tags": supported,
+        "mapped_to_tags": [emoji for emoji in supported if emoji != "\U0001F4E2"],
+        "removed": ["\U0001F4E2"],  # no tag comes near an echo
         "others": "removed",
         "nothing_to_pronounce": "silent_wav_200",
     }

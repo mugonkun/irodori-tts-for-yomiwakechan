@@ -25,7 +25,8 @@ Order of use (v5 only; every step before it is the same as for v4)::
 
     filter_text -> clip_graphemes -> neutralise_brackets
         -> is-there-anything-to-say check on strip_for_speech_check(text)
-        -> split into chunks -> emit_tags(chunk) for EACH chunk
+        -> split into chunks (whole split_sentences pieces)
+        -> emit_tags(chunk) for EACH chunk
 
 The check comes before the tags because tags are Latin letters: ``[pause]``
 alone would pass for speech.  Never clip after ``emit_tags``: a tag cut open
@@ -48,6 +49,7 @@ import ywk_emoji
 __all__ = [
     "neutralise_brackets",
     "strip_for_speech_check",
+    "split_sentences",
     "emit_tags",
     "alone_tag",
     "TagResult",
@@ -254,13 +256,24 @@ def neutralise_brackets(text: str) -> str:
 # ---------------------------------------------------------------------------
 # Is there anything to say?
 # ---------------------------------------------------------------------------
-#: Digits by category, but deleted by the normalisers of both v4 and v5, so
-#: they are never voiced (⑦ and up survive as 7, 8, ...).
-_UNVOICED = frozenset("①②③④⑤⑥")
+#: Digits by category, but the normalisers of both v4 and v5 delete ①-⑥ (⑦ and
+#: up survive as 7, 8, ...) and turn 〇 into the symbol ○: never voiced.
+_UNVOICED = frozenset("①②③④⑤⑥〇")
+#: Both wave dashes are normalised to the long-vowel mark.
+_WAVES = frozenset("\U0000301C\U0000FF5E")
+
+
+def _voiced_form(ch: str) -> str:
+    """``ch`` as the model's normaliser leaves it (what matters of it here)."""
+    if ch in _UNVOICED:
+        return ""
+    return "ー" if ch in _WAVES else unicodedata.normalize("NFKC", ch)
 
 
 def _is_word(ch: str) -> bool:
-    return unicodedata.category(ch)[0] in ("L", "N") and ch not in _UNVOICED
+    """Judged after normalisation, as the server's own check does: ``㈱`` is
+    read as 株, and ``〜`` as a long vowel."""
+    return any(unicodedata.category(one)[0] in ("L", "N") for one in _voiced_form(ch))
 
 
 def strip_for_speech_check(text: str) -> str:
@@ -268,10 +281,18 @@ def strip_for_speech_check(text: str) -> str:
 
     ``ywk_emoji.is_pronounceable`` accepts a supported emoji on its own, which
     is right for v4 (``😭`` is a sob).  On v5 ask it about this string instead:
-    it then answers for the words alone.
+    it then answers for the words alone, the same before and after the
+    normaliser -- hence a symbol that is read as a word (``℃``) appears here in
+    its normalised form.
     """
-    text = _EMOJI_RE.sub("", ywk_emoji.filter_text(text).text)
-    return "".join(ch for ch in text if ch not in _UNVOICED)
+    out: list[str] = []
+    for ch in _EMOJI_RE.sub("", ywk_emoji.filter_text(text).text):
+        looks_like_word = unicodedata.category(ch)[0] in ("L", "N")
+        if looks_like_word == _is_word(ch):
+            out.append(ch)
+        elif not looks_like_word:
+            out.append(_voiced_form(ch))
+    return "".join(out)
 
 
 def alone_tag(text: str) -> str | None:
@@ -324,12 +345,14 @@ class _Piece:
     sources: set[int] = field(default_factory=set)  # _Seen.at
     pause: bool = False
     sounds: bool = False  # an event: something is heard at this very point
+    delivery: bool = False  # a feeling or the reset: in force until the next one
 
 
 @dataclass
 class _Segment:
     """A sentence, as far as tags are concerned."""
 
+    start: int = 0  # where it begins in the text
     body: list[str | _Seen] = field(default_factory=list)  # characters and ⏸️
     lead: list[_Seen] = field(default_factory=list)
     trail: list[_Seen] = field(default_factory=list)
@@ -338,22 +361,35 @@ class _Segment:
     #: Finished, but still taking the punctuation and spaces that follow.
     closed: bool = False
     has_word: bool = False
+    #: A comma came after the trailing emoji: a further emoji opens the next
+    #: phrase (疲れた😭、😊もう寝る).
+    parted: bool = False
+    line: int = 0
 
 
 _NEWLINES = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 _TERMINATORS = frozenset("。｡．.!！?？…")
-_CLOSERS = frozenset("」』）)】\"'")
+_CLOSERS = frozenset("」｣』）)】〉》〕｝}”’〞〟\"'")
+_COMMAS = frozenset("、､，,・･：:；;")
+#: What else stays with a finished sentence: drawn-out vowels and ornaments.
+_ORNAMENTS = _WAVES | frozenset("ー♪♫♬♡♥☆★")
+_STAYS = _TERMINATORS | _CLOSERS | _COMMAS | _ORNAMENTS
+#: So does a laugh -- but not the "w" of a word, nor 笑 in 笑った.
+_LAUGH_RE = re.compile(r"[wｗ]+(?![0-9A-Za-z０-９Ａ-Ｚａ-ｚ])|[（(]笑+[）)]|笑+(?!\w)")
 #: Scopes with the delivery tag inside; the other three take it in front.
 #: Both as the official examples have it.
 _DELIVERY_INSIDE = frozenset({"soft", "whisper"})
 
 
-def _between_digits(text: str, at: int) -> bool:
-    return (
-        0 < at < len(text) - 1
-        and unicodedata.category(text[at - 1]) == "Nd"
-        and unicodedata.category(text[at + 1]) == "Nd"
-    )
+def _dot_ends(text: str, at: int) -> bool:
+    """Is the dot at ``at`` a full stop?  Not in ``3.5``, ``No.1`` or
+    ``example.com``: a tag there would cut a word in two.  ``．`` is the same dot
+    after NFKC, and so are full-width letters and digits behind it."""
+    after = text[at + 1 : at + 2]
+    if not after or after.isspace():
+        return True
+    folded = unicodedata.normalize("NFKC", after)
+    return not after.isascii() and not (folded.isascii() and folded.isalnum())
 
 
 def _split(text: str) -> tuple[list[_Segment], list[_Seen]]:
@@ -361,6 +397,7 @@ def _split(text: str) -> tuple[list[_Segment], list[_Seen]]:
     segments = [_Segment()]
     seen: list[_Seen] = []
     run = 0
+    line = 0
     at = 0
     while at < len(text):
         cur = segments[-1]
@@ -375,6 +412,9 @@ def _split(text: str) -> tuple[list[_Segment], list[_Seen]]:
                 cur.body.append(one)  # in place; it does not end the sentence
             else:
                 one = _Seen(len(seen), run, row)
+                if cur.parted:
+                    cur = _Segment(match.start(), line=line)
+                    segments.append(cur)
                 if cur.has_word:  # 疲れた😭 -- it is about what was just said
                     if cur.trail_at is None:
                         cur.trail_at = len(cur.body)
@@ -388,39 +428,87 @@ def _split(text: str) -> tuple[list[_Segment], list[_Seen]]:
         ch = text[at]
         if ch in _NEWLINES:
             run += 1
+            line += 1
             cur.body.append(ch)
-            segments.append(_Segment())
+            segments.append(_Segment(at + 1, line=line))
         elif ch.isspace():
             cur.body.append(ch)
         else:
             run += 1
-            # 3.5 is one number.  (Its full-width dot too: NFKC makes them the
-            # same, and a reset tag inside a number would split its reading.)
-            ends = ch in _TERMINATORS and not (ch in ".．" and _between_digits(text, at))
-            if cur.closed and not ends and ch not in _CLOSERS:
-                cur = _Segment()
+            laugh = _LAUGH_RE.match(text, at) if cur.closed else None
+            if laugh is not None:
+                cur.body.extend(laugh.group(0))
+                cur.has_word = True
+                at = laugh.end()
+                continue
+            if cur.closed and ch not in _STAYS:
+                cur = _Segment(at, line=line)
                 segments.append(cur)
             cur.body.append(ch)
-            cur.closed = cur.closed or ends
+            if ch in _TERMINATORS and (ch not in ".．" or _dot_ends(text, at)):
+                cur.closed = True
+            cur.parted = cur.parted or (bool(cur.trail) and ch in _COMMAS)
             cur.has_word = cur.has_word or _is_word(ch)
         at += 1
 
-    # A sentence without words has nothing to colour: its emoji go to the
-    # sentence before it, or to the one after when it is the first.
-    previous: _Segment | None = None
-    waiting: list[_Seen] = []
-    for segment in segments:
-        if segment.has_word:
-            segment.lead[:0] = waiting
-            waiting = []
-            previous = segment
-        elif previous is not None:
-            previous.trail.extend(segment.lead)
+    homes = _homes(segments)
+    ahead: list[_Seen] = []
+    for index, segment in enumerate(segments):
+        if homes[index] == index:
+            segment.lead[:0] = ahead
+            ahead = []
+        elif homes[index] < index:
+            segments[homes[index]].trail.extend(segment.lead)
             segment.lead = []
         else:
-            waiting.extend(segment.lead)
+            ahead.extend(segment.lead)
             segment.lead = []
     return segments, seen
+
+
+def _homes(segments: list[_Segment]) -> list[int]:
+    """For every segment the index of the sentence it goes with.
+
+    One with words is its own.  One without has nothing to colour: it, and any
+    emoji in it, goes to the sentence before, except where that is on another
+    line and words follow on this one (負けた。⏎…😭まじか); and forward when
+    nothing came before.  Without any words all of it is one, the first.
+    """
+    homes: list[int] = []
+    previous: int | None = None
+    for index, segment in enumerate(segments):
+        if not segment.has_word:
+            homes.append(-1)
+            continue
+        for back in range(index - 1, -1 if previous is None else previous, -1):
+            forward = previous is None or (
+                segments[back].line == segment.line != segments[previous].line
+            )
+            homes[back] = index if forward else previous
+        homes.append(index)
+        previous = index
+    return [(previous or 0) if home < 0 else home for home in homes]
+
+
+def split_sentences(text: str) -> list[str]:
+    """Cut ``text`` at the borders ``emit_tags`` works with.  Pure.
+
+    The pieces join up to exactly ``text``.  Every piece has words (unless the
+    text has none; then it is one piece), its closing marks and brackets, and
+    all the emoji that ``emit_tags`` counts to it.  So the feelings come out the
+    same whether ``emit_tags`` sees the whole or groups of whole pieces.  A
+    newline always ends a sentence; blank or wordless lines go with a neighbour.
+    """
+    if not text:
+        return []
+    segments, _ = _split(text)
+    homes = _homes(segments)
+    cuts = [
+        segment.start
+        for index, segment in enumerate(segments)
+        if index and homes[index] != homes[index - 1] and segment.start < len(text)
+    ]
+    return [text[a:b] for a, b in zip([0, *cuts], [*cuts, len(text)])]
 
 
 def _choose_delivery(emojis: list[_Seen]) -> tuple[str, list[EmojiTag]]:
@@ -504,9 +592,9 @@ def _render(segments: list[_Segment]) -> list[_Piece]:
             if in_force is not None and in_force.text == delivery_text:
                 in_force.sources |= standing_for  # still colouring; say it once
             else:
-                delivery = tag(delivery_text, standing_for)
+                delivery = tag(delivery_text, standing_for, delivery=True)
         elif segment.has_word and RESET_TAG and in_force and in_force.text != RESET_TAG:
-            delivery = tag(RESET_TAG, set())
+            delivery = tag(RESET_TAG, set(), delivery=True)
         if delivery is not None:
             in_force = delivery
 
@@ -565,10 +653,25 @@ def _tidy_pauses(pieces: list[_Piece]) -> list[_Piece]:
 
 
 def _cap(pieces: list[_Piece]) -> list[_Piece]:
-    kept: set[int] = set()
-    for piece in pieces:
-        if piece.kind == "tag" and len(kept) < MAX_TAGS_PER_CHUNK:
-            kept.add(piece.group)
+    """Keep the first ``MAX_TAGS_PER_CHUNK`` tags, whole pairs only.
+
+    A feeling must not run on because the tag that ends it fell to the cap.
+    Then either the feeling goes too (it was the last tag kept), or a reset
+    takes the place of what followed it.
+    """
+    groups = list(dict.fromkeys(piece.group for piece in pieces if piece.kind == "tag"))
+    kept = set(groups[:MAX_TAGS_PER_CHUNK])
+    deliveries = [piece for piece in pieces if piece.delivery]
+    inside = [piece for piece in deliveries if piece.group in kept]
+    if RESET_TAG and inside and len(inside) < len(deliveries) and inside[-1].text != RESET_TAG:
+        last = groups[len(kept) - 1]
+        ending = deliveries[len(inside)]
+        if inside[-1].group == last:
+            ending = inside.pop()
+        kept.discard(last)
+        if inside and inside[-1].text != RESET_TAG:
+            ending.text, ending.sources = RESET_TAG, set()
+            kept.add(ending.group)
     return [piece for piece in pieces if piece.kind != "tag" or piece.group in kept]
 
 

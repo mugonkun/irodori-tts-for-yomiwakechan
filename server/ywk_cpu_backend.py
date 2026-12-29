@@ -21,8 +21,10 @@ measured on this PC, 2026-12-29):
 
 * It speaks one request at a time and **cannot be cancelled**; to abort is to
   kill it.  Starting again takes 0.6 s, or 1.2 s with thirteen voices.
-* Voices are fixed when it starts and come from *voice files* it makes itself
-  out of a WAVE recording (0.5-1.6 s each).  A new voice means a new child.
+* Voices come from *voice files* it makes itself out of a WAVE recording
+  (0.5-1.6 s each).  Our build takes a new one while it runs (``add_voice``,
+  patches/irodori-cpu/0002); the original only at its start, which then means a
+  new child.  Neither can drop a voice.
 * It refuses instead of clamping: an unknown key, a caption over 256 tokens, a
   length outside 0.5-60 s, a voice caption next to a recording, a text that
   needs several requests in the voice ``none``.  v4 answers 200 to all of
@@ -116,8 +118,26 @@ VOICE_RECIPE = "irodori-cpu-voice/1"
 VOICE_SUFFIX = ".voice.gguf"
 #: The child takes at most 120 s of recording.
 VOICE_MAX_SECONDS = 120.0
+#: It counts each recording in whole frames of 0.04 s, so several that add up to
+#: exactly 120 s are over.  This much is left free per recording.
+VOICE_MARGIN_S = 0.1
+#: A last piece shorter than this is left out; under one frame it is refused.
+VOICE_LEAST_SECONDS = 1.0
+#: What ``irodori-cpu voice`` says when the *recording* is at fault.  It ends
+#: with exit code 1 for everything else as well (a full disk, no memory).
+_RECORDING_REFUSED = (
+    "shorter than one",
+    "cannot resample",
+    "a reference is at most",
+    "frames of the codec together",
+)
+#: How long a voice file the child refused twice is not made again.
+SPOILED_REST_S = 300.0
 #: How often the voices folder is looked at for new and deleted speakers.
 VOICE_POLL_S = 3.0
+#: A round that failed over something passing is repeated after this long, then
+#: after twice as long, and so on up to the second number.
+VOICE_RETRY_S = (10.0, 600.0)
 #: Windows allows 32,767 characters on a command line.
 _COMMAND_LINE_ROOM = 30000
 
@@ -138,6 +158,10 @@ class ChildGone(Exception):
 
 class VoiceUnreadable(ValueError):
     """The child started, but without the voice this request needs."""
+
+
+class RecordingBusy(ValueError):
+    """The recording is there but cannot be opened now (scanner, sync, editor)."""
 
 
 class ChildRefused(Exception):
@@ -207,6 +231,18 @@ def read_config(env: Mapping[str, str]) -> Config:
 def _note(message: str) -> None:
     sys.stderr.write(f"ywk_server: {message}\n")
     sys.stderr.flush()
+
+
+def _os_reason(exc: OSError) -> str:
+    """``[WinError 4551] ...`` -- the number and the system's sentence, no path.
+
+    The launcher knows a program that スマート アプリ コントロール stopped by that
+    number, so it has to survive into every message made out of the error.
+    """
+    if exc.strerror is None:
+        return str(exc)
+    winerror = getattr(exc, "winerror", None)
+    return f"[WinError {winerror}] {exc.strerror}" if winerror else f"[Errno {exc.errno}] {exc.strerror}"
 
 
 # ---------------------------------------------------------------------------
@@ -441,6 +477,8 @@ class Client:
         #: What the next child gets.  Least recently used first.
         self._voices: dict[str, str] = {}
         self.starts = 0
+        #: Until the program says that it does not know the message.
+        self._takes_voices = True
         self._closed = False
 
     # -- life ---------------------------------------------------------------
@@ -473,11 +511,48 @@ class Client:
         """Make the running child know exactly these voices; True if it was replaced."""
         with self._lock:
             child = self._child
-            if child is not None and child.alive and child.voices == voices:
-                return False
+            if child is not None and child.alive:
+                missing = {n: f for n, f in voices.items() if child.voices.get(n) != f}
+                # A voice that is gone takes a new child: it cannot forget one.
+                if not set(child.voices) - set(voices) and all(
+                    self._add_voice(child, name, filename) for name, filename in missing.items()
+                ):
+                    self._voices = dict(voices)
+                    return False
             self._voices = dict(voices)
             self._restart()
             return True
+
+    def _add_voice(self, child: _Child, name: str, filename: str) -> bool:
+        """Give the running child one more voice; False = it takes a new child.
+
+        Whatever goes wrong here goes wrong again in the new child, which has
+        the handling for it (a damaged file, a program that does not start).
+        """
+        if not self._takes_voices:
+            return False
+        request_id = uuid.uuid4().hex
+        try:
+            child.send({"type": "add_voice", "id": request_id, "name": name, "path": filename})
+            deadline = time.monotonic() + self._request_timeout
+            while True:
+                message = child.receive(deadline)
+                if message.get("id") == request_id and message.get("type") in ("end", "error"):
+                    break
+        except ChildGone as exc:
+            logger.warning("%s while taking a voice", exc)
+            child.kill()
+            return False
+        if message["type"] == "end":
+            child.voices[name] = filename
+            return True
+        error = message.get("error")
+        error = error if isinstance(error, dict) else {}
+        if error.get("code") == "unsupported":
+            self._takes_voices = False
+        else:
+            logger.warning("irodori-cpu: voice file %s was not taken (%s)", filename, error.get("message"))
+        return False
 
     def _restart(self) -> _Child:
         """Replace the child; a voice file that keeps it from starting is left out."""
@@ -500,7 +575,7 @@ class Client:
             try:
                 child = _Child(self.config, folder, self._voices)
             except OSError as exc:
-                raise RuntimeError(f"irodori-cpu could not be started: {exc.strerror or exc}") from exc
+                raise RuntimeError(f"irodori-cpu could not be started: {_os_reason(exc)}") from exc
             try:
                 message = child.receive(time.monotonic() + self._ready_timeout)
             except ChildGone as exc:
@@ -543,7 +618,11 @@ class Client:
             if child is not None:
                 logger.warning("irodori-cpu: the child is gone; starting another")
             child = self._restart()
-        elif voice is not None and child.voices.get(voice[0]) != voice[1]:
+        elif (
+            voice is not None
+            and child.voices.get(voice[0]) != voice[1]
+            and not self._add_voice(child, *voice)
+        ):
             logger.info("irodori-cpu: starting again to add a voice")
             child = self._restart()
         if voice is not None and voice[0] not in child.voices:
@@ -658,9 +737,10 @@ class VoiceStore:
         self.config = config
         self.hooks = hooks
         self._lock = threading.Lock()
-        #: fingerprint -> why its recording cannot be used.  The same bytes will
-        #: not do better next time.
-        self._unusable: dict[str, str] = {}
+        #: fingerprint -> (until when, why) its recording cannot be used.  Only
+        #: verdicts about the recording itself, which the same bytes will get
+        #: again; a full disk or a locked file must not stick to a speaker.
+        self._unusable: dict[str, tuple[float, str]] = {}
         #: Files made here that the child then could not read.
         self._spoiled: dict[str, int] = {}
 
@@ -684,7 +764,8 @@ class VoiceStore:
         for path in recordings:
             digest = self.hooks.digest(path)
             if digest is None:
-                raise ValueError(f"the reference recording of this speaker cannot be read: {path.name}")
+                fault = RecordingBusy if path.is_file() else ValueError
+                raise fault(f"the reference recording of this speaker cannot be read: {path.name}")
             hasher.update(digest.encode("ascii") + b"\n")
         fingerprint = hasher.hexdigest()[:12]
         stem = self.hooks.stem(str(getattr(voice, "voice_id", "")))
@@ -712,14 +793,16 @@ class VoiceStore:
         with self._lock:
             if target.is_file():
                 return name, filename
-            known = self._unusable.get(fingerprint)
-            if known is not None:
+            until, known = self._unusable.get(fingerprint, (0.0, ""))
+            if time.monotonic() < until:
                 raise ValueError(known)
             try:
                 self._make(recordings, target, threads or self.config.threads)
             except ValueError as exc:
-                self._unusable[fingerprint] = str(exc)
+                self._unusable[fingerprint] = (float("inf"), str(exc))
                 raise
+            except OSError as exc:  # the folder, the disk, a scanner on the new file
+                raise RuntimeError(f"the voice file could not be written: {_os_reason(exc)}") from exc
             self._drop_older(target, fingerprint)
         return name, filename
 
@@ -732,9 +815,9 @@ class VoiceStore:
             room = VOICE_MAX_SECONDS
             names: list[str] = []
             for index, path in enumerate(recordings):
-                if room <= 0:
+                if index and room < VOICE_LEAST_SECONDS:
                     break
-                room -= _write_plain_wav(path, work / f"ref{index}.wav", room)
+                room -= _write_plain_wav(path, work / f"ref{index}.wav", room) + VOICE_MARGIN_S
                 names.append(f"ref{index}.wav")
             made = "made" + VOICE_SUFFIX
             command = [*self.config.command, "voice", "--model", str(self.config.model)]
@@ -748,20 +831,23 @@ class VoiceStore:
                     stderr=subprocess.PIPE,
                 )
             except OSError as exc:
-                raise RuntimeError(f"irodori-cpu could not be started: {exc.strerror or exc}") from exc
+                raise RuntimeError(f"irodori-cpu could not be started: {_os_reason(exc)}") from exc
             try:
                 _, said = process.communicate(timeout=VOICE_TIMEOUT_S)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.communicate()
                 raise RuntimeError("irodori-cpu took too long over a voice file") from None
-            if process.returncode == 1:  # it looked at the recording and said no
-                last = said.decode("utf-8", "replace").strip().splitlines()[-1:] or ["no reason given"]
-                raise ValueError(f"the reference recording of this speaker cannot be used: {last[0]}")
+            last = (said.decode("utf-8", "replace").strip().splitlines() or ["no reason given"])[-1]
+            if process.returncode == 1 and any(words in last for words in _RECORDING_REFUSED):
+                raise ValueError(f"the reference recording of this speaker cannot be used: {last}")
             if process.returncode != 0 or not (work / made).is_file():
-                raise RuntimeError(f"irodori-cpu made no voice file (exit code {process.returncode})")
+                last = last.replace(str(self.config.model), self.config.model.name)
+                raise RuntimeError(
+                    f"irodori-cpu made no voice file (exit code {process.returncode}): {last}"
+                )
             # Written under another name and moved: its writer is not atomic.
-            os.replace(work / made, target)
+            _replace_patiently(work / made, target)
         finally:
             shutil.rmtree(work, ignore_errors=True)
         logger.info("voice file made: %s in %.2fs", target.name, time.perf_counter() - started)
@@ -776,13 +862,27 @@ class VoiceStore:
         """The child could not read this file: remove it so that it is made again.
 
         Once.  A second failure means the making is at fault, and the speaker is
-        reported instead of being remade on every request.
+        reported for a while instead of being remade on every request.
         """
         self._spoiled[filename] = self._spoiled.get(filename, 0) + 1
         if self._spoiled[filename] > 1:
             fingerprint = filename[: -len(VOICE_SUFFIX)].rsplit("-", 1)[-1]
-            self._unusable[fingerprint] = "the voice file of this speaker cannot be read by irodori-cpu"
+            self._unusable[fingerprint] = (
+                time.monotonic() + SPOILED_REST_S,
+                "the voice file of this speaker cannot be read by irodori-cpu",
+            )
         _unlink(self.folder() / filename)
+
+    def clear_leftovers(self) -> None:
+        """Remove the work folders of a process that was ended in the middle:
+        each holds a copy of somebody's recording."""
+        if not self._lock.acquire(blocking=False):
+            return  # one is in use; its maker removes it
+        try:
+            for path in self.folder().glob("tmp-*"):
+                shutil.rmtree(path, ignore_errors=True)
+        finally:
+            self._lock.release()
 
     def sweep(self, voices: list[Any]) -> None:
         """Remove the files of speakers that are gone: they are somebody's voice."""
@@ -815,13 +915,37 @@ def _unlink(path: Path) -> None:
         pass
 
 
+def _replace_patiently(source: Path, target: Path) -> None:
+    """``os.replace``; Windows refuses it while a scanner holds the new file."""
+    for attempt in range(6):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == 5:
+                raise
+            time.sleep(0.1 * (attempt + 1))
+
+
+#: ``SF_ERR_SYSTEM``: the file could not be opened or read, whatever is in it.
+_SNDFILE_SYSTEM_ERROR = 2
+
+
 def _write_plain_wav(source: Path, target: Path, room: float) -> float:
     """Any recording as a plain WAVE of at most ``room`` seconds; returns its length.
 
     A WAVE goes through here as well: the program reads four sample formats and
     refuses the rest, and refuses anything over 120 s where v4 cuts.
+    ``ValueError`` is about what the recording holds, ``RuntimeError`` about
+    reading and writing files.
     """
     import soundfile as sf  # noqa: PLC0415
+
+    def reason(exc: Exception) -> str:  # soundfile's errors quote the full path
+        text = _os_reason(exc) if isinstance(exc, OSError) else str(exc)
+        for path in (source, target):
+            text = text.replace(repr(str(path)), path.name).replace(str(path), path.name)
+        return text
 
     try:
         with sf.SoundFile(str(source)) as sound:
@@ -829,13 +953,18 @@ def _write_plain_wav(source: Path, target: Path, room: float) -> float:
             data = sound.read(frames=max(1, int(room * rate)), dtype="float32", always_2d=True)
         if len(data) == 0:
             raise ValueError("it holds no sound")
+    except (RuntimeError, OSError, ValueError, TypeError) as exc:
+        if isinstance(exc, OSError) or getattr(exc, "code", None) == _SNDFILE_SYSTEM_ERROR:
+            raise RuntimeError(
+                f"the reference recording could not be read just now: {source.name}: {reason(exc)}"
+            ) from exc
+        raise ValueError(
+            f"the reference recording of this speaker cannot be used: {source.name}: {reason(exc)}"
+        ) from exc
+    try:
         sf.write(str(target), data, rate, format="WAV", subtype="PCM_24")
     except (RuntimeError, OSError, ValueError, TypeError) as exc:
-        # soundfile's own error is a RuntimeError and quotes the full path.
-        reason = str(exc).replace(repr(str(source)), source.name).replace(str(source), source.name)
-        raise ValueError(
-            f"the reference recording of this speaker cannot be used: {source.name}: {reason}"
-        ) from exc
+        raise RuntimeError(f"the recording could not be copied: {reason(exc)}") from exc
     return len(data) / rate
 
 
@@ -887,14 +1016,14 @@ def shorten_caption(caption: str, message: str) -> str:
 # ---------------------------------------------------------------------------
 
 _EMOJI = "|".join(sorted(map(re.escape, ywk_emoji.SUPPORTED_EMOJIS), key=len, reverse=True))
-_LEADING_EMOJI = re.compile(rf"(?:\s*(?:{_EMOJI}))+")
-#: Places to cut a text, best first.  Closing brackets and emoji that follow the
-#: mark stay with the sentence they belong to; ``3.5`` is not cut.
-_CUTS = tuple(
-    re.compile(rf"{mark}[」』）)】\"'\s]*(?:(?:{_EMOJI})\s*)*")
-    for mark in (r"(?:[。．!！?？…\n\r]|(?<!\d)\.|\.(?!\d))+", r"[、，,]", r"\s")
+_HAS_EMOJI = re.compile(_EMOJI)
+_LAUGHS = re.compile(r"[wｗ笑ー〜～]")
+#: Places to cut inside a sentence, best first.  What follows the mark and
+#: belongs to it stays with it; ``1,000`` is not cut.
+_COMMA, _SPACE = (
+    re.compile(rf"(?:{mark})[」』）)】\"'\s]*(?:(?:{_EMOJI})\s*)*")
+    for mark in (r"[、､]|[，,](?![0-9０-９])|(?<![0-9０-９])[，,]", r"\s")
 )
-_BOUNDARY_TAIL = tuple("。．.!！?？、，,…")
 
 
 def has_words(text: str) -> bool:
@@ -902,44 +1031,78 @@ def has_words(text: str) -> bool:
     return ywk_emoji.is_pronounceable(ywk_emoji_tags.strip_for_speech_check(text))
 
 
-def regroup_chunks(chunks: list[str]) -> list[str]:
-    """Mend what cutting at every mark does to emoji.
+def _clauses(sentence: str) -> list[str]:
+    """``sentence`` cut after its commas, every piece with words of its own.
 
-    The upstream cuts right after ``。``, so in ``負けた。😭明日は…`` the emoji
-    lands at the head of the *next* piece and would colour the wrong sentence;
-    and an emoji after the last mark becomes a piece without a word, which would
-    be dropped.  Both go back to the piece before.
+    A laugh or a drawn vowel is not enough: in ``勝った！、ｗｗ`` it belongs to
+    what came before, which ``emit_tags`` could no longer see.
     """
+
+    def stands_alone(piece: str) -> bool:
+        return has_words(_LAUGHS.sub("", piece))
+
     out: list[str] = []
-    for chunk in chunks:
-        if out:
-            lead = _LEADING_EMOJI.match(chunk) if out[-1].endswith(_BOUNDARY_TAIL) else None
-            if lead is not None:
-                out[-1] += lead.group(0)
-                chunk = chunk[lead.end() :].strip()
-                if not chunk:
-                    continue
-            if not has_words(chunk) or not has_words(out[-1]):
-                out[-1] += chunk
-                continue
-        out.append(chunk)
+    at = 0
+    for end in [*(match.end() for match in _COMMA.finditer(sentence)), len(sentence)]:
+        piece, at = sentence[at:end], end
+        if out and not (stands_alone(piece) and stands_alone(out[-1])):
+            out[-1] += piece
+        else:
+            out.append(piece)
     return out
+
+
+def split_for_speech(
+    text: str, *, min_chars: int, first_sentence_min_chars: int | None = None
+) -> list[str]:
+    """The upstream's ``_split_text_for_speech`` (app.py), with better borders.
+
+    Same policy: a chunk ends at the first border at which it has ``min_chars``
+    characters, spaces not counted, and ``first_sentence_min_chars`` holds for
+    the first border only.  But the upstream cuts right after every mark, so of
+    ``負けた！！😭`` the second ``！`` and the emoji open the *next* chunk and
+    colour the wrong sentence.  Here the borders are those of ``emit_tags``.
+    Commas count as borders, as they do upstream, except in a sentence with
+    emoji: a feeling is put at the head of its sentence, so that stays whole.
+    """
+    chunks: list[str] = []
+    current, size = "", 0
+    enough = min_chars if first_sentence_min_chars is None else first_sentence_min_chars
+    for sentence in ywk_emoji_tags.split_sentences(text):
+        for piece in [sentence] if _HAS_EMOJI.search(sentence) else _clauses(sentence):
+            current += piece
+            size += sum(not ch.isspace() for ch in piece)
+            if size >= enough:
+                chunks.append(current)
+                current, size = "", 0
+            enough = min_chars
+    chunks.append(current)
+    return [chunk.strip() for chunk in chunks if chunk.strip()] or [text]
 
 
 def split_in_two(text: str) -> tuple[str, str] | None:
     """Cut a text the child found too long, near its middle; ``None`` if it cannot be."""
+    borders: list[int] = []
+    # Commas and spaces: in sentences without emoji, and in all of them.
+    commas, spaces, any_comma, any_space = [], [], [], []
+    at = 0
+    for sentence in ywk_emoji_tags.split_sentences(text):
+        plain = _HAS_EMOJI.search(sentence) is None
+        for pattern, own, every in ((_COMMA, commas, any_comma), (_SPACE, spaces, any_space)):
+            ends = [at + match.end() for match in pattern.finditer(sentence)]
+            every.extend(ends)
+            own.extend(ends if plain else ())
+        at += len(sentence)
+        borders.append(at)
     middle = len(text) / 2
-    for inner in (0.3, 0.0):  # first where neither side is a mere scrap
-        for pattern in _CUTS:
-            ends = [
-                match.end()
-                for match in pattern.finditer(text)
-                if len(text) * inner < match.end() < len(text) * (1 - inner)
-            ]
-            for end in sorted(ends, key=lambda at: abs(at - middle)):
-                left, right = text[:end].strip(), text[end:].strip()
-                if left and right:
-                    return left, right
+    for places in ((borders, commas, spaces), (any_comma, any_space)):
+        for inner in (0.3, 0.0):  # first where neither side is a mere scrap
+            for ends in places:
+                usable = [end for end in ends if len(text) * inner < end < len(text) * (1 - inner)]
+                for end in sorted(usable, key=lambda end: abs(end - middle)):
+                    left, right = text[:end].strip(), text[end:].strip()
+                    if left and right:
+                        return left, right
     left = ywk_emoji.clip_graphemes(text, len(text) // 2)
     right = text[len(left) :]
     return (left, right) if left.strip() and right.strip() else None
@@ -1127,14 +1290,18 @@ class CpuRuntime:
                     options[option] = shorten_caption(options[option], refusal.message)
                     messages.append(f"{option} was over the model's 256 tokens and was shortened")
                     continue
-                if _too_short(refusal, options):
+                # A longer text is never too short itself: the child has cut it
+                # into sentences and means one of them, so it is cut here
+                # instead, until only that sentence gets the fixed length.
+                too_short = _too_short(refusal, options)
+                if too_short and len(text) <= SHORT_TEXT:
                     options.pop("duration_scale", None)
                     options["seconds"] = MIN_SECONDS
                     continue
-                halves = split_in_two(text) if _too_long(refusal) else None
+                halves = split_in_two(text) if too_short or _too_long(refusal) else None
                 if halves is None:
                     raise ValueError(f"irodori-cpu: {refusal.message}") from refusal
-                logger.info("text of %d characters is too long for one pass; split in two", len(text))
+                logger.info("text of %d characters cannot be said in one pass; split in two", len(text))
             parts = []
             for half in halves:
                 own = dict(options)
@@ -1180,6 +1347,10 @@ def request_options(
     )
     return options
 
+
+#: Characters.  The child cuts a text itself from 60 s of speech on (hundreds of
+#: characters); what falls under 0.5 s at four times the speed is at most 2 s long.
+SHORT_TEXT = 40
 
 _RESULTING_LENGTH = re.compile(r"the speed, is ([\d.]+(?:e[+-]?\d+)?) s, outside")
 
@@ -1304,7 +1475,6 @@ class Backend:
     def bind_upstream(self, upstream: Any) -> None:
         """Rebind three functions of the imported module (never its source)."""
         build = upstream._build_sampling_request
-        chunk = upstream._speech_chunks
 
         def build_request(payload: Any, voice: Any) -> SamplingRequest:
             request = build(payload, voice)
@@ -1315,11 +1485,9 @@ class Backend:
                 instructions=_extra_of(payload, "instructions"),
             )
 
-        def speech_chunks(payload: Any, sampling_request: Any) -> list[str]:
-            return regroup_chunks(chunk(payload, sampling_request))
-
         upstream._build_sampling_request = build_request
-        upstream._speech_chunks = speech_chunks
+        # ``_speech_chunks`` calls it by name and keeps reading the options itself.
+        upstream._split_text_for_speech = split_for_speech
         upstream.encode_audio = encode_wav
 
     def connect(self, hooks: VoiceHooks) -> None:
@@ -1337,6 +1505,7 @@ class Backend:
         """
         assert self.client is not None and self.store is not None, "connect() comes first"
         client, store = self.client, self.store
+        store.clear_leftovers()
         client.start(self._existing(store.hooks.all() or []))
         self._start_keeper()
         return CpuRuntime(client, store)
@@ -1356,37 +1525,54 @@ class Backend:
 
     def _keep_voices(self, stop: threading.Event) -> None:
         seen: Any = None
+        again_at = float("inf")
+        pause = VOICE_RETRY_S[0]
         while not stop.is_set():
             try:
                 now = self.store.signature()  # type: ignore[union-attr]
+            except Exception:  # noqa: BLE001
+                now = seen
+            if now != seen or time.monotonic() >= again_at:
                 if now != seen:
-                    seen = now
-                    self.sync_voices()
-            except Exception:  # noqa: BLE001 -- requests make their own voice; this is a head start
-                logger.warning("voice files: the round failed", exc_info=True)
+                    pause = VOICE_RETRY_S[0]
+                seen = now
+                try:
+                    complete = self.sync_voices()
+                except Exception:  # noqa: BLE001 -- requests make their own voice; this is a head start
+                    logger.warning("voice files: the round failed", exc_info=True)
+                    complete = False
+                again_at = float("inf") if complete else time.monotonic() + pause
+                pause = min(pause * 2, VOICE_RETRY_S[1])
             stop.wait(VOICE_POLL_S)
 
-    def sync_voices(self) -> None:
-        """Make missing voice files, drop orphans, and restart the child once."""
+    def sync_voices(self) -> bool:
+        """Make missing voice files, drop orphans, and tell the child once.
+
+        False when it is worth doing again: something failed that is not the
+        fault of a recording.  One speaker's failure does not stop the others.
+        """
         assert self.client is not None and self.store is not None
         voices = self.store.hooks.all()
         if voices is None:  # voices.json cannot be read: say nothing about who is gone
-            return
+            return False
+        complete = True
         self.store.sweep(voices)
         for voice in voices:
             if self._stop.is_set():
-                return
+                return False
             if VoiceStore.is_reference_free(voice) or self.store.ready(voice) is not None:
                 continue
             self.store.hooks.wait_quiet()
             try:
                 # Half the threads: somebody may be playing a game meanwhile.
                 self.store.ensure(voice, threads=max(1, self.config.threads // 2))
-            except (ValueError, RuntimeError) as exc:
+            except Exception as exc:  # noqa: BLE001
+                complete = complete and isinstance(exc, ValueError) and not isinstance(exc, RecordingBusy)
                 logger.warning("voice %s cannot be used: %s", getattr(voice, "voice_id", "?"), exc)
         self.store.hooks.wait_quiet()
         if not self._stop.is_set():
             self.client.set_voices(self._existing(voices))
+        return complete
 
     def resume(self) -> None:
         """A second server run in the same process (the tests do that)."""

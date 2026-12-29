@@ -71,6 +71,7 @@ from __future__ import annotations
 from typing import Any
 
 import ywk_emoji
+import ywk_emoji_tags
 
 SCHEMA = 1
 ENGINE = "irodori-ywk"
@@ -1209,12 +1210,18 @@ def _emoji_rules(family: str) -> dict[str, Any]:
 
     The 本体 does not read this today; it is here so the list is visible without
     opening the model repo.  v5 was not trained on emoji: the same 45 are turned
-    into its English tags instead of passing through.
+    into its English tags instead of passing through, but for the ones its tag
+    vocabulary has nothing for (📢): those are removed.
     """
     supported = list(ywk_emoji.SUPPORTED_EMOJIS)
     rules: dict[str, Any] = {"passthrough": supported}
     if family == FAMILY_V5:
-        rules = {"passthrough": [], "mapped_to_tags": supported}
+        tagged = [e for e in supported if ywk_emoji_tags.EMOJI_TAGS[e].kinds != ("remove",)]
+        rules = {
+            "passthrough": [],
+            "mapped_to_tags": tagged,
+            "removed": [e for e in supported if e not in tagged],
+        }
     rules["others"] = "removed"
     rules["nothing_to_pronounce"] = "silent_wav_200"
     return rules
@@ -1263,6 +1270,31 @@ OPENAPI_TYPE = {
 }
 
 
+#: On the schema properties that are ours and not the upstream's.
+WRAPPER_MARK = "x-ywk-wrapper-only"
+
+
+def add_wrapper_fields(properties: dict[str, Any]) -> None:
+    """List the ``wrapper_only`` rows among ``IrodoriOptions.properties``.
+
+    One the upstream has grown itself is left alone, for the check below to find.
+    """
+    for spec in IRODORI_PARAMS:
+        if spec.get("wrapper_only"):
+            properties.setdefault(
+                spec["key"],
+                {
+                    "anyOf": [
+                        {"type": OPENAPI_TYPE[spec["type"]], "maxLength": spec["max_length"]},
+                        {"type": "null"},
+                    ],
+                    "default": None,
+                    "description": spec["description"],
+                    WRAPPER_MARK: True,
+                },
+            )
+
+
 def openapi_mismatches(openapi_schema: dict[str, Any]) -> list[str]:
     """Compare this table against the live upstream openapi (腐り検知).
 
@@ -1271,7 +1303,8 @@ def openapi_mismatches(openapi_schema: dict[str, Any]) -> list[str]:
 
     ``wrapper_only`` rows are held to the opposite rule: the upstream must *not*
     have them.  If it ever grows a field of the same name, ours would shadow a
-    real one, and that has to be noticed.
+    real one, and that has to be noticed.  Those the wrapper itself added to the
+    schema (:func:`add_wrapper_fields`) carry a mark and are not meant.
     """
     problems: list[str] = []
     try:
@@ -1283,6 +1316,8 @@ def openapi_mismatches(openapi_schema: dict[str, Any]) -> list[str]:
     wrapper_only = {spec["key"] for spec in IRODORI_PARAMS if spec.get("wrapper_only")}
     ours = set(IRODORI_KEYS) - wrapper_only
     for clash in sorted(upstream_keys & wrapper_only):
+        if props[clash].get(WRAPPER_MARK):
+            continue
         problems.append(f"配布版だけの欄が openapi にも在る: {clash}")
     upstream_keys -= wrapper_only
     for missing in sorted(upstream_keys - ours):

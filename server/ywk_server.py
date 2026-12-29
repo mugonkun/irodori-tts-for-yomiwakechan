@@ -81,7 +81,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-YWK_VERSION = "2.1.4"
+YWK_VERSION = "2.2.0"
 UPSTREAM_IRODORI_TTS = "8224daf"
 UPSTREAM_SERVER = "841fb7c"
 
@@ -1813,6 +1813,8 @@ class PreparedInput:
     chars_worded: int = 0
     #: The speaker has a recording behind it (v5 then has no use for a voice caption).
     has_reference: bool = False
+    #: v5: supported emoji that no tag stands for in the end (§4-5).
+    untagged: int = 0
 
     @property
     def changed(self) -> bool:
@@ -1824,7 +1826,8 @@ class PreparedInput:
 
     @property
     def removed_count(self) -> int:
-        return 0 if self.filtered is None else len(self.filtered.removed)
+        """Emoji without any effect; on v5 one that became a tag is not among them."""
+        return self.untagged + (0 if self.filtered is None else len(self.filtered.removed))
 
     def describe(self) -> str:
         return ywk_emoji.describe(
@@ -1909,6 +1912,13 @@ def prepare_speech_input(payload: Any) -> PreparedInput:
     has_reference = not voice.no_ref
     kept = [chunk for chunk in chunks if speaks(chunk)]
     dropped = len(chunks) - len(kept)
+    # The same call on the same pieces as ``ywk_cpu_backend`` makes later; in a
+    # piece that is not spoken every emoji counts.
+    untagged = 0
+    if v5:
+        for chunk in chunks:
+            tags = ywk_emoji_tags.emit_tags(chunk)
+            untagged += tags.dropped.total() + (0 if chunk in kept else tags.mapped.total())
     if not kept:
         return PreparedInput(
             payload=payload,
@@ -1922,6 +1932,7 @@ def prepare_speech_input(payload: Any) -> PreparedInput:
             dictionary_hits=hits,
             chars_worded=len(worded),
             has_reference=has_reference,
+            untagged=untagged,
         )
 
     out_text = "".join(kept) if dropped else new_text
@@ -1937,6 +1948,7 @@ def prepare_speech_input(payload: Any) -> PreparedInput:
         dictionary_hits=hits,
         chars_worded=len(worded),
         has_reference=has_reference,
+        untagged=untagged,
     )
 
 
@@ -5505,6 +5517,7 @@ def ywk_openapi() -> dict[str, Any]:
     of the generated schema, and the 44 field names in ``IrodoriOptions`` are
     the one thing the upstream openapi *was* good for, so they are injected
     back here -- straight from the live pydantic models, not from a copy.
+    The two fields only this wrapper has are added, marked as such.
     """
     if app.openapi_schema is not None:
         return app.openapi_schema
@@ -5516,6 +5529,9 @@ def ywk_openapi() -> dict[str, Any]:
     for name, definition in model_schema.pop("$defs", {}).items():
         components.setdefault(name, definition)
     components["SpeechRequest"] = model_schema
+    options = components.get("IrodoriOptions", {}).get("properties")
+    if options is not None:
+        ywk_params.add_wrapper_fields(options)
     operation = schema.get("paths", {}).get("/v1/audio/speech", {}).get("post")
     if operation is not None:
         operation["requestBody"] = {

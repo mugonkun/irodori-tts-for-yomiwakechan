@@ -217,6 +217,14 @@ def test_the_drift_check_still_bites(client):
     ]
 
 
+def test_the_openapi_names_the_two_fields_of_ours(client):
+    props = client.get("/openapi.json").json()["components"]["schemas"]["IrodoriOptions"]["properties"]
+    marked = [key for key, prop in props.items() if prop.get(ywk_params.WRAPPER_MARK)]
+    assert marked == ["voice_caption", "instructions"]
+    for key in marked:
+        assert props[key]["anyOf"] == [{"type": "string", "maxLength": 2048}, {"type": "null"}]
+
+
 def test_startup_drift_check_is_clean(ywk):
     assert ywk.OPENAPI_DRIFT == []
 

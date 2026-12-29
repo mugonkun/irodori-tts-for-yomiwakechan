@@ -12,6 +12,9 @@ traps.  Words in the text switch on the failures:
 ``GAP``     a missing ``seq``
 
 ``FAKE_LOG`` names a file that gets every command line and every request.
+``FAKE_ADD_VOICE=1`` makes it our own build, which takes ``add_voice``
+(patches/irodori-cpu/0002); without it, it is the original, which does not.
+``FAKE_VOICE_SAYS`` makes ``voice`` end with exit code 1 and that message.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -80,6 +84,20 @@ def seconds_of(request: dict) -> float:
     return length
 
 
+def lengths(request: dict):
+    """The length of each request the text takes: one, or one per sentence
+    (speaking.cpp ``speak_text``), a refusal coming when its sentence does."""
+    try:
+        yield seconds_of(request)
+        return
+    except Refused as exc:
+        cut = re.findall(r"[^。｡！？．]+[。｡！？．]*", request["text"])
+        if (exc.code, exc.option) != ("out_of_range", "text") or len(cut) < 2:
+            raise
+    for sentence in cut:
+        yield seconds_of({**request, "text": sentence})
+
+
 def answer(request: dict, voices: dict[str, str]) -> None:
     for key in request:
         if key not in OPTIONS | {"type", "id", "text"}:
@@ -102,12 +120,15 @@ def answer(request: dict, voices: dict[str, str]) -> None:
         if request.get(key, 1) <= 0:
             raise Refused("out_of_range", key, "above 0")
 
-    text, total = request["text"], int(seconds_of(request) * RATE)
+    text = request["text"]
     sent = seq = 0
     # A sample value that tells the requests apart when they are joined.
     level = 1000 + sum(text.encode("utf-8")) % 1000
-    while sent < total:
-        size = min(RATE, total - sent)
+    for size in (
+        min(RATE, total - at)
+        for total in (int(length * RATE) for length in lengths(request))
+        for at in range(0, total, RATE)
+    ):
         pcm = level.to_bytes(2, "little") * size
         say({"type": "chunk", "id": request["id"], "seq": seq, "pcm": base64.b64encode(pcm).decode()})
         sent += size
@@ -150,6 +171,19 @@ def worker(argv: list[str]) -> int:
     for raw in sys.stdin.buffer:
         request = json.loads(raw)
         log(request)
+        if request["type"] == "add_voice" and os.environ.get("FAKE_ADD_VOICE"):
+            path = Path(request["path"])
+            if path.is_file() and path.read_bytes()[:4] == b"GGUF":
+                voices[request["name"]] = request["path"]
+                say({"type": "end", "id": request["id"]})
+            else:
+                error = {"code": "invalid_argument", "option": "path", "message": f"cannot open {path}"}
+                say({"type": "error", "id": request["id"], "error": error})
+            continue
+        if request["type"] != "synthesize":
+            error = {"code": "unsupported", "option": "type", "message": "this worker answers chunk, synthesize"}
+            say({"type": "error", "id": request["id"], "error": error})
+            continue
         if "HANG" in request["text"]:
             time.sleep(60)
         try:
@@ -169,6 +203,9 @@ def voice(argv: list[str]) -> int:
             files.append(argv.pop(0))
     *recordings, out = files
     log({"voice": recordings, "out": out})
+    if os.environ.get("FAKE_VOICE_SAYS"):
+        print("error: " + os.environ["FAKE_VOICE_SAYS"], file=sys.stderr)
+        return 1
     for path in recordings:
         if Path(path).read_bytes()[:4] != b"RIFF":
             print(f"error: {path} is not a WAVE file", file=sys.stderr)

@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -25,6 +26,7 @@ import pytest
 import soundfile as sf
 
 import ywk_cpu_backend as cpu
+import ywk_emoji
 import ywk_emoji_tags
 from conftest import ROOT, SERVER, UPSTREAM_CORE, UPSTREAM_SERVER
 
@@ -117,6 +119,14 @@ def test_config_reads_the_four_names(tmp_path, capsys):
     config = cpu.read_config({**env, cpu.THREADS_ENV: "0", cpu.DECODER_ENV: "best"})
     assert (config.threads, config.decoder) == (cpu.default_threads(), "w768-48k")
     assert capsys.readouterr().err.count("ywk_server: ") == 2
+
+
+@pytest.mark.parametrize(
+    ("cores", "want"), [(None, 2), (1, 2), (4, 2), (6, 3), (12, 6), (16, 8), (32, 8)]
+)
+def test_half_the_cpu_and_eight_at_most(monkeypatch, cores, want):
+    monkeypatch.setattr(os, "cpu_count", lambda: cores)  # the sentence the launcher shows
+    assert cpu.default_threads() == want
 
 
 @pytest.mark.parametrize("name", [cpu.EXE_ENV, cpu.MODEL_ENV])
@@ -314,6 +324,15 @@ def test_t3_long_text_at_low_speed_is_split(world):
     assert result.audio.shape[1] == pytest.approx(5.2 * 12 * 48000, abs=4)
 
 
+def test_a_short_sentence_in_a_long_text_does_not_shorten_the_text(world):
+    # The child cuts a text over 60 s itself and refuses one sentence of it.
+    long = "あいうえおかきくけこさしすせそたちつて。" * 60  # 120 s, 80 s at this speed
+    result = world.speak(long + "草｡" + long, voice=world.speaker(), duration_scale=1 / 1.5)
+    fixed = [r["text"] for r in world.requests() if "seconds" in r]
+    assert all(len(text) <= cpu.SHORT_TEXT and "草" in text for text in fixed)
+    assert result.audio.shape[1] > 155 * 48000
+
+
 @pytest.mark.parametrize(("given", "want"), [(0.1, 0.5), (5.0, 5.0), (600.0, 60.0)])
 def test_t4_seconds_are_clamped_and_go_alone(world, given, want):
     world.speak(seconds=given, duration_scale=0.7)
@@ -363,8 +382,14 @@ def test_lone_surrogates_do_not_reach_the_pipe(world):
         ("「一二三。」四五六", ("「一二三。」", "四五六")),
         ("一二三。\U0001F62D四五六", ("一二三。\U0001F62D", "四五六")),
         ("一二三、四五六", ("一二三、", "四五六")),
+        ("一二｡三四五六七八", ("一二｡", "三四五六七八")),
         ("円周率は3.14159です", ("円周率は3.", "14159です")),  # no mark at all: the middle
         ("一二三四", ("一二", "三四")),
+        ("一二三！！\U0001F62D四五六七", ("一二三！！\U0001F62D", "四五六七")),
+        ("「一二三。」\U0001F62D四五六七", ("「一二三。」\U0001F62D", "四五六七")),
+        ("一二三。\n\U0001F62D四五六七", ("一二三。", "\U0001F62D四五六七")),
+        ("一。二三四、五六七八\U0001F62D", ("一。", "二三四、五六七八\U0001F62D")),
+        ("一二三四、五六七八\U0001F62D", ("一二三四、", "五六七八\U0001F62D")),  # too long all the same
         ("一", None),
     ],
 )
@@ -419,15 +444,155 @@ def test_a_piece_without_words_is_not_sent(world):
     assert not result.audio.any() and result.audio.shape == (1, 4800)
 
 
-def test_chunks_give_emoji_back_to_their_sentence():
-    cry = "\U0001F62D"
-    assert cpu.regroup_chunks(["負けた。", cry + "明日は勝つ。"]) == ["負けた。" + cry, "明日は勝つ。"]
-    assert cpu.regroup_chunks(["負けた。", cry]) == ["負けた。" + cry]
-    assert cpu.regroup_chunks([cry + "。", "明日は勝つ。"]) == [cry + "。明日は勝つ。"]
-    assert cpu.regroup_chunks(["一", cry + "二"]) == ["一", cry + "二"]  # not cut at a mark
-    assert cpu.regroup_chunks([cry, cry]) == [cry + cry]
-    assert cpu.regroup_chunks(["一。", "二。"]) == ["一。", "二。"]
-    assert cpu.regroup_chunks([]) == []
+def bound_splitter(**options):
+    """The upstream's own ``_speech_chunks`` with our borders bound into it, and
+    the chunks it makes of a text -- options read, defaults applied, by the upstream."""
+    from irodori_openai_tts import app as upstream
+
+    options.setdefault("chunking_enabled", True)  # conftest's environment turns it off
+    names = ("_build_sampling_request", "_split_text_for_speech", "encode_audio")
+    before = {name: getattr(upstream, name) for name in names}
+
+    def chunks(text, bind=True):
+        payload = upstream.SpeechRequest(
+            model="irodori-tts", input=text, voice="x", irodori=upstream.IrodoriOptions(**options)
+        )
+        request = types.SimpleNamespace(seconds=options.get("seconds"))
+        try:
+            if bind:
+                cpu.Backend.bind_upstream(None, upstream)
+            return upstream._speech_chunks(payload, request)
+        finally:
+            for name, value in before.items():
+                setattr(upstream, name, value)
+
+    return chunks
+
+
+#: 91 characters, over the upstream's default of 80; no mark inside.
+LOST = "きのうのたいかいは" * 9 + "負け方をしたんだよなあ"
+WON = "明日は絶対に勝つから見ていてね"
+CRY = "[tearful, trembling]"
+WARM = "[cheerful, warm]"
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        (f"{LOST}！！😭{WON}", [f"{CRY}{LOST}！！", WON]),
+        (f"{LOST}！？😭{WON}", [f"{CRY}{LOST}！？", WON]),
+        (f"{LOST}。。。😭{WON}", [f"{CRY}{LOST}。。。", WON]),
+        (f"「{LOST}。」😭{WON}", [f"{CRY}「{LOST}。」", WON]),
+        (f"{LOST}。😭😭 {WON}", [f"{CRY}{LOST}。[sobbing gasp]", WON]),
+        (f"{LOST}😭{WON}", [f"{CRY}{LOST}", WON]),
+        (f"{LOST}😭、😊{WON}", [f"{CRY}{LOST}、", f"{WARM}{WON}"]),
+        (f"{LOST}。\n😊{WON}", [f"{LOST}。", f"{WARM}{WON}"]),
+        (f"{LOST}！\n\n😭{WON}", [f"{LOST}！", f"{CRY}{WON}"]),
+        (f"{LOST}、\n😭{WON}", [f"{LOST}、", f"{CRY}{WON}"]),
+        (f"{LOST}。\r\n…😭{WON}", [f"{LOST}。", f"…{CRY}{WON}"]),
+        (f"{LOST}。\n😭", [f"{CRY}{LOST}。\n"]),  # nothing follows: about what was said
+        (f"😊。{LOST}。😭", [f"。[cheerful, tearful]{LOST}。"]),
+        (f"{LOST}！、ｗｗ「{WON}😊", [f"{LOST}！、ｗｗ", f"{WARM}「{WON}"]),
+        # A comma does not part an emoji from the head of its sentence ...
+        (f"{LOST}、{WON}😭", [f"{CRY}{LOST}、{WON}"]),
+        # ... and is a border as ever where there is none.
+        (f"{LOST}、{WON}。", [f"{LOST}、", f"{WON}。"]),
+    ],
+    ids=range(16),
+)  # fmt: skip
+def test_an_emoji_stays_with_its_sentence_when_a_text_is_cut(text, want):
+    chunks = bound_splitter()(text)
+    assert [ywk_emoji_tags.emit_tags(chunk).text for chunk in chunks] == want
+
+
+def test_the_chunk_options_are_still_the_upstreams():
+    text = "はじめに。つぎです！さいご？おわり"
+    both = [f"{LOST}。{WON}。{LOST}、{LOST}。{WON}", "短い。", text, "  \n", "3.5、1,000円です。" * 30]
+    for options in (
+        {}, {"chunk_min_chars": 1}, {"chunk_min_chars": 7}, {"chunking_enabled": False},
+        {"first_sentence_chunk_min_chars": 1}, {"first_sentence_chunk_min_chars": 6}, {"seconds": 5.0},
+    ):  # fmt: skip
+        chunks = bound_splitter(**options)
+        for one in both[:4]:  # with single marks and no emoji: the very same cuts
+            assert chunks(one) == chunks(one, bind=False), (options, one)
+    assert bound_splitter(chunk_min_chars=1)(text) == ["はじめに。", "つぎです！", "さいご？", "おわり"]
+    assert bound_splitter(first_sentence_chunk_min_chars=1)(text) == ["はじめに。", "つぎです！さいご？おわり"]
+    for chunk in bound_splitter(chunk_min_chars=1)(both[4]):  # the upstream cuts these numbers in two
+        assert chunk in ("3.5、", "1,000円です。")
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException, match="chunk_min_chars must be greater"):
+        bound_splitter(chunk_min_chars=0)(text)
+
+
+_SPOKEN = ["負けた", "明日は勝つ", "No.1", "3.5", "1,000", "え", "Hello", "ｗｗ", "笑", "ー", "㈱", LOST]
+_POINTS = ["。", "！！", "！？", "。。。", "…", "、", ".", "」", "「", "）", " ", "　", "\n", "\r\n", "\n\n"]
+#: Without ⏸️, which belongs to no sentence: at a cut the gap between two chunks is the pause.
+_FEELINGS = [e for e in ywk_emoji_tags.EMOJI_TAGS if not ywk_emoji_tags.EMOJI_TAGS[e].pause]
+
+
+def _in_force(text):
+    """Every character that is no space, with the feeling or scope that colours it
+    (the reset counts as none), and the sounds where they are heard.  Marks come
+    without their colour: a "…" that opens a line has that of the line before,
+    unless a cut lies between."""
+    feelings = {f"[{', '.join(row.delivery)}]" for row in ywk_emoji_tags._ROWS if row.delivery}
+    sounds = {f"[{row.event}]" for row in ywk_emoji_tags._ROWS if row.event}
+    feeling = scope = ""
+    out, at = [], 0
+    while at < len(text):
+        if text[at] in "[<":
+            end = text.index("]" if text[at] == "[" else ">", at) + 1
+            tag, at = text[at:end], end
+            if tag.startswith("<"):
+                scope = "" if tag.startswith("</") else tag
+            elif tag in sounds and tag not in feelings:
+                out.append(tag)
+            else:
+                feeling = "" if tag == ywk_emoji_tags.RESET_TAG else tag
+            continue
+        if not text[at].isspace():
+            word = ywk_emoji_tags._is_word(text[at])
+            out.append((text[at], feeling, scope) if word else text[at])
+        at += 1
+    return out
+
+
+def test_cutting_a_text_changes_no_feeling(monkeypatch):
+    """Tags of the chunks == tags of the uncut text, whatever the text."""
+    monkeypatch.setattr(ywk_emoji_tags, "MAX_TAGS_PER_CHUNK", 10**6)  # counted per chunk
+    rng = random.Random(8)
+    cut = 0
+    for round_ in range(4000):
+        pools = [_SPOKEN, _SPOKEN, _POINTS, _POINTS, _FEELINGS]
+        raw = "".join(rng.choice(rng.choice(pools)) for _ in range(rng.randrange(1, 60)))
+        text = ywk_emoji_tags.neutralise_brackets(ywk_emoji.filter_text(raw).text)
+        least = 80 if round_ % 2 else rng.choice([1, 5, 20])
+        chunks = cpu.split_for_speech(
+            text, min_chars=least, first_sentence_min_chars=rng.choice([None, 1, 10])
+        )
+        cut += len(chunks) > 1
+
+        def dense(value):
+            return "".join(value.split())
+
+        assert dense("".join(chunks)) == dense(text), repr(text)
+        if cpu.has_words(text):
+            assert all(cpu.has_words(chunk) for chunk in chunks), repr(text)
+        for chunk in chunks[1:-1]:
+            assert len(dense(chunk)) >= least, repr(text)
+        parts = [ywk_emoji_tags.emit_tags(chunk).text for chunk in chunks]
+        whole = ywk_emoji_tags.emit_tags(text).text
+        assert [x for part in parts for x in _in_force(part)] == _in_force(whole), repr(text)
+    assert cut > 2000
+
+
+def test_cutting_is_fast_enough():
+    for text in ("あ、" * 2048, "あ。😭" * 1365, "、" * 4096, "。😭" * 2048, "1," * 2048, "\n" * 4096, "あ " * 2048):
+        started = time.perf_counter()
+        cpu.split_for_speech(text, min_chars=1, first_sentence_min_chars=1)
+        cpu.split_in_two(text)
+        assert time.perf_counter() - started < 2
 
 
 # ---------------------------------------------------------------------- voices
@@ -454,6 +619,49 @@ def test_a_voice_is_made_once_and_adding_one_restarts_the_child(world):
     assert (len(world.made()), len(world.workers())) == (2, 2)
     world.speak(voice=first)
     assert len(world.workers()) == 2, "the new child knows both"
+
+
+def added(world):
+    return [entry["path"] for entry in world.entries() if entry.get("type") == "add_voice"]
+
+
+def test_a_worker_that_takes_voices_is_not_restarted(world, monkeypatch):
+    monkeypatch.setenv("FAKE_ADD_VOICE", "1")
+    world.client.start()
+    first = world.speaker("甲", name="a.wav")
+    world.speak(voice=first)
+    second, third = world.speaker("乙", name="b.wav", level=0.2), world.speaker("丙", name="c.wav", level=0.3)
+    world.backend.sync_voices()
+    for voice in (second, third, first):
+        world.speak(voice=voice)
+    assert len(world.workers()) == 1 and len(added(world)) == 3
+    assert all(path.isascii() and os.sep not in path for path in added(world))
+    # It cannot forget a voice: a speaker that is gone still takes a new child.
+    world.voices.remove(second)
+    world.backend.sync_voices()
+    assert len(world.workers()) == 2 and world.workers()[-1]["worker"].count("--add-voice") == 2
+    # A child started later knows the voices that were added to the one before.
+    world.client._child.kill()
+    world.speak(voice=third)
+    assert len(added(world)) == 3
+
+
+def test_a_worker_that_does_not_take_voices_is_asked_once(world):
+    world.client.start()
+    for index in range(3):
+        world.speak(voice=world.speaker(f"声{index}", name=f"{index}.wav", level=0.1 + index / 20))
+    assert len(added(world)) == 1
+    assert len(world.workers()) == 4
+
+
+def test_a_damaged_file_given_to_a_running_worker_is_made_again(world, monkeypatch):
+    monkeypatch.setenv("FAKE_ADD_VOICE", "1")
+    world.client.start()
+    voice = world.speaker()
+    _, filename = world.store.ensure(voice)
+    (world.store.folder() / filename).write_bytes(b"junk")
+    assert world.speak(voice=voice).audio.shape[1] > 0
+    assert len(world.made()) == 2
 
 
 def test_a_finished_voice_does_not_wait_for_one_in_the_making(world):
@@ -500,6 +708,182 @@ def test_a_bad_recording_hurts_only_its_speaker(world):
     assert [p.name for p in world.store.folder().iterdir() if p.name.startswith("tmp-")] == []
 
 
+def pieces_made(world, monkeypatch, *seconds):
+    """How long the recordings are that ``irodori-cpu voice`` gets."""
+    paths = [str(world.recording(f"{i}.wav", seconds=s)) for i, s in enumerate(seconds)]
+    world.store.hooks = dataclasses.replace(world.store.hooks, sources=lambda v: (paths, None))
+    lengths = []
+    write = cpu._write_plain_wav
+
+    def spy(source, target, room):
+        lengths.append(write(source, target, room))
+        return lengths[-1]
+
+    monkeypatch.setattr(cpu, "_write_plain_wav", spy)
+    world.store.ensure(spec("複数"))
+    return lengths
+
+
+@pytest.mark.parametrize(
+    ("seconds", "count"), [((130.0,), 1), ((50.013, 90.007), 2), ((119.5, 30.0), 1), ((0.5, 0.5), 2), ((37.01,) * 5, 4)]
+)
+def test_several_recordings_fit_together_when_counted_in_frames(world, monkeypatch, seconds, count):
+    lengths = pieces_made(world, monkeypatch, *seconds)
+    assert len(lengths) == count
+    assert sum(-(-round(length * 48000) // 1920) for length in lengths) <= 3000  # encoder.cpp
+    assert sum(lengths) > min(sum(seconds), 120.0) - 1.5
+
+
+def test_a_full_disk_is_not_the_recordings_fault(world, monkeypatch):
+    voice = world.speaker()
+    write = sf.write
+
+    def full(file, *args, **kwargs):
+        raise sf.LibsndfileError(2, prefix=f"Error opening {file!r}: ")
+
+    monkeypatch.setattr(sf, "write", full)
+    with pytest.raises(RuntimeError, match="could not be copied") as caught:
+        world.speak(voice=voice)
+    assert str(world.root) not in str(caught.value)
+    monkeypatch.setattr(sf, "write", write)
+    assert world.speak(voice=voice).audio.shape[1] > 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="share modes are Windows'")
+def test_a_locked_recording_is_not_a_bad_recording(world, tmp_path):
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    path = world.recording()
+    handle = kernel32.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)  # shared with nobody
+    try:
+        with pytest.raises(RuntimeError, match="just now: ref.wav") as caught:
+            cpu._write_plain_wav(path, tmp_path / "out.wav", 120.0)
+        assert str(world.root) not in str(caught.value)
+    finally:
+        kernel32.CloseHandle(wintypes.HANDLE(handle))
+    assert cpu._write_plain_wav(path, tmp_path / "out.wav", 120.0) == 1.0
+
+
+@pytest.mark.parametrize(
+    ("says", "fault", "tries"),
+    [
+        ("the reference is shorter than one frame of the codec", ValueError, 1),
+        ("cannot resample 7 to 48000 Hz: their ratio", ValueError, 1),
+        ("cannot write made.voice.gguf", RuntimeError, 2),
+        ("bad allocation", RuntimeError, 2),
+    ],
+)
+def test_only_verdicts_about_the_recording_are_remembered(world, monkeypatch, says, fault, tries):
+    voice = world.speaker()
+    monkeypatch.setenv("FAKE_VOICE_SAYS", says)
+    for _ in range(2):
+        with pytest.raises(fault, match=says):
+            world.store.ensure(voice)
+    assert len(world.made()) == tries
+    monkeypatch.delenv("FAKE_VOICE_SAYS")
+    if fault is RuntimeError:
+        world.store.ensure(voice)
+
+
+def busy_replace(monkeypatch, times):
+    replace, left = os.replace, [times]
+
+    def busy(source, target):
+        if left[0] > 0:
+            left[0] -= 1
+            raise PermissionError(13, "Access is denied", str(source), 5, str(target))
+        replace(source, target)
+
+    monkeypatch.setattr(cpu.os, "replace", busy)
+    monkeypatch.setattr(cpu.time, "sleep", lambda seconds: None)
+
+
+def test_a_new_voice_file_held_by_a_scanner_is_waited_for(world, monkeypatch):
+    busy_replace(monkeypatch, 3)
+    world.store.ensure(world.speaker())
+    assert len(world.made()) == 1
+
+
+def test_one_failure_does_not_end_the_round_and_the_round_is_repeated(world, monkeypatch):
+    voices = [world.speaker(f"声{i}", name=f"{i}.wav", level=0.1 + i / 20) for i in range(2)]
+    world.client.start()
+    busy_replace(monkeypatch, 6)  # the first voice, for good
+    assert world.backend.sync_voices() is False
+    assert [world.store.ready(v) is not None for v in voices] == [False, True]
+    assert len(world.workers()[-1]["worker"]) == 6, "the other voice reached the child"
+    assert world.backend.sync_voices() is True
+    assert world.store.ready(voices[0]) is not None
+
+
+def test_the_error_of_a_busy_file_has_no_path(world, monkeypatch):
+    busy_replace(monkeypatch, 99)
+    with pytest.raises(RuntimeError, match=r"could not be written: \[WinError 5\] Access is denied$"):
+        world.store.ensure(world.speaker())
+
+
+def test_the_keeper_repeats_a_failed_round_and_rests_after_a_good_one(world, monkeypatch):
+    monkeypatch.setattr(cpu, "VOICE_POLL_S", 0.01)
+    monkeypatch.setattr(cpu, "VOICE_RETRY_S", (0.02, 0.05))
+    outcomes = [False, OSError("disk"), True]
+    rounds = []
+
+    def sync():
+        rounds.append(1)
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(world.backend, "sync_voices", sync)
+    world.backend._start_keeper()
+    deadline = time.monotonic() + 10
+    while outcomes and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.3)
+    assert len(rounds) == 3
+    assert world.backend._keeper.is_alive()
+
+
+def test_leftovers_of_an_interrupted_making_are_removed_at_load(world):
+    left = world.store.folder() / "tmp-0123456789ab"
+    left.mkdir(parents=True)
+    (left / "ref0.wav").write_bytes(b"somebody's voice")
+    voice = world.speaker()
+    _, filename = world.store.ensure(voice)
+    world.backend._load(None)
+    assert not left.exists()
+    assert (world.store.folder() / filename).is_file()
+
+
+def test_work_in_progress_is_not_a_leftover(world):
+    left = world.store.folder() / "tmp-0123456789ab"
+    left.mkdir(parents=True)
+    with world.store._lock:
+        world.store.clear_leftovers()
+    assert left.exists()
+
+
+SAC = OSError(22, "アプリケーション制御ポリシーによってこのファイルがブロックされました。", None, 4551)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows error numbers")
+def test_a_blocked_program_keeps_its_windows_error(world, monkeypatch):
+    voice = world.speaker()
+
+    def blocked(command, **kwargs):
+        raise SAC
+
+    monkeypatch.setattr(cpu, "_start_child", blocked)
+    for attempt in (world.client.start, lambda: world.store.ensure(voice), world.speak):
+        with pytest.raises(RuntimeError, match=r"could not be started: \[WinError 4551\] アプリ"):
+            attempt()
+    assert cpu._os_reason(OSError(13, "No", r"C:\Users\a b\x.exe", 5)) == "[WinError 5] No"
+    assert cpu._os_reason(OSError("just words")) == "just words"
+
+
 def test_a_damaged_voice_file_is_made_again(world):
     good, hurt = world.speaker("良", name="a.wav"), world.speaker("傷", name="b.wav", level=0.2)
     world.speak(voice=good)
@@ -520,6 +904,11 @@ def test_a_voice_file_the_child_never_accepts_is_reported(world, monkeypatch):
         with pytest.raises(ValueError, match="could not be read|cannot be read by irodori-cpu"):
             world.speak(voice=voice)
     assert world.speak().audio.shape[1] > 0
+    # Not for good: what kept the child from reading it may have passed.
+    monkeypatch.undo()
+    rest = time.monotonic() + cpu.SPOILED_REST_S
+    monkeypatch.setattr(cpu.time, "monotonic", lambda: rest)
+    assert world.store.ensure(voice)
 
 
 def test_sync_makes_the_missing_drops_the_gone_and_restarts_once(world):
@@ -616,10 +1005,12 @@ with TestClient(ywk.app, raise_server_exceptions=False) as c:
     out["ref"] = speech(voice="ずんだもん", irodori={"caption": "x", "voice_caption": "声", "instructions": "話"})
     out["latent_only"] = speech(voice="他人")
     out["emoji_only"] = speech(input="\U0001F62D")
+    out["emoji_mixed"] = speech(input="やった\U0001F606\U0001F389です\U0001F4E2")
     out["brackets"] = speech(input="[お知らせ]です<whisper>")
     long = "あいうえおかきくけこ。" * 8  # 88 characters: cut right in front of the emoji
     out["long"] = speech(input=long + "\U0001F62D" + long)
     out["sse"] = speech(input=long + "\U0001F62D" + long, stream_format="sse")
+    out["marks"] = speech(input=long[:-1] + "！！\U0001F62D" + "かきくけこ" * 18 + "。\n\U0001F60Aさしすせそ")
     out["crash"] = [speech(input="CRASHです")["status"] for _ in range(3)]
     out["after"] = c.get("/ywk/status").json()
     out["recovered"] = speech()["status"]
@@ -629,6 +1020,16 @@ with TestClient(ywk.app, raise_server_exceptions=False) as c:
     time.sleep(0.5)
     out["end"] = c.get("/ywk/status").json()
     child = ywk.CPU_BACKEND.client._child
+    if os.name == "nt":
+        import ywk_cpu_backend
+        def blocked(command, **kwargs):
+            raise OSError(22, "このファイルがブロックされました。", None, 4551)
+        ywk_cpu_backend._start_child = blocked
+        child.kill()
+        out["blocked"] = speech()
+        c.post("/ywk/warmup", json={})
+        time.sleep(1)
+        out["blocked_status"] = c.get("/ywk/status").json()
 out["child_alive"] = child.alive
 out["torch_is"] = type(sys.modules["torch"]).__name__
 sys.stdout.reconfigure(encoding="utf-8")
@@ -736,11 +1137,62 @@ def test_whole_latent_without_a_recording_is_a_clear_400(whole):
 
 def test_whole_text_path(whole):
     assert whole["emoji_only"]["headers"]["x-ywk-silent"] == "1"
+    assert whole["emoji_only"]["headers"]["x-ywk-emoji-removed"] == "1"
     assert asked(whole, "お知らせ")[0]["text"] == "（お知らせ）です"
     first, second, *_ = asked(whole, "あいう")
     assert "[" in first["text"] and "[" not in second["text"], "the feeling stays with its own sentence"
     assert first["seed"] == second["seed"] == int(whole["long"]["headers"]["x-irodori-seed"])
     assert whole["long"]["size"] > 44 + 176 * 4800 * 2 - 100
+
+
+def test_whole_an_emoji_after_two_marks_and_one_on_a_new_line(whole):
+    assert whole["marks"]["status"] == 200
+    sent = [e["text"] for e in whole["log"] if e.get("type") == "synthesize"]
+    at = next(index for index, text in enumerate(sent) if "！！" in text)
+    assert sent[at].endswith("。" + CRY + "あいうえおかきくけこ！！")
+    assert sent[at + 1 : at + 3] == ["かきくけこ" * 18 + "。", WARM + "さしすせそ"]
+
+
+def test_whole_counts_the_emoji_that_had_no_effect(whole):
+    # One emoji becomes a tag, one is unknown to the model, one has no tag.
+    assert whole["emoji_mixed"]["headers"]["x-ywk-emoji-removed"] == "2"
+    assert "x-ywk-emoji-removed" not in whole["long"]["headers"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows error numbers")
+def test_whole_a_program_blocked_later_is_named_where_the_launcher_looks(whole):
+    error = json.loads(whole["blocked"]["text"])["error"]
+    assert whole["blocked"]["status"] == 500 and "[WinError 4551] このファイル" in error["message"]
+    status = whole["blocked_status"]
+    assert status["warmup"]["state"] == "failed" and "[WinError 4551]" in status["warmup"]["error"]
+    assert status["runtime"]["loaded"] is True
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows error numbers")
+def test_whole_a_program_blocked_at_the_start_is_a_load_failure(tmp_path):
+    code = """
+import json, time, ywk_cpu_backend
+import ywk_server as ywk
+from fastapi.testclient import TestClient
+def blocked(command, **kwargs):
+    raise OSError(22, "このファイルがブロックされました。", None, 4551)
+ywk_cpu_backend._start_child = blocked
+with TestClient(ywk.app) as c:
+    for _ in range(200):
+        status = c.get("/ywk/status").json()
+        if status["runtime"]["error"]:
+            break
+        time.sleep(0.05)
+print("RESULT" + json.dumps(status))
+"""
+    done = subprocess.run(
+        [sys.executable, "-B", "-c", code], cwd=str(ROOT), env=whole_env(tmp_path),
+        capture_output=True, encoding="utf-8", timeout=60,
+    )  # fmt: skip
+    line = next(line for line in done.stdout.splitlines() if line.startswith("RESULT"))
+    assert "[WinError 4551]" in json.loads(line[6:])["runtime"]["error"]
+    assert "runtime load failed: RuntimeError: irodori-cpu could not be started: [WinError 4551]" in done.stderr
+    assert str(tmp_path) not in line
 
 
 def test_whole_stream_shows_text_and_not_tags(whole):

@@ -278,6 +278,28 @@ def test_speech_check_ignores_digits_the_model_deletes():
     assert tags.strip_for_speech_check("⑦です") == "⑦です"
 
 
+@pytest.mark.parametrize(
+    ("text", "speaks"),
+    [
+        *((text, True) for text in ("〜〜〜", "～", "♪〜", "!〜", "㈱", "㌔", "℃", "㍿😊", "㊥", "⑦")),
+        *((text, False) for text in ("〇", "①", "ﾞ", "♪", "…！", "😊", "")),
+    ],
+)
+def test_speech_check_agrees_before_and_after_the_normaliser(text, speaks):
+    """The server asks after ``normalize_text``, the backend before it."""
+    from irodori_tts.text_normalization import normalize_text
+
+    check = tags.strip_for_speech_check(text)
+    assert ywk_emoji.is_pronounceable(check) is speaks
+    assert ywk_emoji.is_pronounceable(normalize_text(check)) is speaks
+
+
+def test_a_symbol_read_as_a_word_keeps_its_emoji():
+    assert emit("㈱😭") == "[tearful, trembling]㈱"
+    assert emit("〜😭") == "[tearful, trembling]〜"
+    assert tags.alone_tag("㈱😭") is None
+
+
 # ---------------------------------------------------------------------------
 # Leading and trailing emoji, sentence borders
 # ---------------------------------------------------------------------------
@@ -323,9 +345,68 @@ def test_leading_and_trailing_runs(text, expected):
         ("😭3.5点", "[tearful, trembling]3.5点"),
         ("終わり.次😊", "終わり.[cheerful, warm]次"),
         ("2.次😊", "2.[cheerful, warm]次"),
+        # Names, abbreviations, addresses, versions.
+        ("No.1だ😊", "[cheerful, warm]No.1だ"),
+        ("Mr.Children好き😊", "[cheerful, warm]Mr.Children好き"),
+        ("vol.2😭", "[tearful, trembling]vol.2"),
+        ("ｖｏｌ．２😭", "[tearful, trembling]ｖｏｌ．２"),
+        ("example.com見て😊", "[cheerful, warm]example.com見て"),
+        ("負けた😭 v2.1.4とa.b", f"[tearful, trembling]負けた{RESET}v2.1.4とa.b"),
+        # A full stop: before a space, the end, anything not ASCII.
+        ("Hello. World😊", "Hello.[cheerful, warm]World"),
+        ("Hello.😊World", f"[cheerful, warm]Hello.{RESET}World"),
+        ("え...まじ😊", "え...[cheerful, warm]まじ"),
+        ("Hello😊.World", f"[cheerful, warm]Hello.{RESET}World"),
     ],
 )
-def test_a_dot_between_digits_does_not_end_the_sentence(text, expected):
+def test_a_dot_inside_a_word_or_number_does_not_end_the_sentence(text, expected):
+    assert emit(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("疲れた😭、もう寝る", f"[tearful, trembling]疲れた、{RESET}もう寝る"),
+        ("疲れた😭,もう寝る", f"[tearful, trembling]疲れた,{RESET}もう寝る"),
+        ("りんご😊・みかん😭", "[cheerful, warm]りんご・[tearful, trembling]みかん"),
+        ("疲れた🤭、寝る", "疲れた、[soft breathy giggle]寝る"),
+        # Past the comma a second emoji belongs to the next phrase, if any.
+        ("疲れた😭、😊もう寝る", "[tearful, trembling]疲れた、[cheerful, warm]もう寝る"),
+        ("疲れた😭、😊", "[tearful, cheerful]疲れた、"),
+        *(
+            (f"負けた😭{mark}と言った", f"[tearful, trembling]負けた{mark}{RESET}と言った")
+            for mark in "”’〉》〕」"
+        ),
+        ("負けた😭「次」", f"[tearful, trembling]負けた{RESET}「次」"),
+        ("ありがとう😊〜 また", f"[cheerful, warm]ありがとう〜{RESET}また"),
+        ("ありがとう😊♪また", f"[cheerful, warm]ありがとう♪{RESET}また"),
+        ("負けた😭ｗｗ", "[tearful, trembling]負けたｗｗ"),
+        ("負けた😭w次", f"[tearful, trembling]負けたw{RESET}次"),
+        ("負けた😭（笑）次", f"[tearful, trembling]負けた（笑）{RESET}次"),
+        ("負けた😭笑", "[tearful, trembling]負けた笑"),
+        ("負けた😭笑った", f"[tearful, trembling]負けた{RESET}笑った"),
+        ("負けた😭win", f"[tearful, trembling]負けた{RESET}win"),
+    ],
+)
+def test_what_stays_with_the_finished_sentence(text, expected):
+    assert emit(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("負けた。\n…😭まじか", "負けた。\n…[tearful, trembling]まじか"),
+        ("負けた。\n...😭まじか", "負けた。\n...[tearful, trembling]まじか"),
+        ("負けた。\n😭…まじか", "負けた。\n…[tearful, trembling]まじか"),
+        ("負けた😊\n…😭「まじか」", "[cheerful, warm]負けた\n…[tearful, trembling]「まじか」"),
+        # No words on that line: back, as for an emoji alone on it.
+        ("負けた。\n…😭\nまじか", f"[tearful, trembling]負けた。\n…\n{RESET}まじか"),
+        ("負けた。\n…😭", "[tearful, trembling]負けた。\n…"),
+        # On the same line the emoji still ends the sentence before it.
+        ("負けた。…😭まじか", f"[tearful, trembling]負けた。…{RESET}まじか"),
+    ],
+)
+def test_an_emoji_after_leading_dots_belongs_to_its_own_line(text, expected):
     assert emit(text) == expected
 
 
@@ -444,6 +525,85 @@ def test_the_cap_counts_every_kind_and_leaves_no_pause_at_the_end(monkeypatch):
     assert emit(f"あ🤭い🤭う{PAUSE}😮") == "あ[soft breathy giggle]い[soft breathy giggle]う"
     monkeypatch.setattr(tags, "MAX_TAGS_PER_CHUNK", 0)
     assert emit("Hello😊 World🤭") == "Hello World"  # the space comes back with the tag gone
+
+
+def test_the_cap_does_not_let_a_feeling_run_on(monkeypatch):
+    cry, reset = "[tearful, trembling]", RESET
+    # 1 pause + 6 pairs = 13 tags: the last feeling goes with its reset.
+    result = tags.emit_tags(f"え{PAUSE}" + "あ😭い。" * 6)
+    assert result.text.count(cry) == result.text.count(reset) == 5
+    assert result.text.endswith(f"{cry}あ{reset}い。あい。")
+    assert result.dropped == Counter({"😭": 1})
+
+    monkeypatch.setattr(tags, "MAX_TAGS_PER_CHUNK", 1)
+    assert emit("あ😭い") == "あい"
+    assert emit("あ😭") == f"{cry}あ"  # nothing was to end it
+    monkeypatch.setattr(tags, "MAX_TAGS_PER_CHUNK", 2)
+    assert emit("あ😭😭い") == f"{cry}あ{reset}い"  # the sob makes room for the reset
+    assert emit("あ😭い😊う😠") == f"{cry}あ{reset}いう"  # ended by a dropped feeling
+    monkeypatch.setattr(tags, "RESET_TAG", "")
+    assert emit("あ😭い。う😊え😠") == f"{cry}あい。[cheerful, warm]うえ"
+
+
+def _colours(text: str) -> list[tuple[str, str]]:
+    """Every character with the delivery tag in force there."""
+    sounds = {f"[{row.event}]" for row in tags._ROWS if row.event} | {"[pause]"}
+    now, out, at = "", [], 0
+    for tag in TAG_RE.finditer(text):
+        out += [(ch, now) for ch in text[at : tag.start()] if not ch.isspace()]
+        at = tag.end()
+        name = tag.group(0)
+        if name.startswith("[") and name not in sounds:
+            now = "" if name == RESET else name
+    return out + [(ch, now) for ch in text[at:] if not ch.isspace()]
+
+
+def test_under_any_cap_a_sentence_has_its_own_feeling_or_none(monkeypatch):
+    rng = random.Random(6)
+    emojis = list(ywk_emoji.SUPPORTED_EMOJIS)
+    for _ in range(3000):
+        text = prepare(_mix(rng, [_WORDS, _MARKS, emojis]))
+        monkeypatch.setattr(tags, "MAX_TAGS_PER_CHUNK", 1000)
+        free = _colours(tags.emit_tags(text).text)
+        cap = rng.randrange(0, 9)
+        monkeypatch.setattr(tags, "MAX_TAGS_PER_CHUNK", cap)
+        result = tags.emit_tags(text).text
+        assert count_tags(result) <= cap
+        capped = _colours(result)
+        assert len(free) == len(capped)
+        for (ch, wanted), (other, got) in zip(free, capped):
+            assert ch == other and (got in ("", wanted) or not tags._is_word(ch)), repr(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "pieces"),
+    [
+        ("", []),
+        ("負けた", ["負けた"]),
+        ("負けた！！😭明日", ["負けた！！😭", "明日"]),
+        ("「負けた。」😭 明日", ["「負けた。」😭 ", "明日"]),
+        ("負けた。\n😊明日", ["負けた。\n", "😊明日"]),
+        ("負けた。\n\n…😭明日", ["負けた。\n\n", "…😭明日"]),
+        ("負けた。\n😭", ["負けた。\n😭"]),
+        ("！😭\n！負けた", ["！😭\n！負けた"]),
+        ("疲れた😭、😊もう寝る", ["疲れた😭、", "😊もう寝る"]),
+        ("No.1だ。3.5点", ["No.1だ。", "3.5点"]),
+        ("。😭\n！", ["。😭\n！"]),
+    ],
+)
+def test_split_sentences(text, pieces):
+    assert tags.split_sentences(text) == pieces
+
+
+def test_split_sentences_loses_nothing():
+    rng = random.Random(9)
+    emojis = list(ywk_emoji.SUPPORTED_EMOJIS)
+    for _ in range(3000):
+        text = _mix(rng, [_WORDS, _MARKS, emojis, _OTHER_EMOJI])  # unfiltered too
+        pieces = tags.split_sentences(text)
+        assert "".join(pieces) == text and all(pieces), repr(text)
+        for piece in pieces if len(pieces) > 1 else ():
+            assert any(map(tags._is_word, piece)), repr(text)
 
 
 def test_counts_cover_every_emoji_once():
