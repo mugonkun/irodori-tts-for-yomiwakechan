@@ -18,7 +18,9 @@ traps.  Words in the text switch on the failures:
 (patches/irodori-cpu/0002); without it, it is the original, which does not.
 ``FAKE_VOICE_SAYS`` makes ``voice`` end with exit code 1 and that message.
 ``FAKE_WIDE`` = seeds, with commas: without a voice, these seeds sound up to
-24 kHz (noise) and all others stop at 1 kHz (a tone).
+24 kHz (noise) and all others stop at 1 kHz (a tone).  ``FAKE_FAIR`` = seeds that
+reach as high but far more quietly (the tone with a little noise on it): wide
+enough to pass, not as wide as ``FAKE_WIDE``.
 """
 
 from __future__ import annotations
@@ -110,10 +112,13 @@ def piece(request: dict, level: int, size: int) -> bytes:
         return level.to_bytes(2, "little") * size
     if str(request.get("seed")) in wide.split(","):
         return random.Random(size).randbytes(size * 2)
-    tone = b"".join(
-        round(9000 * math.sin(2 * math.pi * i / 48)).to_bytes(2, "little", signed=True) for i in range(48)
+    hiss = random.Random(size) if str(request.get("seed")) in os.environ.get("FAKE_FAIR", "").split(",") else None
+    return b"".join(
+        (round(9000 * math.sin(2 * math.pi * i / 48)) + (hiss.randint(-2000, 2000) if hiss else 0)).to_bytes(
+            2, "little", signed=True
+        )
+        for i in range(size)
     )
-    return (tone * (size // 48 + 1))[: size * 2]
 
 
 def answer(request: dict, voices: dict[str, str]) -> None:

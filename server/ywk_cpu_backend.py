@@ -145,7 +145,9 @@ VOICE_RETRY_S = (10.0, 600.0)
 #: -- Fixed caption voices (docs/design/cpu-fast.md §10) ------------------------
 #: Changes whenever the same description and seed would lead to another voice:
 #: any number or text below.  Part of the stored key and of ``model.sound_key``.
-FIX_RECIPE = "capfix1"
+#: capfix1 took the first candidate that passed and was never released; capfix2
+#: takes the widest of all of them (see ``FixedVoices._search``).
+FIX_RECIPE = "capfix2"
 #: What every candidate says.  Long enough, and with enough s and sh sounds, to
 #: show how high the voice reaches.
 FIX_TEXT = "こんにちは、今日はいい天気ですね。少し涼しい風が吹いていて、過ごしやすい一日になりそうです。"
@@ -1111,16 +1113,22 @@ class FixedVoices:
         tried: list[dict[str, Any]] = []
         messages: list[str] = []
         chosen: int | None = None
+        best = b""
+        # All of them, then the widest -- not the first that passes.  Measured
+        # 2026-12-30 on the eight voices the 本体 picks (12 sentences each, the
+        # default decoder): with the first passing take 36 of 84 sentences kept
+        # their highs, with the widest take 65 (19 without this feature).  A take
+        # that barely passes hands on a voice that is cut again in other texts.
         for k, candidate in enumerate(candidate_seeds(seed)):
             messages = []  # the same for every candidate
             pcm = speak(caption, candidate, messages)
             tried.append({"k": k, "seed": candidate, **measure_band(pcm, SAMPLE_RATE)})
-            if wide_enough(tried[-1]):
-                self.store.make_from_pcm(pcm, target)
-                chosen = k
-                break
-        else:
+            if wide_enough(tried[-1]) and (chosen is None or tried[-1]["high_db"] > tried[chosen]["high_db"]):
+                chosen, best = k, pcm
+        if chosen is None:
             self._hopeless.add(key)
+        else:
+            self.store.make_from_pcm(best, target)
         notes = {
             "recipe": FIX_RECIPE,
             "fixed": chosen is not None,

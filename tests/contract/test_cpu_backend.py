@@ -1005,7 +1005,7 @@ def test_the_sound_key_names_what_changes_the_sound(world):
 
     ours = Path("Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf")
     assert key() == key(threads=1) == ("v5-pdd4-q8_0/w768-48k/int8", "per_request")
-    assert key(fix_caption_voice=True) == ("v5-pdd4-q8_0/w768-48k/int8/capfix1", "fixed")
+    assert key(fix_caption_voice=True) == ("v5-pdd4-q8_0/w768-48k/int8/capfix2", "fixed")
     assert key(decoder="original")[0] == "v5-pdd4-q8_0/original/int8"
     assert cpu.model_label("Irodori-TTS-2B-PDD-4step-v5-Q8_0.gguf")[0] == "irodori-tts-2b-pdd-4step-v5-q8_0"
     assert cpu.model_label("私の 声.gguf")[0].isascii()
@@ -1042,10 +1042,10 @@ def test_off_asks_the_child_what_it_always_asked(world, monkeypatch):
     assert (sent[0]["voice"], sent[0]["voice_caption"], sent[0]["instructions"]) == ("none", CAPTION, "小声で")
 
 
-def test_the_first_wide_take_becomes_the_voice(fixing):
+def test_the_widest_take_becomes_the_voice(fixing):
     result = fixing.speak(seed=14, voice_caption=CAPTION, instructions="小声で")
     asked = takes(fixing)
-    assert [r["seed"] for r in asked] == [14, 14 + 7919, 14 + 2 * 7919]
+    assert [r["seed"] for r in asked] == cpu.candidate_seeds(14), "all of them, not only up to the first that passes"
     for request in asked:
         assert set(request) == {"type", "id", "text", "voice", "seed", "voice_caption"}
         assert (request["voice"], request["voice_caption"]) == ("none", CAPTION)
@@ -1055,15 +1055,27 @@ def test_the_first_wide_take_becomes_the_voice(fixing):
     assert (last["seed"], last["instructions"]) == (14, "小声で") and "voice_caption" not in last
     assert (result.used_seed, result.messages) == (14, [])
     (note,) = notes(fixing)
-    assert (note["fixed"], note["chosen"], note["caption"], note["seed"], note["recipe"]) == (True, 2, CAPTION, 14, "capfix1")
-    assert [one["high_db"] >= -35 for one in note["candidates"]] == [False, False, True]
+    assert (note["fixed"], note["chosen"], note["caption"], note["seed"], note["recipe"]) == (True, 2, CAPTION, 14, "capfix2")
+    assert [one["high_db"] >= -35 for one in note["candidates"]] == [False, False, True] + [False] * 5
     assert sorted(p.suffix for p in (fixing.store.folder() / "fixed").iterdir()) == [".gguf", ".json"], "nothing left over"
+
+
+def test_a_take_that_only_just_passes_loses_to_a_wider_one(fixing, monkeypatch):
+    # The first candidate passes, the fourth is wider: a voice made from a take that
+    # only just passes is cut again in other texts (measured 2026-12-30: 36 -> 65 of 84).
+    monkeypatch.setenv("FAKE_FAIR", "14")
+    monkeypatch.setenv("FAKE_WIDE", str(14 + 3 * 7919))
+    fixing.speak(seed=14, voice_caption=CAPTION)
+    (note,) = notes(fixing)
+    highs = [one["high_db"] for one in note["candidates"]]
+    assert cpu.wide_enough(note["candidates"][0]) and highs[3] > highs[0]
+    assert (note["chosen"], len(highs), len(fixing.made())) == (3, 8, 1)
 
 
 def test_a_known_voice_costs_nothing_also_after_a_restart(fixing):
     fixing.speak(seed=14, voice_caption=CAPTION)
     fixing.speak("つぎ。", seed=14, voice_caption=CAPTION, instructions="元気に")
-    assert (len(takes(fixing)), len(fixing.made()), len(fixing.workers())) == (3, 1, 1)
+    assert (len(takes(fixing)), len(fixing.made()), len(fixing.workers())) == (8, 1, 1)
     fixing.backend.shutdown()
     again = cpu.Backend(fixing.config)
     again.connect(fixing.store.hooks)
@@ -1072,7 +1084,7 @@ def test_a_known_voice_costs_nothing_also_after_a_restart(fixing):
         runtime.synthesize(cpu.SamplingRequest(text="また。", voice=NO_REF, seed=14, voice_caption=CAPTION))
     finally:
         again.shutdown()
-    assert (len(takes(fixing)), len(fixing.made())) == (3, 1)
+    assert (len(takes(fixing)), len(fixing.made())) == (8, 1)
     assert len({r["voice"] for r in spoken(fixing)}) == 1
 
 
@@ -1109,7 +1121,7 @@ def test_an_empty_description_and_a_single_caption_are_fixed_too(fixing):
     fixing.speak(seed=14, instructions="小声で")
     assert not any("voice_caption" in r for r in fixing.requests())
     fixing.speak(seed=14, caption=CAPTION)  # goes to both places, as without the feature
-    assert [r["voice_caption"] for r in takes(fixing)[3:]] == [CAPTION] * 3
+    assert [r["voice_caption"] for r in takes(fixing)[8:]] == [CAPTION] * 8
     assert not any("instructions" in r for r in takes(fixing))
     assert spoken(fixing)[-1]["instructions"] == CAPTION and spoken(fixing)[-1]["voice"] != "none"
 
@@ -1118,7 +1130,7 @@ def test_all_the_chunks_share_one_decision(fixing):
     request = cpu.SamplingRequest(text="", voice=NO_REF, seed=14, voice_caption=CAPTION)
     for text in ("一。", "二。", "三。"):
         fixing.runtime.synthesize(dataclasses.replace(request, text=text))
-    assert [r["text"] for r in fixing.requests()] == [cpu.FIX_TEXT] * 3 + ["一。", "二。", "三。"]
+    assert [r["text"] for r in fixing.requests()] == [cpu.FIX_TEXT] * 8 + ["一。", "二。", "三。"]
     assert request.fixed["voice"].voice[0] == spoken(fixing)[0]["voice"]
 
 
@@ -1130,7 +1142,7 @@ def test_two_requests_at_once_search_once(fixing):
         thread.start()
     for thread in threads:
         thread.join(60)
-    assert (len(takes(fixing)), len(fixing.made()), len(spoken(fixing))) == (3, 1, 3)
+    assert (len(takes(fixing)), len(fixing.made()), len(spoken(fixing))) == (8, 1, 3)
     assert "none" not in {r["voice"] for r in spoken(fixing)}
 
 
@@ -1162,7 +1174,7 @@ def test_a_note_that_cannot_be_written_does_not_matter(fixing, monkeypatch):
     monkeypatch.setattr(cpu.time, "sleep", lambda seconds: None)
     for seed in (14, 14, 3, 3):
         fixing.speak(seed=seed, voice_caption=CAPTION)
-    assert len(takes(fixing)) == 3 + 8
+    assert len(takes(fixing)) == 8 + 8
     assert [r["voice"] == "none" for r in spoken(fixing)] == [False, False, True, True]
 
 
@@ -1183,7 +1195,7 @@ def test_a_fixed_voice_the_child_never_accepts_is_given_up_for_now(fixing, monke
     for _ in range(2):
         assert fixing.speak(seed=14, voice_caption=CAPTION).audio.any()
     assert [r["voice"] for r in spoken(fixing)] == ["none", "none"]
-    assert len(takes(fixing)) == 6
+    assert len(takes(fixing)) == 16
 
 
 def test_the_other_voices_and_the_fixed_ones_keep_out_of_each_others_way(fixing):
@@ -1198,7 +1210,7 @@ def test_the_other_voices_and_the_fixed_ones_keep_out_of_each_others_way(fixing)
     fixing.voices.remove(voice)
     fixing.backend.sync_voices()
     fixing.speak(seed=14, voice_caption=CAPTION)
-    assert len(takes(fixing)) == 3, "no sweep takes it"
+    assert len(takes(fixing)) == 8, "no sweep takes it"
 
 
 def test_a_description_over_the_limit_is_shortened_and_said_every_time(fixing):
@@ -1253,7 +1265,7 @@ def test_whole_fixed_caption_voices(tmp_path, on):
     searched = [e["seed"] for e in log if e.get("text") == cpu.FIX_TEXT]
 
     assert out["status"] == out["params"]
-    assert out["status"]["sound_key"] == "model/w768-48k/int8" + ("/capfix1" if on else "")
+    assert out["status"]["sound_key"] == "model/w768-48k/int8" + ("/capfix2" if on else "")
     assert out["status"]["render"] == {
         "decoder": "w768-48k", "precision": "int8", "weights": "model", "caption_voice": "fixed" if on else "per_request",
     }  # fmt: skip
@@ -1265,7 +1277,7 @@ def test_whole_fixed_caption_voices(tmp_path, on):
     assert [out[name]["fixed"] for name in ("no_seed", "hopeless", "hopeless_sse", "emoji")] == [None] * 4
     assert (out["first"]["ignored"], out["first"]["seed"]) == ("caption,num_steps", "14")
     assert out["default"]["ignored"] is None
-    assert searched == ([14, 14 + 7919, *cpu.candidate_seeds(3)] if on else [])
+    assert searched == ([*cpu.candidate_seeds(14), *cpu.candidate_seeds(3)] if on else [])
     assert out["sse"]["text"].count("event: audio_chunk") == 3 and "event: done" in out["sse"]["text"]
     # A failure in the first piece is still a frame of the stream, counted once.
     assert "sent no audio" in out["broken_sse"]["text"] and out["synthesis"]["consecutive_failures"] == 1

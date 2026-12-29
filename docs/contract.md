@@ -389,7 +389,7 @@
 - **効く要求**＝参照なし、かつ **`seed` を明示した**要求。`voice_caption` は空でもよい。`caption` 1 本だけの要求は、今までどおり両方の枠に入れた
   （⑴）うえで、その文を声の説明として使う。`seed` の無い要求と、参照音声のある話者は、入でも今までどおり。
 - **声は「声の説明の文＋`seed`」で決まる**。`instructions` は鍵に入らない＝同じ声のまま、話し方だけを文ごとに変えられる。
-- **はじめて来た組は、その回だけ遅い**（候補を最大 8 本作って選ぶ）＝この PC の 8 スレッドで約 1〜3.5 秒、2 スレッドでその倍ほど。
+- **はじめて来た組は、その回だけ遅い**（候補を 8 本作って、いちばん広い 1 本を選ぶ）＝この PC の 8 スレッドで約 3〜4 秒、2 スレッドで約 7〜10 秒。
   遅い CPU ではもっと掛かる。2 回目からと、起こし直した後は、探さずに読む。
 - **固定できない組は、切のときと同じ音で読む**（8 本とも幅が足りない声＝とても低い男性の声など）。ヘッダは載らない。途中で失敗した回も同じ
   （エラーにしない）。
@@ -1038,7 +1038,7 @@ Content-Type: application/json
           "sound_key": "Irodori-TTS-v4.1-Small/rocm-gfx1151/bf16/bf16",
           "render": {"variant": "rocm-gfx1151", "precision": "bf16", "codec_precision": "bf16", "caption_voice": "per_request"}}
 "model": {"family": "v5", "name": "dena-ai/Irodori-TTS-v5-Small-PDD-4step",
-          "sound_key": "v5-pdd4-q8_0/w768-48k/int8/capfix1",
+          "sound_key": "v5-pdd4-q8_0/w768-48k/int8/capfix2",
           "render": {"decoder": "w768-48k", "precision": "int8", "weights": "q8_0", "caption_voice": "fixed"}}
 ```
 
