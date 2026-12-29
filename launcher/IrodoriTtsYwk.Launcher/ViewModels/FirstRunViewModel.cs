@@ -144,6 +144,18 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </summary>
     private bool _autoUndecided;
 
+    /// <summary>
+    /// グラフィックスを見終えて、押さずに始めるかを決めるまで（<see cref="BeginChecking"/>）＝画面は「確かめています」
+    /// だけを言う。<b>窓だけが立てる</b>＝見終える手を必ず呼ぶのは窓なので、立てたまま残さない。
+    /// </summary>
+    private bool _checking;
+
+    /// <summary>
+    /// 〔準備を始める〕を押させない間。<see cref="_checking"/> と分けてあるのは、自動で始める回に、
+    /// 画面の字は「確かめています」のまま始めるため（決まる前の量を一瞬だけ見せない）。
+    /// </summary>
+    private bool _startHeld;
+
     /// <summary>〔準備を始める〕の後、最初の段に入るまで（この回の仕事を見積もっている間）。</summary>
     private bool _planningRun;
 
@@ -496,6 +508,7 @@ public sealed class FirstRunViewModel : ObservableObject
             _autoUndecided = false;
             if (!go)
             {
+                EndChecking();
                 PublishWaiting();
             }
         }
@@ -506,7 +519,15 @@ public sealed class FirstRunViewModel : ObservableObject
         }
 
         Record("声のデータの取得を、自動で始めます。");
-        await NextCommand.ExecuteAsync().ConfigureAwait(true);
+        _startHeld = false;
+        try
+        {
+            await NextCommand.ExecuteAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            EndChecking();
+        }
 
         // **押さずに始めた回は、押さずに終える**（本体の席の実機での気づき・2026-12-30）＝最後の画面
         // 「使えます。」で窓が開いたままだと、主窓は使えないままで（この窓は主窓の上に重なる）、
@@ -535,7 +556,70 @@ public sealed class FirstRunViewModel : ObservableObject
         && _lastStepOk
         && NoticesAlreadyAccepted
         && string.Equals(_settings.Variant, _variant, StringComparison.Ordinal)
-        && NextCommand.CanExecute(null);
+        && !NextCommand.IsRunning
+        && CanGoNextOnceChecked();
+
+    /// <summary>
+    /// 「確かめています」を始める＝<b>窓が、出る前に</b>呼ぶ。続けて <see cref="CheckAndDecideAsync"/> を必ず呼ぶこと。
+    /// </summary>
+    public void BeginChecking()
+    {
+        _checking = true;
+        _startHeld = true;
+        RaiseCheckingChanged();
+    }
+
+    private void EndChecking()
+    {
+        _startHeld = false;
+        if (_checking)
+        {
+            _checking = false;
+            RaiseCheckingChanged();
+        }
+    }
+
+    private void RaiseCheckingChanged()
+    {
+        RaisePropertyChanged(nameof(NoticesSummaryText));
+        RaisePropertyChanged(nameof(DecisionLine));
+        RaisePropertyChanged(nameof(PlanText));
+        RaisePropertyChanged(nameof(PlanVisible));
+        RaisePropertyChanged(nameof(FirstGpuVisible));
+        RaisePropertyChanged(nameof(FirstGpuWhyVisible));
+        RaisePropertyChanged(nameof(DecisionVisible));
+        RaisePropertyChanged(nameof(HasAdvanced));
+        NextCommand.RaiseCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// 「確かめています」のまま待たせる上限。見る手は 1 つずつ期限を持つが、Windows に板の一覧を聞く所だけは
+    /// 期限が無い＝返ってこない機体でも、〔準備を始める〕を押せるようにする。
+    /// </summary>
+    public TimeSpan CheckingLimit { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// ドライバを見て動かし方を決め、設定が入の回だけ、そのまま続きを始める（窓が開いた時の 1 手）。
+    /// 上限を過ぎた回は、押せる画面に戻してから、見終えるのを待ち続ける。
+    /// </summary>
+    public async Task CheckAndDecideAsync()
+    {
+        try
+        {
+            var refresh = RefreshDriverAsync();
+            if (await Task.WhenAny(refresh, Task.Delay(CheckingLimit)).ConfigureAwait(true) != refresh)
+            {
+                EndChecking();
+            }
+
+            await refresh.ConfigureAwait(true);
+        }
+        finally
+        {
+            // ドライバを見られなかった回も必ず決める＝決めるまでは「確かめています」のままなので。
+            await TryAutoContinueAsync().ConfigureAwait(true);
+        }
+    }
 
     /// <summary>
     /// <b>ドライバの検分の手</b>（裁定 126 の B）＝<c>nvidia-smi</c>／torch 列挙を 1 度撃って
@@ -663,7 +747,7 @@ public sealed class FirstRunViewModel : ObservableObject
     /// 2 枚目に「最初に使う GPU」を見出しで出すか＝決まりの板が決まっていて、いまの動かし方がその板の物。
     /// 利用者が詳細で動かし方を選び直した回・板を数えられなかった回は、今までの 1 行（<see cref="DecisionLine"/>）。
     /// </summary>
-    public bool FirstGpuVisible => DefaultGpuMatchesVariant();
+    public bool FirstGpuVisible => !_checking && DefaultGpuMatchesVariant();
 
     /// <summary>今までの 1 行を本文に出すか（「最初に使う GPU」を出した回は詳細の中へ移る）。</summary>
     public bool DecisionVisible => !FirstGpuVisible;
@@ -962,8 +1046,9 @@ public sealed class FirstRunViewModel : ObservableObject
     /// <summary>
     /// 詳細の畳み（<c>FirstRunAdvancedExpander</c>）を出す段か。
     /// お知らせの段には別の畳み（全文＝<c>FirstRunNoticesExpander</c>）が在るので出さない。
+    /// グラフィックスを見終えるまでも出さない＝決まっていない量と、動かし方の選びが中に在る。
     /// </summary>
-    public bool HasAdvanced => !IsNoticesStep;
+    public bool HasAdvanced => !IsNoticesStep && !(_checking && IsVariantStep);
 
     /// <summary>
     /// この機体の Smart App Control（<c>decisions.md</c> 140・v2.0.2）。
@@ -1336,9 +1421,12 @@ public sealed class FirstRunViewModel : ObservableObject
         + "ひとまず " + BandText.VariantName(variant) + " で準備します。"
         + "うまく動かないときは、設定の「詳細」で動かし方を変えてください。";
 
-    /// <summary>いま決まっている動かし方を告げる 1 行（<see cref="DecisionLineFor"/>）。</summary>
-    public string DecisionLine =>
-        DecisionLineFor(_variant, _probe.GpuName ?? _settings.GpuName, _probe, _variantFromSettings);
+    /// <summary>
+    /// いま決まっている動かし方を告げる 1 行（<see cref="DecisionLineFor"/>）。まだ見終えていない間は、そう言う。
+    /// </summary>
+    public string DecisionLine => _checking
+        ? UiStrings.WizardCheckingRuntime
+        : DecisionLineFor(_variant, _probe.GpuName ?? _settings.GpuName, _probe, _variantFromSettings);
 
     /// <summary>
     /// いまの動かし方が<b>設定で選ばれた物</b>か（決裁 135 ⑵・試験と窓が読む）。
@@ -1437,11 +1525,16 @@ public sealed class FirstRunViewModel : ObservableObject
 
     // ---- 画面が束縛する口（XAML から定数を直に引かない＝綴りが 2 つに割れない）----
 
-    /// <summary>お知らせの要約（<see cref="NoticesSummaryFor"/>）。</summary>
-    public string NoticesSummaryText => NoticesSummaryFor(_variant);
+    /// <summary>お知らせの要約（<see cref="NoticesSummaryFor"/>）。動かし方が決まるまでは、量と時間を言わない。</summary>
+    public string NoticesSummaryText => _checking
+        ? NoticesSummaryHead + "。" + NoticesSummaryTail
+        : NoticesSummaryFor(_variant);
 
-    /// <summary>これから落とす量と時間の 1 行（<see cref="PlanLineFor"/>）。</summary>
-    public string PlanText => PlanLineFor(_variant);
+    /// <summary>これから落とす量と時間の 1 行（<see cref="PlanLineFor"/>）。決まるまでは空。</summary>
+    public string PlanText => _checking ? string.Empty : PlanLineFor(_variant);
+
+    /// <summary>量と、それに続く行（なぜ・途中でやめられる）を出すか。</summary>
+    public bool PlanVisible => !_checking;
 
     /// <summary>なぜ落とすのかの 1 行（<see cref="WhyLine"/>）。</summary>
     public string WhyText => WhyLine;
@@ -2229,6 +2322,10 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </para>
     /// </summary>
     private bool CanGoNext() =>
+        CanGoNextOnceChecked() && !(_startHeld && Step is FirstRunStep.Variant);
+
+    /// <summary>「確かめています」の間かどうかを除いた可否（自動で始めてよいかの判定も、これを見る）。</summary>
+    private bool CanGoNextOnceChecked() =>
         !IsBusy
         && (Step is not FirstRunStep.Notices || (Accepted && CanAcceptNotices))
         && (Step is not FirstRunStep.Variant || !VariantBlocked);

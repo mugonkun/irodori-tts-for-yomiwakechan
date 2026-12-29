@@ -22,6 +22,9 @@ public partial class FirstRunWizard : Window
         InitializeComponent();
 
         _model = model;
+
+        // 束縛する前に立てる＝見る前の「確かめられませんでした」と、押せる釦を 1 度も描かない。
+        model.BeginChecking();
         DataContext = model;
 
         // 窓題は版で分ける（裁定 109）。版は ViewModel が樹から読んだもの（FirstRunViewModel.Flavor）。
@@ -45,21 +48,7 @@ public partial class FirstRunWizard : Window
     private void OnLoadedProbeDriver(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoadedProbeDriver;
-        _ = PrepareAsync();
-    }
-
-    /// <summary>ドライバを見て動かし方を決め、設定が入の回だけ、そのまま続きを始める。</summary>
-    private async System.Threading.Tasks.Task PrepareAsync()
-    {
-        try
-        {
-            await _model.RefreshDriverAsync().ConfigureAwait(true);
-        }
-        finally
-        {
-            // ドライバを見られなかった回も必ず決める＝決めるまでは「確かめています」のままなので。
-            await _model.TryAutoContinueAsync().ConfigureAwait(true);
-        }
+        _ = _model.CheckAndDecideAsync();
     }
 
     /// <summary>

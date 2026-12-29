@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using IrodoriTtsYwk.Launcher.Contracts;
 using IrodoriTtsYwk.Launcher.Services.Control;
+using IrodoriTtsYwk.Launcher.Services.Gpu;
 using IrodoriTtsYwk.Launcher.Services.Ledger;
 using IrodoriTtsYwk.Launcher.Services.Server;
 using IrodoriTtsYwk.Launcher.ViewModels;
@@ -756,6 +757,203 @@ public sealed partial class CpuFastModelTests
         Assert.True(seen.First(static s => s.Overall is not null).Overall < 0.05);
         Assert.Equal(1, seen[^1].Overall);
         Assert.Equal(string.Empty, wizard.Message);
+    }
+
+    /// <summary>グラフィックスを見終える前の画面＝「確かめています」だけ。量も、押せる釦も、選びも出さない。</summary>
+    private static void AssertOnlyChecking(FirstRunViewModel wizard)
+    {
+        Assert.Equal(FirstRunStep.Variant, wizard.Step);
+        Assert.Equal("このパソコンに合う動かし方を確かめています…", wizard.DecisionLine);
+        Assert.True(wizard.DecisionVisible);
+        Assert.False(wizard.FirstGpuVisible);
+        Assert.False(wizard.PlanVisible);
+        Assert.Empty(wizard.PlanText);
+        Assert.False(wizard.HasAdvanced);
+        Assert.False(wizard.NextCommand.CanExecute(null));
+    }
+
+    /// <summary>同意済みで、一式の無い RTX 用（押されるのを待つ回）。</summary>
+    private FirstRunViewModel OpenAcceptedCuda()
+    {
+        MakeWizardTree();
+        File.WriteAllText(_paths.LedgerPath("runtime-cu130"), "{}");
+        var settings = new LauncherSettings { Variant = "cu130", VariantChosenByUser = false };
+        settings.AcceptedNoticesSha256 = TestArchives.Sha256Of(File.ReadAllBytes(_paths.FirstRunNoticesPath));
+        var wizard = OpenWizard(NewPrepared(settings).Main);
+        wizard.GpuEntriesAsync = null;
+        return wizard;
+    }
+
+    [Theory]
+    [InlineData("ok")]
+    [InlineData("unreadable")]
+    [InlineData("throws")]
+    [InlineData("cancelled")]
+    [InlineData("none")]
+    public async Task グラフィックスを見終えるまでは確かめていますとだけ言い_見終えたら今までの画面になる(string how)
+    {
+        var wizard = OpenAcceptedCuda();
+        var probe = new TaskCompletionSource<DriverProbe>();
+        wizard.DriverProbeAsync = how == "none" ? null : _ => probe.Task;
+        var raised = new List<string?>();
+        wizard.BeginChecking();
+        AssertOnlyChecking(wizard);
+        wizard.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        var deciding = wizard.CheckAndDecideAsync();
+        if (how != "none")
+        {
+            AssertOnlyChecking(wizard);
+            Assert.False(deciding.IsCompleted);
+        }
+
+        switch (how)
+        {
+            case "ok":
+                probe.SetResult(new DriverProbe("616.92", 1, Probed: true, GpuName: "NVIDIA GeForce RTX 3090"));
+                break;
+            case "unreadable":
+                probe.SetResult(new DriverProbe(null, 0, Probed: true, FailureReason: "読めません。"));
+                break;
+            case "throws":
+                probe.SetException(new InvalidOperationException("落ちた"));
+                break;
+            case "cancelled":
+                probe.SetCanceled();
+                break;
+        }
+
+        await deciding;
+        Assert.Equal(FirstRunStep.Variant, wizard.Step);
+        Assert.Equal("cu130", wizard.Variant);
+        if (how == "ok")
+        {
+            Assert.Contains("RTX 3090", wizard.DecisionLine, StringComparison.Ordinal);
+            Assert.DoesNotContain("確かめ", wizard.DecisionLine, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(FirstRunViewModel.UnknownDecisionLine("cu130"), wizard.DecisionLine);
+        }
+
+        Assert.Equal(FirstRunViewModel.PlanLineFor("cu130"), wizard.PlanText);
+        Assert.True(wizard.PlanVisible);
+        Assert.True(wizard.HasAdvanced);
+        Assert.True(wizard.NextCommand.CanExecute(null));
+        foreach (var name in new[]
+                 {
+                     nameof(wizard.DecisionLine), nameof(wizard.PlanText), nameof(wizard.PlanVisible),
+                     nameof(wizard.HasAdvanced), nameof(wizard.DecisionVisible), nameof(wizard.FirstGpuVisible),
+                 })
+        {
+            Assert.Contains(name, raised);
+        }
+    }
+
+    [Fact]
+    public async Task 返ってこない検分でも_上限を過ぎれば押せる()
+    {
+        var wizard = OpenAcceptedCuda();
+        var probe = new TaskCompletionSource<DriverProbe>();
+        wizard.DriverProbeAsync = _ => probe.Task;
+        wizard.CheckingLimit = TimeSpan.FromMilliseconds(50);
+        wizard.BeginChecking();
+        var deciding = wizard.CheckAndDecideAsync();
+        for (var i = 0; i < 500 && !wizard.NextCommand.CanExecute(null); i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.False(deciding.IsCompleted);
+        Assert.True(wizard.NextCommand.CanExecute(null));
+        Assert.Equal(FirstRunViewModel.UnknownDecisionLine("cu130"), wizard.DecisionLine);
+
+        // 遅れて届いた答えは、今までどおり画面に入る。
+        probe.SetResult(new DriverProbe("616.92", 1, Probed: true, GpuName: "NVIDIA GeForce RTX 3090"));
+        await deciding;
+        Assert.Contains("RTX 3090", wizard.DecisionLine, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task まったく新しい機体_同意は見終える前から押せて_量は決まってから言う()
+    {
+        MakeWizardTree();
+        var wizard = OpenWizard(NewPrepared(new LauncherSettings { Variant = Fast }).Main);
+        var probe = new TaskCompletionSource<DriverProbe>();
+        wizard.DriverProbeAsync = _ => probe.Task;
+        wizard.GpuEntriesAsync = null;
+        wizard.BeginChecking();
+        var deciding = wizard.CheckAndDecideAsync();
+        Assert.Equal(FirstRunStep.Notices, wizard.Step);
+        Assert.DoesNotContain("GB", wizard.NoticesSummaryText, StringComparison.Ordinal);
+        Assert.Contains("これからこのパソコンへダウンロードします。\n", wizard.NoticesSummaryText, StringComparison.Ordinal);
+        Assert.False(wizard.NextCommand.CanExecute(null));
+        wizard.Accepted = true;
+        Assert.True(wizard.NextCommand.CanExecute(null));
+
+        // 見終える前に次の画面へ進んでも、そこで待つ。
+        await wizard.NextCommand.ExecuteAsync();
+        AssertOnlyChecking(wizard);
+
+        probe.SetResult(new DriverProbe(null, 0, Probed: true));
+        await deciding;
+        Assert.Equal(FirstRunStep.Variant, wizard.Step);
+        Assert.Equal(FirstRunViewModel.NoticesSummaryFor(wizard.Variant), wizard.NoticesSummaryText);
+        Assert.Contains("GB", wizard.PlanText, StringComparison.Ordinal);
+        Assert.True(wizard.NextCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task 押さずに始まる回は_量も押せる釦も1度も見せずに始まる()
+    {
+        MakeWizardTree();
+        var settings = await PreparedOnceAsync(auto: true);
+        File.Delete(_paths.CpuFastModelPath);
+        var (main, control, _) = NewPrepared(settings);
+        var wizard = OpenWizard(main);
+        var probe = new TaskCompletionSource<DriverProbe>();
+        wizard.DriverProbeAsync = _ => probe.Task;
+        wizard.GpuEntriesAsync = null;
+        wizard.BeginChecking();
+        var wrong = new List<string>();
+        void Look()
+        {
+            if (wizard.Step is FirstRunStep.Variant
+                && (wizard.NextCommand.CanExecute(null) || wizard.PlanVisible || wizard.HasAdvanced
+                    || wizard.DecisionLine != UiStrings.WizardCheckingRuntime))
+            {
+                wrong.Add(wizard.DecisionLine);
+            }
+        }
+
+        wizard.PropertyChanged += (_, _) => Look();
+        wizard.NextCommand.CanExecuteChanged += (_, _) => Look();
+        var deciding = wizard.CheckAndDecideAsync();
+        AssertOnlyChecking(wizard);
+        Assert.Equal("checking_files", control.Snapshot().Preparation.Stage);
+
+        probe.SetResult(new DriverProbe("616.92", 1, Probed: true));
+        await deciding;
+        Assert.True(wizard.Step is FirstRunStep.Done, wizard.Step + "：" + wizard.Message);
+        Assert.True(File.Exists(_paths.CpuFastModelPath));
+        Assert.Empty(wrong);
+        Assert.True(wizard.HasAdvanced);
+    }
+
+    /// <summary>
+    /// 窓の側の約束を原文で見る（窓はアイコンを「動いている exe」の中から探すので、試験の中では作れない）＝
+    /// 束縛する前に「確かめています」を立て、開いたら必ず決めに行く。量に続く 3 行は、決まるまで出さない。
+    /// </summary>
+    [Fact]
+    public void 窓は束縛する前から確かめていますで_開いたら決めに行く()
+    {
+        var views = Path.Combine(AppContext.BaseDirectory, "Views");
+        var code = File.ReadAllText(Path.Combine(views, "FirstRunWizard.xaml.cs"));
+        var begin = code.IndexOf("model.BeginChecking();", StringComparison.Ordinal);
+        Assert.InRange(begin, 0, code.IndexOf("DataContext = model;", StringComparison.Ordinal));
+        Assert.Contains("_ = _model.CheckAndDecideAsync();", code, StringComparison.Ordinal);
+        Assert.Equal(
+            3, File.ReadAllText(Path.Combine(views, "FirstRunWizard.xaml")).Split("{Binding PlanVisible,").Length - 1);
     }
 
     [Fact]

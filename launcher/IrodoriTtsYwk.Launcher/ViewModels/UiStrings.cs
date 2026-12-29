@@ -231,6 +231,12 @@ public static class UiStrings
         "最初に使う GPU に「{0}」を選びました（必要なメモリを備えた GPU の中から、容量の小さいもの）。"
         + "画面の上の「使う GPU」で、あとから変えられます。";
 
+    /// <summary>
+    /// はじめの準備の 2 枚目＝グラフィックスをまだ見終えていない間の 1 行。見る前から「確かめられませんでした」と
+    /// 言わない・決まっていない量も言わない。
+    /// </summary>
+    public const string WizardCheckingRuntime = "このパソコンに合う動かし方を確かめています…";
+
     /// <summary>はじめの準備の 2 枚目＝最初に使う GPU の見出し（{0}＝板の名前）。</summary>
     public const string WizardFirstGpuFormat = "最初に使う GPU　{0}";
 
