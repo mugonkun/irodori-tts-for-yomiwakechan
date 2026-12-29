@@ -228,7 +228,7 @@
   | `input` が空白のみ（.NET の `IsNullOrWhiteSpace` が真の形＝本体は送らない） | `ywk_empty_input` |
   | `input` の絵文字を取り除いて読む字が残らない・上流の正規化で空になる（`「🎉」`・`▼🎉`・`！` だけ）＝3-1 | **400 ではない＝200 の無音 wav**（PCM16・mono・48 kHz・`X-Ywk-Silent: 1`・`code` 無し。v2.0.9 までは `ywk_empty_input`／`ywk_upstream_error` の 400 だった） |
   | 話者 id に許されない文字（上流の登録 API の検査に被せる札＝配布版は登録の 3 口を外しているので本体には届かないはず。網羅表に載せるのは `default` 分岐に落とさないため・裁定 104） | `ywk_invalid_voice_id` |
-  | 読込中・読込失敗（503） | `ywk_runtime_unavailable` |
+  | 読込の待ち切れ（503。読込の失敗そのものは 500 `ywk_server_error`） | `ywk_runtime_unavailable` |
   | 配布版の前段検査（3-2） | `ywk_unknown_field`・`ywk_out_of_range`・`ywk_type_error`・`ywk_invalid_enum`・`ywk_literal_top_level`・`ywk_voice_and_no_ref`・`ywk_voice_and_reference`・`ywk_unsupported_response_format`・`ywk_invalid_body`・`ywk_validation_error` |
   | v5 で使えない欄（3-2 の 6）・**v5 で読めない話者**（v4 用に焼いた潜在だけが在って、元の録音が見つからない）＝v2.2.0・400 | `ywk_unsupported_on_model`（`param` は欄の名＝`irodori.ref_wav` の形。話者の側の回は `null`） |
   | 暖機の口（⑺ 7-2・**本体は叩かない**） | `ywk_warmup_running`（409）・`ywk_warmup_unknown_id`（404） |
@@ -1295,7 +1295,7 @@ Content-Type: application/json
 | D-7 | GPU 欄なし・精度 2 env のみ | 配布版が GPU を管掌すれば差分ゼロ（元栓の env 注入も不要） | 報告 §4-2・§10-2 と整合 |
 | D-8 | `/health` 200 だけで発見 | `voices.json` 破損（一覧だけ 500）を検知できない | 発見段のエラー処理に 1 態増える |
 | D-9 | 接続先は `IrodoriConstants.cs:35` の固定値（8088）で `App.xaml.cs:131` は baseUrl を渡していない | 決定 16 で 8088 以外にするなら本体 1 件の改修（`36` C-4 は 8088 既定を互換の下限に置く） | G-2「本体無改造」が成り立つのは 8088 のときだけ |
-| D-10 | 参照ボイスは配布版の画面でしか足せない（本体は一覧から名前で選ぶだけ＝D-3・D-6） | **v2.0.7 で本体から渡せる口が建った**＝`POST /ywk/voices/import`（⑷ 4-5・裁定 160）に参照音声のバイト列を base64 で渡すと、配布版が話者を 1 名増やす。**登録口ではなく受け箱**（JSON だけ・`Origin`／`Referer` は 403・32 MiB の上限）で、所有者は配布版のまま（4-3） | 本体アダプタに**新しい 1 手**＝渡して 202 を受け、`GET /ywk/voices/import/{id}` が `done` になってから一覧を読み直す。**実体（バイト列）を渡す**ので本体と別の PC で動いていてもよい。**渡さないなら改修は要らない**＝既存の口は 1 つも変わっていない |
+| D-10 | 参照ボイスは配布版の画面でしか足せない（本体は一覧から名前で選ぶだけ＝D-3・D-6） | **v2.0.7 で本体から渡せる口が建った**＝`POST /ywk/voices/import`（⑷ 4-5・裁定 160）に参照音声のバイト列を base64 で渡すと、配布版が話者を 1 名増やす。**登録口ではなく受け箱**（JSON だけ・`Origin`／`Referer` は 403・32 MiB の上限）で、所有者は配布版のまま（4-3） | 本体アダプタに**新しい 1 手**＝渡して 202 を受け、`GET /ywk/voices/import/{id}` が `done` になってから一覧を読み直す。**実体（バイト列）を渡す**ので本体と別の PC で動いていてもよい（今の配布物は 127.0.0.1 にしか待ち受けないので、同じ PC の中からだけ届く）。**渡さないなら改修は要らない**＝既存の口は 1 つも変わっていない |
 | D-11 | キャプションは 1 本（`irodori.caption`）・モデルは 1 系統 | **v2.2.0 で v5 の系統と 2 本立てのキャプションが加わった**＝`model.family`（⑹ 6-2）・`voice_caption`／`instructions`（⑶ 3-1・3-6） | **任意**＝⒜ 何もしない（今の body がどちらの系統でも 200）⒝ `rules.captions` が在れば両方の型をいつも送る（系統を見ない）⒞ `model.family` を読んで画面を替える、のどれでもよい |
 
 **本書の読み替え**（原文の記号 ④⑦・決定 16 は調査便のもの）：④＝`/params`（⑸）、⑦＝話者 N 件（⑷）、
