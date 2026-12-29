@@ -10,7 +10,7 @@
     再生は −16 dBFS 相当に揃える（裁定 52）。保存は生の wav（揃えない）。
     橙の枠（TryConcurrencyText）は**常設をやめた**＝本体の読み上げが走っている間だけ出す（決裁 130 Q4）。
 
-    右の欄は**ふだん 4 つ**（声・話し方の指示・速さ・品質の 2 択）と
+    右の欄は**ふだん 5 つ**（声・人物像・演技指示・速さ・品質の 2 択）と
     **詳細（上級者向け）**（TryAdvancedExpander＝歩数の数値欄・3 つの効き・乱数の種）に割った
     （v2.0 段 C／A-5・v2-spec.md §2-4）。**要素も id も 1 つも消していない。**
     文言は ViewModels/UiStrings.cs が唯一の出所である。
@@ -51,7 +51,7 @@
                Text="{Binding Input, UpdateSourceTrigger=PropertyChanged}" />
     </DockPanel>
 
-    <!-- 右の欄＝ふだん 4 つ＋詳細 -->
+    <!-- 右の欄＝ふだん 5 つ＋詳細 -->
     <ScrollViewer Grid.Row="1" Grid.Column="1" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
       <StackPanel>
         <TextBlock Text="{x:Static vm:UiStrings.TryVoiceLabel}" FontWeight="Bold" />
@@ -77,11 +77,18 @@
                    Visibility="{Binding QualityNoteVisible, Converter={StaticResource BoolToVis}}"
                    Text="{x:Static vm:UiStrings.TryQualityNotUsed}" />
 
-        <TextBlock Margin="0,10,0,0" Text="{x:Static vm:UiStrings.TryCaptionLabel}" FontWeight="Bold" TextWrapping="Wrap" />
-        <TextBox Margin="0,2,0,10" Height="60" AcceptsReturn="True" TextWrapping="Wrap"
+        <!-- キャプションは 2 欄（司令官の指示 2026-12-29）＝どんな声か（voice_caption）と、どう話すか（instructions）。
+             どちらの系統の声のデータでも同じ 2 欄を送る。id は、前の 1 欄（TryCaptionBox）を人物像が引き継ぐ。 -->
+        <TextBlock Margin="0,10,0,0" Text="{x:Static vm:UiStrings.TryVoiceCaptionLabel}" FontWeight="Bold" TextWrapping="Wrap" />
+        <TextBox Margin="0,2,0,8" Height="46" AcceptsReturn="True" TextWrapping="Wrap"
                  VerticalScrollBarVisibility="Auto"
                  AutomationProperties.AutomationId="TryCaptionBox"
-                 Text="{Binding Caption, UpdateSourceTrigger=PropertyChanged}" />
+                 Text="{Binding VoiceCaption, UpdateSourceTrigger=PropertyChanged}" />
+        <TextBlock Text="{x:Static vm:UiStrings.TryInstructionsLabel}" FontWeight="Bold" TextWrapping="Wrap" />
+        <TextBox Margin="0,2,0,10" Height="46" AcceptsReturn="True" TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto"
+                 AutomationProperties.AutomationId="TryInstructionsBox"
+                 Text="{Binding Instructions, UpdateSourceTrigger=PropertyChanged}" />
 
         <TextBlock Text="{x:Static vm:UiStrings.TrySpeedLabel}" />
         <TextBox Margin="0,2,0,8"
@@ -146,8 +153,15 @@
                  Text="{Binding ResultText, Mode=OneWay}" />
     </WrapPanel>
 
-    <TextBlock Grid.Row="3" Grid.ColumnSpan="2" Margin="0,8,0,0" TextWrapping="Wrap"
-               AutomationProperties.AutomationId="TryMessageText"
-               Text="{Binding Message, Mode=OneWay}" />
+    <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Margin="0,8,0,0">
+      <!-- 人物像を送ったのに使われなかった回だけの 1 行（X-Ywk-Ignored）。 -->
+      <TextBlock Margin="0,0,0,2" TextWrapping="Wrap" Foreground="#7A5200"
+                 AutomationProperties.AutomationId="TryIgnoredText"
+                 Visibility="{Binding IgnoredVisible, Converter={StaticResource BoolToVis}}"
+                 Text="{Binding IgnoredText, Mode=OneWay}" />
+      <TextBlock TextWrapping="Wrap"
+                 AutomationProperties.AutomationId="TryMessageText"
+                 Text="{Binding Message, Mode=OneWay}" />
+    </StackPanel>
   </Grid>
 </UserControl>

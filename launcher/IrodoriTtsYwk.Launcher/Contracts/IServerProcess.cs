@@ -464,6 +464,12 @@ public interface IServerProcess : IAsyncDisposable
     /// </summary>
     IReadOnlyList<Services.Gpu.OsGpuMemoryRow> LatestOsGpuMemory { get; }
 
+    /// <summary>
+    /// 同じ回に採ったメインメモリの標本（<b>CPU で動かす回だけ</b>・司令官の指示 2026-12-29）。
+    /// GPU で動かす回・起こしていない・読めない回は null。窓はこれも読むだけ。
+    /// </summary>
+    Services.MainMemorySample? LatestMainMemory => null;
+
     event EventHandler<ServerStateChangedEventArgs>? StateChanged;
 
     /// <summary>

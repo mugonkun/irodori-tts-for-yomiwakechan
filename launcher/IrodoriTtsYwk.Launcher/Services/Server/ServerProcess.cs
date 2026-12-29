@@ -142,6 +142,12 @@ public sealed class ServerProcess : IServerProcess
     /// <summary>OS の GPU 計数（裁定 110）。null＝この個体では数えない（テスト）。</summary>
     private readonly OsGpuMemorySampler? _osGpuMemory;
 
+    /// <summary>メインメモリの計り（pid → 標本）。null＝この個体では計らない（テスト）。</summary>
+    private readonly Func<int, MainMemorySample?>? _mainMemory;
+
+    /// <summary>いまの個体が CPU で動くか＝メインメモリを計るのはこの回だけ。</summary>
+    private bool _runsOnCpu;
+
     private LaunchedProcessRegistry? _registry;
     private Process? _process;
     private CancellationTokenSource? _watch;
@@ -170,6 +176,7 @@ public sealed class ServerProcess : IServerProcess
         _osGpuMemory = OsGpuMemorySampler.CreateForMachine(line =>
             LogLine?.Invoke(this, new ServerLogLineEventArgs(
                 new ServerLogEvent(ServerLogSignal.Other, line))));
+        _mainMemory = new MainMemorySampler(new WindowsMemorySource()).Sample;
     }
 
     /// <summary>テスト用（<b>public コンストラクタが継ぎ目</b>）。</summary>
@@ -204,6 +211,9 @@ public sealed class ServerProcess : IServerProcess
     /// つなぎ口を塞いでいる個体の<b>親が居るか</b>を見る口（既定＝<see cref="ProcessParent.Inspect"/>）。
     /// <b>試験の継ぎ目</b>＝「前の回の残り」と名指しするのは親が居ない回だけ、を釘付けする。
     /// </param>
+    /// <param name="mainMemory">
+    /// メインメモリの計り（pid → 標本・CPU で動かす回だけ呼ぶ）。null＝計らない（<b>既定</b>）。
+    /// </param>
     public ServerProcess(
         IPortProbe portProbe,
         IReadinessProbe readinessProbe,
@@ -214,7 +224,8 @@ public sealed class ServerProcess : IServerProcess
         OsGpuMemorySampler? osGpuMemory = null,
         TimeSpan? loadingHardCap = null,
         Func<Process, string?>? assignToJob = null,
-        Func<int, ParentState>? inspectParent = null)
+        Func<int, ParentState>? inspectParent = null,
+        Func<int, MainMemorySample?>? mainMemory = null)
     {
         ArgumentNullException.ThrowIfNull(portProbe);
         ArgumentNullException.ThrowIfNull(readinessProbe);
@@ -222,6 +233,7 @@ public sealed class ServerProcess : IServerProcess
         _readinessProbe = readinessProbe;
         _torchProbe = torchProbe;
         _osGpuMemory = osGpuMemory;
+        _mainMemory = mainMemory;
         _startInfo = startInfoFactory ?? BuildStartInfo;
         _pollInterval = pollInterval ?? PollInterval;
         _watchInterval = watchInterval ?? WatchInterval;
@@ -238,6 +250,7 @@ public sealed class ServerProcess : IServerProcess
             {
                 LatestStatus = null;
                 LatestOsGpuMemory = [];
+                LatestMainMemory = null;
             }
 
             StateChanged?.Invoke(this, e);
@@ -266,6 +279,9 @@ public sealed class ServerProcess : IServerProcess
     /// 見張り 1 本が同じ回に採った OS の GPU 計数（裁定 110）。数えられなければ空。
     /// </summary>
     public IReadOnlyList<OsGpuMemoryRow> LatestOsGpuMemory { get; private set; } = [];
+
+    /// <inheritdoc />
+    public MainMemorySample? LatestMainMemory { get; private set; }
 
     /// <summary>実測した device（<c>ywk_server: device actual=</c>）。表示にだけ使う。</summary>
     public string? DeviceActual => _machine.DeviceActual;
@@ -300,6 +316,8 @@ public sealed class ServerProcess : IServerProcess
         ExitCode = null;
         LatestStatus = null;
         LatestOsGpuMemory = [];
+        LatestMainMemory = null;
+        _runsOnCpu = RuntimeVariants.IsCpu(VariantOf(request));
         BaseAddress = request.BaseAddress;
         _port = request.Port;
 
@@ -917,6 +935,7 @@ public sealed class ServerProcess : IServerProcess
             // **OS の GPU 計数も同じ回に採る**（裁定 110 D5）＝数える相手は自分の子の pid
             // （欄の無い古い個体は ProcessId で代用する）。読めなければ空になるだけ。
             LatestOsGpuMemory = _osGpuMemory?.Sample(ProcessId ?? mine.Pid) ?? [];
+            LatestMainMemory = _runsOnCpu && (ProcessId ?? mine.Pid) is int pid ? _mainMemory?.Invoke(pid) : null;
 
             StatusSampled?.Invoke(this, mine);
         }
@@ -970,13 +989,7 @@ public sealed class ServerProcess : IServerProcess
     private async Task<GateDecision> DecideGateAsync(
         ServerStartRequest request, CancellationToken cancellationToken)
     {
-        var variant = request.Variant;
-        if (string.IsNullOrWhiteSpace(variant))
-        {
-            request.Environment.TryGetValue(ServerEnvironment.Variant, out var label);
-            variant = label ?? string.Empty;
-        }
-
+        var variant = VariantOf(request);
         if (string.IsNullOrWhiteSpace(variant) || RuntimeVariants.IsCpu(variant) || _torchProbe is null)
         {
             return new GateDecision(true, null, null, []);
@@ -1006,6 +1019,18 @@ public sealed class ServerProcess : IServerProcess
         }
 
         return VariantGate.Decide(variant, probe, request.DriverVersion, request.InstalledVariants);
+    }
+
+    /// <summary>頼まれた動かし方の綴り（<see cref="ServerStartRequest.Variant"/>・空なら env の <c>YWK_VARIANT</c>）。</summary>
+    private static string VariantOf(ServerStartRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.Variant))
+        {
+            return request.Variant;
+        }
+
+        request.Environment.TryGetValue(ServerEnvironment.Variant, out var label);
+        return label ?? string.Empty;
     }
 
     /// <summary>

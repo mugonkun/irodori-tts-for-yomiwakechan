@@ -47,6 +47,9 @@ public enum BandActionKind
     /// <summary>設定の詳細を開く（設定のタブへ移り、畳みを開く）。</summary>
     OpenSettings,
 
+    /// <summary>「使う GPU」の一覧を開く（主窓の帯の中・v2.2.1）。</summary>
+    PickGpu,
+
     /// <summary>ログを開く（在り処ごと開く）。</summary>
     OpenLog,
 
@@ -267,7 +270,7 @@ public static class BandText
 
     /// <summary>その理由と、次にする事。</summary>
     public const string AudioBrokenWhy =
-        "準備のための読み上げで出た音が、無音か、こわれていました。設定の「使う GPU」で別の GPU に切り替えるか、"
+        "準備のための読み上げで出た音が、無音か、こわれていました。この下の「使う GPU」で別の GPU に切り替えるか、"
         + "〔結果の知らせ方〕で知らせてください。";
 
     /// <summary>同・CPU で動かしている回の名乗り（別の GPU を勧めても直らない）。</summary>
@@ -277,7 +280,7 @@ public static class BandText
     public const string AudioBrokenWhyCpu =
         "準備のための読み上げで出た音が、無音か、こわれていました。設定の「詳細」で動かし方を変えてください。";
 
-    /// <summary>その 1 手。</summary>
+    /// <summary>その 1 手（CPU の回。GPU の回は <see cref="GpuReselectButton"/>）。</summary>
     public const string AudioBrokenAction = "設定を開く";
 
     /// <summary>名乗りに経過の秒を添える（<c>休止の処理中…（経過 3 秒）</c>）。秒が無ければそのまま。</summary>
@@ -320,9 +323,9 @@ public static class BandText
     /// <summary>試作の板で前回起こせなかった回の 1 行（自動では起こさない理由と、次の手）。</summary>
     public const string HeldAfterFailureHint =
         "前回、この GPU（試作）では読み上げの用意ができませんでした。自動では始めません。"
-        + "もう一度試すか、「設定」の「使う GPU」で別の GPU を選んでください。";
+        + "もう一度試すか、この下の「使う GPU」で別の GPU を選んでください。";
 
-    /// <summary>選んである板が居ない回の釦（設定の「使う GPU」を開く）。</summary>
+    /// <summary>選んである板が居ない回の釦（「使う GPU」の一覧を開く）。</summary>
     public const string GpuReselectButton = "使う GPU を選び直す";
 
     public const string AutoStartOffHint =
@@ -478,8 +481,9 @@ public static class BandText
         {
             return new BandLine(
                 BandSeverity.Bad, onCpu ? AudioBrokenHeadlineCpu : AudioBrokenHeadline,
-                onCpu ? AudioBrokenWhyCpu : AudioBrokenWhy, AudioBrokenAction,
-                BandActionKind.OpenSettings);
+                onCpu ? AudioBrokenWhyCpu : AudioBrokenWhy,
+                onCpu ? AudioBrokenAction : GpuReselectButton,
+                onCpu ? BandActionKind.OpenSettings : BandActionKind.PickGpu);
         }
 
         // 再開の間は、初めての起動とは別の字で名乗る（声を読み込んでいる最中まで）。
@@ -635,9 +639,9 @@ public static class BandText
                 "選んである GPU が見つかりません。",
                 (name is null ? "前に使っていた GPU" : "「" + name + "」")
                     + "が、いまこのパソコンに見当たりません（外した・差し替えたときに起きます）。"
-                    + "「設定」の「使う GPU」で、使う GPU を選び直してください。",
+                    + "この下の「使う GPU」で選び直してください。",
                 GpuReselectButton,
-                BandActionKind.OpenSettings);
+                BandActionKind.PickGpu);
         }
 
         // A4／A4'＝ドライバが下限に届かないので起こす前に断った。

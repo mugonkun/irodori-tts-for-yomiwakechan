@@ -52,7 +52,9 @@
     </DockPanel>
 
     <!-- 登録（2 欄＝文字／読み）と、選んでいる行の操作 -->
-    <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,10,0,0">
+    <!-- 小さい窓で下の釦が切れないよう、欄ごと送る（v2.2.1＝「使う GPU」が帯へ移り、タブの高さが減った）。 -->
+    <ScrollViewer Grid.Row="1" Grid.Column="1" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
+    <StackPanel>
       <TextBlock Text="{x:Static vm:UiStrings.DictionaryAddHeader}" FontWeight="Bold" Margin="0,0,0,6" />
 
       <TextBlock Text="{x:Static vm:UiStrings.DictionaryFromLabel}" TextWrapping="Wrap" />
@@ -84,6 +86,7 @@
                 Command="{Binding MoveDownCommand}" />
       </WrapPanel>
     </StackPanel>
+    </ScrollViewer>
 
     <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Margin="0,10,0,0" TextWrapping="Wrap"
                AutomationProperties.AutomationId="DictionaryMessageText"

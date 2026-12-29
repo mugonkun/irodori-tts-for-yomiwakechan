@@ -329,11 +329,13 @@ public sealed class SpeechRequestBuilderTests
     {
         // 裁定 48＝上流は空 caption を 400 にする
         var built = SpeechRequestBuilder.Build(
-            new TryShot("あ", "話者", NumSteps: 40, Caption: "   ", Seed: ""));
+            new TryShot("あ", "話者", NumSteps: 40, VoiceCaption: "   ", Instructions: "", Seed: ""));
 
         Assert.True(built.Ok);
         var irodori = built.Request!.Irodori!;
         Assert.False(irodori.ContainsKey("caption"));
+        Assert.False(irodori.ContainsKey("voice_caption"));
+        Assert.False(irodori.ContainsKey("instructions"));
         Assert.False(irodori.ContainsKey("seed"));
         Assert.Equal(40, irodori["num_steps"]);
     }
@@ -342,12 +344,14 @@ public sealed class SpeechRequestBuilderTests
     public void 指定した欄だけがirodoriに載る()
     {
         var built = SpeechRequestBuilder.Build(new TryShot(
-            "あ", "話者", NumSteps: 10, CfgScaleText: 3.5, Caption: "楽しそうに", Seed: "1234"));
+            "あ", "話者", NumSteps: 10, CfgScaleText: 3.5, VoiceCaption: " 低い声 ", Instructions: "楽しそうに", Seed: "1234"));
 
         var irodori = built.Request!.Irodori!;
         Assert.Equal(10, irodori["num_steps"]);
         Assert.Equal(3.5, irodori["cfg_scale_text"]);
-        Assert.Equal("楽しそうに", irodori["caption"]);
+        Assert.Equal("低い声", irodori["voice_caption"]);
+        Assert.Equal("楽しそうに", irodori["instructions"]);
+        Assert.False(irodori.ContainsKey("caption")); // 1 本の caption はこのタブからは送らない
         Assert.Equal(1234L, irodori["seed"]);
         Assert.False(irodori.ContainsKey("cfg_scale_caption"));
         Assert.False(irodori.ContainsKey("cfg_scale_speaker"));

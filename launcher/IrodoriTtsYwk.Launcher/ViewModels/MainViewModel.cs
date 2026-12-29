@@ -253,7 +253,7 @@ public sealed class MainViewModel : ObservableObject
 
     public AboutViewModel About { get; }
 
-    /// <summary>設定の「使う GPU」（両対応版）。一覧と切り替えの手は主窓が差す。</summary>
+    /// <summary>主窓の「使う GPU」（両対応版）。一覧と切り替えの手は主窓が差す。</summary>
     public GpuPickerViewModel GpuPicker { get; } = new();
 
     /// <summary>初回取得を通していないか（窓が開いた直後にウィザードを出す判断）。</summary>
@@ -1043,10 +1043,12 @@ public sealed class MainViewModel : ObservableObject
     /// 同じ回に見張りが採った OS の GPU 計数（裁定 110）。窓は
     /// <c>IServerProcess.LatestOsGpuMemory</c> を読んで渡すだけ＝<b>ここも叩かない</b>。
     /// </param>
+    /// <param name="mainMemory">同じ回のメインメモリの標本（CPU で動かす回だけ・無ければ null）。</param>
     public void ApplyStatusSample(
-        StatusResponse? status, IReadOnlyList<OsGpuMemoryRow>? osGpuMemory = null)
+        StatusResponse? status, IReadOnlyList<OsGpuMemoryRow>? osGpuMemory = null,
+        Services.MainMemorySample? mainMemory = null)
     {
-        Status.ApplyStatus(status, osGpuMemory);
+        Status.ApplyStatus(status, osGpuMemory, mainMemory);
         Voices.ApplyMemory(status?.Memory);
 
         // 走行中で断られた焼きを、口が空いたところで出し直す（統合席 §19）。

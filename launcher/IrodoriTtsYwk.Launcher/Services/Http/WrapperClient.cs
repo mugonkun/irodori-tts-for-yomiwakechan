@@ -327,7 +327,8 @@ public sealed class WrapperClient : IWrapperClient
 
         if (call.StatusCode is >= 200 and < 300 && call.Bytes is not null)
         {
-            return new SpeechResult(true, call.Bytes, call.ContentType, call.Seed, call.StatusCode, null, call.Elapsed);
+            return new SpeechResult(
+                true, call.Bytes, call.ContentType, call.Seed, call.StatusCode, null, call.Elapsed, call.Ignored);
         }
 
         var error = call.Body is null
@@ -481,10 +482,16 @@ public sealed class WrapperClient : IWrapperClient
                 }
             }
 
+            // 送ったが、いまの声のデータでは使わなかった欄の名（コンマ区切り・無い回はヘッダごと無い）。
+            var ignored = response.Headers.TryGetValues("X-Ywk-Ignored", out var names)
+                ? string.Join(',', names).Split(
+                    ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                : null;
+
             if (wantBytes && status is >= 200 and < 300)
             {
                 var bytes = await response.Content.ReadAsByteArrayAsync(linked.Token).ConfigureAwait(false);
-                return new HttpCall(status, null, bytes, contentType, seed, Elapsed(started), null);
+                return new HttpCall(status, null, bytes, contentType, seed, Elapsed(started), null, ignored);
             }
 
             var text = await response.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false);
@@ -530,5 +537,6 @@ public sealed class WrapperClient : IWrapperClient
         string? ContentType,
         long? Seed,
         TimeSpan Elapsed,
-        string? FailureReason);
+        string? FailureReason,
+        IReadOnlyList<string>? Ignored = null);
 }

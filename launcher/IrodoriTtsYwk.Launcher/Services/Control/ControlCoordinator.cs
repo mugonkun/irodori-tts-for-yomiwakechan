@@ -159,7 +159,7 @@ public sealed class ControlCoordinator
         SelectAsync(id, drainSeconds, ControlContract.ByApi, cancellationToken);
 
     /// <summary>
-    /// 一覧をランチャの画面へ渡す（設定の「使う GPU」）。口の <c>GET /ywk/gpus</c> と同じ物・同じ印。
+    /// 一覧をランチャの画面へ渡す（主窓の「使う GPU」）。口の <c>GET /ywk/gpus</c> と同じ物・同じ印。
     /// </summary>
     public async Task<IReadOnlyList<GpuEntry>> EntriesAsync(bool refresh, CancellationToken cancellationToken)
     {
@@ -235,7 +235,7 @@ public sealed class ControlCoordinator
     }
 
     /// <summary>
-    /// CPU（高速）へ切り替える（設定の「使う GPU」の終わりの行・司令官の裁定 2026-12-29）。
+    /// CPU（高速）へ切り替える（主窓の「使う GPU」の終わりの行・司令官の裁定 2026-12-29）。
     /// <para>
     /// <b>制御の口には出さない</b>＝<see cref="ControlHttpServer"/> はこの手を呼ばず、一覧にも載らない。
     /// 走りは板の切り替えと同じ 1 本（待つ → 止める → 書く → 起こす）で、口から見えるのは

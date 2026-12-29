@@ -169,7 +169,8 @@ public partial class MainWindow : Window
         AppServices.Server.StatusSampled += OnStatusSampled;
         _model.ApplyServerState(AppServices.Server.State, AppServices.Server.FailureReason);
         _model.ApplyStatusSample(
-            AppServices.Server.LatestStatus, AppServices.Server.LatestOsGpuMemory);
+            AppServices.Server.LatestStatus, AppServices.Server.LatestOsGpuMemory,
+            AppServices.Server.LatestMainMemory);
 
         StartControl();
 
@@ -204,7 +205,7 @@ public partial class MainWindow : Window
         _model.Status.SleepAction = RequestSleepAsync;
         _model.Status.ApplyControl(tracker.State);
 
-        // 設定の「使う GPU」＝一覧も切り替えも、制御の口と同じ 1 本を通る。終わりの「CPU（高速）」の行だけは
+        // 帯の「使う GPU」＝一覧も切り替えも、制御の口と同じ 1 本を通る。終わりの「CPU（高速）」の行だけは
         // この窓が足す＝口の一覧には載らない。
         _model.GpuPicker.Attach(
             coordinator.EntriesAsync, SwitchGpuAsync,
@@ -401,7 +402,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 設定の〔切り替える〕。返りは画面に出す 1 行。
+    /// 「使う GPU」の〔切り替える〕。返りは画面に出す 1 行。
     /// <para>
     /// 動かすための一式がもう在る板＝制御の口と同じ切り替え（止めてから起こす）。
     /// まだ無い板＝設定をその板に書き換え、いまの読み上げを止めて、はじめの準備（取得）を開く。
@@ -839,6 +840,10 @@ public partial class MainWindow : Window
                 OpenSettingsAdvanced();
                 break;
 
+            case BandActionKind.PickGpu:
+                FocusGpuPicker();
+                break;
+
             case BandActionKind.OpenLog:
                 OpenLog();
                 break;
@@ -879,6 +884,22 @@ public partial class MainWindow : Window
         DetailOverlay.Visibility = Visibility.Collapsed;
         MainTabs.SelectedItem = SettingsTab;
         SettingsPage.OpenAdvanced();
+    }
+
+    /// <summary>
+    /// 帯の「使う GPU」の一覧を開く（v2.2.1 で設定のタブから主窓へ移った）。
+    /// 板が 1 枚だけで一覧を出していない回は、選び直せる所が 設定 › 詳細 にしか無いので、そちらへ連れて行く。
+    /// </summary>
+    private void FocusGpuPicker()
+    {
+        if (!GpuPickerCombo.IsVisible || !GpuPickerCombo.IsEnabled)
+        {
+            OpenSettingsAdvanced();
+            return;
+        }
+
+        GpuPickerCombo.Focus();
+        GpuPickerCombo.IsDropDownOpen = true;
     }
 
     /// <summary>
@@ -1111,6 +1132,7 @@ public partial class MainWindow : Window
     private void OnStatusSampled(object? sender, StatusResponse e)
     {
         var osGpuMemory = AppServices.Server.LatestOsGpuMemory;
-        Dispatcher.BeginInvoke(() => _model.ApplyStatusSample(e, osGpuMemory));
+        var mainMemory = AppServices.Server.LatestMainMemory;
+        Dispatcher.BeginInvoke(() => _model.ApplyStatusSample(e, osGpuMemory, mainMemory));
     }
 }

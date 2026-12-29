@@ -12,7 +12,8 @@ namespace IrodoriTtsYwk.Launcher.ViewModels;
 /// <param name="CfgScaleText">本文の従い方。</param>
 /// <param name="CfgScaleCaption">演技指示の従い方（既定 3.0＝裁定 33）。</param>
 /// <param name="CfgScaleSpeaker">話者性の従い方。</param>
-/// <param name="Caption">演技指示（空文字・空白のみ＝未指定＝裁定 48）。</param>
+/// <param name="VoiceCaption">人物像＝どんな声か（空文字・空白のみ＝未指定＝裁定 48）。</param>
+/// <param name="Instructions">演技指示＝どう話すか（同上）。</param>
 /// <param name="Seed">乱数の種（空文字＝未指定）。</param>
 /// <param name="Speed">読み速さ（0.25〜4.0）。</param>
 public sealed record TryShot(
@@ -22,7 +23,8 @@ public sealed record TryShot(
     double? CfgScaleText = null,
     double? CfgScaleCaption = null,
     double? CfgScaleSpeaker = null,
-    string? Caption = null,
+    string? VoiceCaption = null,
+    string? Instructions = null,
     string? Seed = null,
     double? Speed = null);
 
@@ -35,13 +37,14 @@ public sealed record TryShotBuildResult(bool Ok, SpeechRequest? Request, string?
 /// <summary>
 /// 試し撃ちの欄から <c>POST /v1/audio/speech</c> の body を組む（<b>純関数</b>）。
 /// <para>
-/// 契約 ⑶ の 4 つの約束をここ 1 箇所で守る。
+/// 契約 ⑶ の 5 つの約束をここ 1 箇所で守る。
 /// <list type="number">
 /// <item><b>「既定に戻す」は欄を出さないことで表す</b>＝null の欄は <c>irodori</c> に載せない。
 /// 上流は <c>extra="allow"</c> で範囲検査ゼロなので、載せた値は必ず効いてしまう。</item>
-/// <item><b>空文字・空白のみの <c>caption</c>／<c>seed</c> は未指定に畳む</b>（裁定 48）。
-/// <c>/params</c> が <c>caption</c> の既定を <c>""</c> と名乗る以上、その値を送り返して
-/// 400 になってはならない。</item>
+/// <item><b>空文字・空白のみの <c>voice_caption</c>／<c>instructions</c>／<c>seed</c> は未指定に畳む</b>
+/// （裁定 48）。<c>/params</c> が既定を <c>""</c> と名乗る以上、その値を送り返して 400 になってはならない。</item>
+/// <item><b>1 本の <c>caption</c> は送らない</b>（司令官の指示 2026-12-29）＝人物像と演技指示の 2 欄だけ。
+/// v4 の声のデータでは wrapper が 2 つをつないで <c>caption</c> にする。</item>
 /// <item><b><c>speed</c> と <c>irodori.duration_scale</c> は同時に送らない</b>（除算で合成される）＝
 /// 試し撃ちは <c>speed</c> だけを使い、<c>duration_scale</c> は載せない。</item>
 /// <item><b><c>irodori.seconds</c> は暖機の射だけ</b>＝ここでは決して載せない。</item>
@@ -57,8 +60,11 @@ public static class SpeechRequestBuilder
     /// <summary>本文の上限（契約 ⑶ 3-1）。</summary>
     public const int MaxInputLength = 4096;
 
-    /// <summary>演技指示の上限（<c>/params</c> の <c>max_length</c>）。</summary>
+    /// <summary>人物像・演技指示それぞれの上限（<c>/params</c> の <c>max_length</c>）。</summary>
     public const int MaxCaptionLength = 2048;
+
+    /// <summary>人物像の欄の名（<c>X-Ywk-Ignored</c> に載る名も同じ綴り）。</summary>
+    public const string VoiceCaptionKey = "voice_caption";
 
     /// <summary>歩数の範囲（上流 gradio のスライダ＝UI の範囲であって検査ではない）。</summary>
     public const int MinNumSteps = 1;
@@ -113,13 +119,15 @@ public static class SpeechRequestBuilder
                 + "〜" + MaxSpeed.ToString("0.##", CultureInfo.InvariantCulture) + " です。");
         }
 
-        var caption = Fold(shot.Caption);
-        if (caption is not null && caption.Length > MaxCaptionLength)
+        var voiceCaption = Fold(shot.VoiceCaption);
+        var instructions = Fold(shot.Instructions);
+        if ((voiceCaption is { Length: > MaxCaptionLength } ? "人物像"
+             : instructions is { Length: > MaxCaptionLength } ? "演技指示" : null) is { } tooLong)
         {
             return new TryShotBuildResult(
                 false,
                 null,
-                "演技指示が長すぎます（上限 "
+                tooLong + "が長すぎます（上限 "
                 + MaxCaptionLength.ToString(CultureInfo.InvariantCulture) + " 字）。");
         }
 
@@ -157,9 +165,14 @@ public static class SpeechRequestBuilder
             irodori["cfg_scale_speaker"] = cfgSpeaker;
         }
 
-        if (caption is not null)
+        if (voiceCaption is not null)
         {
-            irodori["caption"] = caption;
+            irodori[VoiceCaptionKey] = voiceCaption;
+        }
+
+        if (instructions is not null)
+        {
+            irodori["instructions"] = instructions;
         }
 
         if (seed is long seedValue)

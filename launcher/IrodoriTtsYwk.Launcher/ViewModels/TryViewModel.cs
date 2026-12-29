@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using IrodoriTtsYwk.Launcher.Audio;
@@ -42,7 +43,9 @@ public sealed class TryViewModel : ObservableObject
     private double? _cfgScaleText;
     private double? _cfgScaleCaption;
     private double? _cfgScaleSpeaker;
-    private string _caption = string.Empty;
+    private string _voiceCaption = string.Empty;
+    private string _instructions = string.Empty;
+    private string _ignoredText = string.Empty;
     private string _seed = string.Empty;
     private double? _speed;
     private string _message = string.Empty;
@@ -368,12 +371,38 @@ public sealed class TryViewModel : ObservableObject
         }
     }
 
-    /// <summary>演技指示。空文字・空白のみ＝未指定（裁定 48）。</summary>
-    public string Caption
+    /// <summary>人物像＝どんな声か（<c>voice_caption</c>）。空文字・空白のみ＝未指定（裁定 48）。</summary>
+    public string VoiceCaption
     {
-        get => _caption;
-        set => SetProperty(ref _caption, value);
+        get => _voiceCaption;
+        set => SetProperty(ref _voiceCaption, value);
     }
+
+    /// <summary>演技指示＝どう話すか（<c>instructions</c>）。空文字・空白のみ＝未指定（裁定 48）。</summary>
+    public string Instructions
+    {
+        get => _instructions;
+        set => SetProperty(ref _instructions, value);
+    }
+
+    /// <summary>
+    /// 人物像が使われなかった回の 1 行（<c>X-Ywk-Ignored</c> に名が在る回だけ・ほかは空）。
+    /// 歩数などは毎回送る欄なので、ここでは言わない（品質の欄の註が受け持つ）。
+    /// </summary>
+    public string IgnoredText
+    {
+        get => _ignoredText;
+        private set
+        {
+            if (SetProperty(ref _ignoredText, value))
+            {
+                RaisePropertyChanged(nameof(IgnoredVisible));
+            }
+        }
+    }
+
+    /// <summary>その 1 行を出すか。</summary>
+    public bool IgnoredVisible => IgnoredText.Length > 0;
 
     /// <summary>乱数の種。空＝未指定（毎回変わる）。</summary>
     public string Seed
@@ -476,7 +505,8 @@ public sealed class TryViewModel : ObservableObject
         CfgScaleText,
         CfgScaleCaption,
         CfgScaleSpeaker,
-        Caption,
+        VoiceCaption,
+        Instructions,
         Seed,
         Speed));
 
@@ -505,6 +535,7 @@ public sealed class TryViewModel : ObservableObject
         }
 
         Message = UiStrings.TryWorking;
+        IgnoredText = string.Empty;
         _serverDown = null;
         var watch = Stopwatch.StartNew();
         SpeechResult result;
@@ -562,6 +593,9 @@ public sealed class TryViewModel : ObservableObject
         // 帯の外に出すのは「何秒の音を何秒で作ったか」の 1 文だけ（`v2-copy.md` §1-8 の :393-396）。
         // ms・RTF・seed は**詳細（上級者向け）の中**にだけ置く（憲章 §6-1）。
         ResultText = Outcome(elapsedMs, seconds ?? 0);
+        IgnoredText = result.Ignored?.Contains(SpeechRequestBuilder.VoiceCaptionKey) == true
+            ? UiStrings.TryVoiceCaptionIgnored
+            : string.Empty;
         DetailText = "所要 " + UiText.Milliseconds(elapsedMs)
             + "／出力 " + UiText.Seconds(seconds)
             + "／" + UiText.RealTimeFactor(elapsedMs, seconds)

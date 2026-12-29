@@ -78,6 +78,12 @@ public static class UiStrings
     /// <summary>棒の全長＝その GPU の専用メモリの総量。</summary>
     public const string GpuMeterTotal = "全体";
 
+    /// <summary>
+    /// CPU で動かす回のメーターの札（司令官の指示 2026-12-29）。区画の語（このアプリ／使用中／全体）は
+    /// GPU メモリと同じ物を使う。
+    /// </summary>
+    public const string MainMemoryMeterLabel = "メインメモリ";
+
     /// <summary>報告の受け皿（<c>decisions.md</c> 131）＝画面に出るときは必ずこの 1 行。</summary>
     public const string ReportHint =
         "うまくいかないときは、ログファイルを添えて X の @yomiwakechan までお知らせください。";
@@ -93,7 +99,7 @@ public static class UiStrings
     // ---- 使う GPU（両対応版・司令官の号令 2026-12-24＝「ユーザーがUI上で選択可能」） ----
     // 板は名前で言う（CUDA／ROCm は出さない）。選んだだけでは切り替えず、別に〔切り替える〕を押す。
 
-    /// <summary>設定の見出し。</summary>
+    /// <summary>見出し（主窓の帯の中・メモリのメーターのすぐ上＝v2.2.1 で設定のタブから移した）。</summary>
     public const string GpuPickerLabel = "使う GPU（すぐに切り替え）";
 
     /// <summary>切り替えの途中の 1 行（{0}＝元の板・{1}＝行き先の板）。途中の板を「いま使っている」と言わない。</summary>
@@ -218,12 +224,12 @@ public static class UiStrings
     /// <summary>はじめの準備で、試作の世代の Radeon を動かす回に続ける 2 文。</summary>
     public const string WizardExperimentalNote =
         "この世代の Radeon は試作です。開発者の手元に実機がなく、動作を確認できていません。"
-        + "動いた場合も、動かなかった場合も、結果をお知らせいただけると助かります（設定の「使う GPU」に〔結果の知らせ方〕が在ります）。";
+        + "動いた場合も、動かなかった場合も、結果をお知らせいただけると助かります（画面の上の「使う GPU」に〔結果の知らせ方〕が在ります）。";
 
     /// <summary>はじめの準備で、初めに選んである板の理由（{0}＝板の名前）。</summary>
     public const string WizardDefaultGpuFormat =
         "最初に使う GPU に「{0}」を選びました（必要なメモリを備えた GPU の中から、容量の小さいもの）。"
-        + "設定の「使う GPU」で、あとから変えられます。";
+        + "画面の上の「使う GPU」で、あとから変えられます。";
 
     /// <summary>はじめの準備の 2 枚目＝最初に使う GPU の見出し（{0}＝板の名前）。</summary>
     public const string WizardFirstGpuFormat = "最初に使う GPU　{0}";
@@ -236,7 +242,7 @@ public static class UiStrings
         "ほかの作業に大容量の GPU を残せるよう、必要なメモリを備えた GPU の中から、容量の小さいものを選びました。";
 
     /// <summary>同・あとで替えられる事。</summary>
-    public const string WizardFirstGpuLater = "準備が終わった後も、［設定］の［使う GPU］で変更できます。";
+    public const string WizardFirstGpuLater = "準備が終わった後も、画面の上の［使う GPU］で変更できます。";
 
     // ---- 休止と再開（両対応版・司令官の裁定 2026-12-24＝言葉は「休止」「再開」） ----
 
@@ -393,8 +399,15 @@ public static class UiStrings
         "いまの声のデータでは、品質の切り替えは効きません（いつも同じ品質で読みます）。"
         + "音質と速さは「設定」の「詳細」で変えられます。";
 
-    /// <summary>キャプション（演技指示）（旧「話し方の指示」←旧「演技指示（caption・空＝既定）」）。</summary>
-    public const string TryCaptionLabel = "キャプション（演技指示・任意・例：明るく／落ち着いて）";
+    /// <summary>どんな声か（<c>irodori.voice_caption</c>・司令官の指示 2026-12-29＝キャプションを v5 の形の 2 欄に）。</summary>
+    public const string TryVoiceCaptionLabel = "人物像（任意・例：落ち着いた低い男性の声）";
+
+    /// <summary>どう話すか（<c>irodori.instructions</c>）。</summary>
+    public const string TryInstructionsLabel = "演技指示（任意・例：明るく／ゆっくりと）";
+
+    /// <summary>人物像を送ったのに使われなかった回の 1 行（応答ヘッダ <c>X-Ywk-Ignored</c> に名が在る回だけ）。</summary>
+    public const string TryVoiceCaptionIgnored =
+        "「人物像」は使われませんでした（いまの動かし方では、音声ファイルから作った声には効きません）。";
 
     /// <summary>速さ（旧「読み速さ（0.25〜4.0・空＝既定）」）。</summary>
     public const string TrySpeedLabel = "速さ（1.0 がふつう）";
@@ -694,11 +707,12 @@ public static class UiStrings
 
     /// <summary>詳細 10 行目＝適用の前の 1 行。</summary>
     /// <remarks>「使う GPU」だけは〔切り替える〕でその場で効く＝ここで役目を分けて言う（Astra の 3 回目の検分 1）。</remarks>
-    public const string SettingsApplyNote = "「使う GPU」以外の設定は、次にアプリを開いたときから効きます。";
+    public const string SettingsApplyNote =
+        "ここの設定は、次にアプリを開いたときから効きます（画面の上の「使う GPU」だけは、すぐに切り替わります）。";
 
     /// <summary>詳細の「使うグラフィックス」「動かし方」の役目（上の「使う GPU」と分ける 1 行）。</summary>
     public const string SettingsGpuAdvancedNote =
-        "ふつうは、いちばん上の「使う GPU」だけで足ります。ここは、CPU で動かす・動かし方を手で選ぶときの欄です。"
+        "ふつうは、画面の上の「使う GPU」だけで足ります。ここは、CPU で動かす・動かし方を手で選ぶときの欄です。"
         + "ここで選んで適用すると、次にアプリを開いたときから、ここで選んだ方で動きます"
         + "（そのあと「使う GPU」で切り替えると、切り替えた方が勝ちます＝あとから選んだ方が効きます）。";
 

@@ -566,6 +566,44 @@ public sealed class OsGpuWatcherWiringTests
         Assert.Empty(server.LatestOsGpuMemory);   // 死んだ個体の数字を残さない
     }
 
+    /// <summary>メインメモリは CPU で動かす回だけ計る・標本を配る前に置く・止まれば空（司令官の指示 2026-12-29）。</summary>
+    [Theory]
+    [InlineData(RuntimeVariants.Cpu, true)]
+    [InlineData(RuntimeVariants.CpuFast, true)]
+    [InlineData(RuntimeVariants.Cu130, false)]
+    public async Task メインメモリはCPUで動かす回だけ計る(string variant, bool measured)
+    {
+        var asked = new List<int>();
+        var sample = new Services.MainMemorySample(1, 2, 3);
+        await using var server = new ServerProcess(
+            new FreePort(), new ReadyStatus(), TimeSpan.FromMilliseconds(20),
+            TimeSpan.FromMilliseconds(50), null, _ => LiveChild(3),
+            mainMemory: pid =>
+            {
+                lock (asked)
+                {
+                    asked.Add(pid);
+                }
+
+                return sample;
+            });
+        var seen = new List<Services.MainMemorySample?>();
+        server.StatusSampled += (_, _) => seen.Add(server.LatestMainMemory);
+
+        var result = await server.StartAsync(Request(18097) with { Variant = variant }, CancellationToken.None);
+        Assert.True(result.Ok);
+        Assert.NotEmpty(seen);
+        Assert.All(seen.ToArray(), s => Assert.Equal(measured ? sample : null, s));
+        lock (asked)
+        {
+            Assert.Equal(measured, asked.Count > 0);
+            Assert.All(asked, pid => Assert.Equal(server.ProcessId, pid));
+        }
+
+        await server.StopAsync(CancellationToken.None);
+        Assert.Null(server.LatestMainMemory);
+    }
+
     /// <summary>子の pid でそのまま instance 名を組む偽の計数（相手が合わなければ行は出ない）。</summary>
     private sealed class PidEchoCounters(Func<int?> pid) : IGpuMemoryCounters
     {

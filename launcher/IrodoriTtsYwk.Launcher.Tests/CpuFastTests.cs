@@ -545,6 +545,7 @@ public sealed class CpuFastTests : IDisposable
         Assert.Null(vm.GpuMismatch);
         Assert.True(vm.RunsOnCpu);
         Assert.False(vm.GpuMeterVisible);
+        Assert.True(vm.MainMemoryMeterVisible);
         Assert.False(vm.MemoryPanelVisible);
         Assert.Equal(UiStrings.SleepButtonCpu, vm.SleepButtonText);
         Assert.Equal(UiStrings.SleepConfirmLineCpu, vm.SleepConfirmText);
@@ -567,6 +568,7 @@ public sealed class CpuFastTests : IDisposable
         var vm = new StatusViewModel(NoOp, NoOp);
         vm.BeginRun(new LauncherSettings { Variant = "cu130" });
         Assert.True(vm.GpuMeterVisible);
+        Assert.False(vm.MainMemoryMeterVisible);
         Assert.Equal(UiStrings.SleepButton, vm.SleepButtonText);
     }
 

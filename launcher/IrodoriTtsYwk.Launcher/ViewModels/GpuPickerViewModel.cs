@@ -11,7 +11,7 @@ using IrodoriTtsYwk.Launcher.Services.Models;
 
 namespace IrodoriTtsYwk.Launcher.ViewModels;
 
-/// <summary>一覧の 1 行（設定の「使う GPU」）。</summary>
+/// <summary>一覧の 1 行（主窓の「使う GPU」）。</summary>
 /// <param name="Entry">契約 ⑽ 10-3 の 1 枚。<b>null＝「CPU（高速）」の行</b>（板ではない・画面だけの行）。</param>
 /// <param name="Label">画面の 1 行（名前・メモリ・添え書き）。</param>
 /// <param name="Selectable">選べるか（使える板・部品を取得すれば使える板）。</param>
@@ -76,7 +76,7 @@ public sealed record CpuFastPick(bool NeedsAcquisition, bool Selected)
 }
 
 /// <summary>
-/// 設定の「使う GPU」（両対応版・司令官の号令 2026-12-24＝「ユーザーがUI上で選択可能」）。
+/// 主窓の「使う GPU」（両対応版・司令官の号令 2026-12-24＝「ユーザーがUI上で選択可能」）。
 /// <para>
 /// Astra の意見のとおり＝<b>選んだだけでは切り替えない</b>（別に〔切り替える〕を押す）・
 /// <b>使えない板も理由つきで並べて選べなくする</b>・<b>1 枚だけの人には選ぶ欄を出さず名前だけ</b>。
