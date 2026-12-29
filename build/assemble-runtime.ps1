@@ -22,7 +22,9 @@
     Range request, and are reused on the next run.
 
 .PARAMETER Variant
-    cpu | cu130 | cu126 | rocm-gfx1151
+    cpu | cpu-fast | cu130 | cu126 | rocm-gfx1151
+    cpu-fast carries no torch (docs/design/cpu-fast.md section 8): the import check asks for the
+    HTTP and audio packages instead, and fails if torch turns out to be importable.
 
 .PARAMETER ExpectGpu
     Also require the assembled python to see its accelerator: torch.cuda.is_available() true,
@@ -48,7 +50,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('cpu', 'cu130', 'cu126', 'rocm-gfx1151')]
+    [ValidateSet('cpu', 'cpu-fast', 'cu130', 'cu126', 'rocm-gfx1151')]
     [string]$Variant = 'cpu',
     [string]$OutRoot = '',
     [string]$CacheRoot = '',
@@ -435,18 +437,29 @@ if ($script:YwkUnverified.Count -gt 0) {
 
 Write-YwkLog -Level 'STEP' -Message 'import check on the assembled python'
 
+# The torch-free variant has a different contract: everything the wrapper imports before and
+# instead of torch has to load, and torch itself must not be there.
+$isTorchFree = ($Variant -eq 'cpu-fast')
+$probeModules = @('torch', 'torchaudio', 'soundfile', 'transformers', 'numpy')
+if ($isTorchFree) {
+    $probeModules = @('fastapi', 'starlette', 'uvicorn', 'pydantic', 'pydantic_settings', 'dotenv',
+                      'multipart', 'regex', 'numpy', 'soundfile')
+}
+
 $probePy = Join-Path $LogDir ('import-check-' + $Variant + '.py')
 $probeLines = @(
     'import json, os, sys',
     'out = {"python": sys.version.split()[0], "executable": sys.executable, "path_entries": len(sys.path)}',
     'mods = {}',
-    'for name in ("torch", "torchaudio", "soundfile", "transformers", "numpy"):',
+    ('for name in ("' + ($probeModules -join '", "') + '"):'),
     '    try:',
     '        m = __import__(name)',
     '        mods[name] = getattr(m, "__version__", "?")',
     '    except Exception as exc:',
     '        mods[name] = "IMPORT FAILED: %s: %s" % (type(exc).__name__, exc)',
     'out["modules"] = mods',
+    'import importlib.util',
+    'out["torch_present"] = importlib.util.find_spec("torch") is not None',
     'try:',
     '    import torch',
     '    out["torch_version"] = torch.__version__',
@@ -517,6 +530,9 @@ foreach ($p in $probe.modules.PSObject.Properties) {
 if ($importFailures.Count -gt 0) {
     throw ('the assembled runtime cannot import: ' + ($importFailures -join ' | '))
 }
+if ($isTorchFree -and [bool]$probe.torch_present) {
+    throw ('torch is importable from the ' + $Variant + ' runtime, which is meant to be torch-free')
+}
 
 $hip = $null
 if ($probe.PSObject.Properties.Name -contains 'torch_version_hip') { $hip = $probe.torch_version_hip }
@@ -526,8 +542,12 @@ $isAvail = $false
 if ($probe.PSObject.Properties.Name -contains 'cuda_is_available') { $isAvail = [bool]$probe.cuda_is_available }
 $devCount = 0
 if ($probe.PSObject.Properties.Name -contains 'device_count') { $devCount = [int]$probe.device_count }
-Write-YwkLog -Message ('  torch=' + [string]$probe.torch_version + '  hip=' + [string]$hip +
-                       '  cuda=' + [string]$cudaVer + '  is_available=' + $isAvail + '  device_count=' + $devCount)
+if ($isTorchFree) {
+    Write-YwkLog -Message '  torch is absent, as this variant requires'
+} else {
+    Write-YwkLog -Message ('  torch=' + [string]$probe.torch_version + '  hip=' + [string]$hip +
+                           '  cuda=' + [string]$cudaVer + '  is_available=' + $isAvail + '  device_count=' + $devCount)
+}
 if ($probe.PSObject.Properties.Name -contains 'devices') {
     foreach ($d in $probe.devices) {
         Write-YwkLog -Message ('  device ' + [string]$d.index + ': name=' + [string]$d.name +

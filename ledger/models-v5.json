@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "name": "models-v5",
+  "generated": "2026-12-29",
+  "generator": "build/make-ledger.ps1",
+  "sha256_source": "huggingface api /api/models/<repo>/tree/<rev>: lfs.oid for LFS files (that field is the sha256), git blob sha1 otherwise",
+  "notes": [
+    "Used by the cpu-fast variant only (docs/design/cpu-fast.md). The repo also holds other conversions of the same model; files[] lists the one file this app fetches, so file_count and total_bytes count that file and not the whole repo."
+  ],
+  "repos": [
+    {
+      "kind": "hf-repo",
+      "role": "checkpoint",
+      "repo": "sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF",
+      "revision": "555e378bc9b97d75ea17888bfc2c03dcd256d479",
+      "head_at_generation": "555e378bc9b97d75ea17888bfc2c03dcd256d479",
+      "hf_cache_dir": "models--sakasegawa--Irodori-TTS-v5-Small-PDD-4step-GGUF",
+      "file_count": 1,
+      "total_bytes": 1759757216,
+      "files": [
+        {
+          "path": "Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf",
+          "size": 1759757216,
+          "sha256": "33b87bec3b9bcc7d777b7ecdaebd2b987584883098e119949f9aaf40cb3ad25d",
+          "git_blob_sha1": "609a74aa5965724eba56938cf8c1a22b7dde7a77",
+          "verify": "sha256",
+          "url": "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF/resolve/555e378bc9b97d75ea17888bfc2c03dcd256d479/Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf"
+        }
+      ],
+      "license": "mit",
+      "license_source": "huggingface api cardData.license of the pinned revision",
+      "license_texts": "licenses/irodori-tts-v5-small-pdd/"
+    }
+  ]
+}

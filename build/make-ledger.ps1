@@ -17,20 +17,34 @@
     drift is visible instead of silently baked in.
 
 .PARAMETER Variant
-    Which runtime ledgers to build. Default: cpu, cu130, cu126.
+    Which runtime ledgers to build. Default: cpu, cpu-fast, cu130, cu126.
+    cpu-fast is the torch-free runtime that drives irodori-cpu (docs/design/cpu-fast.md). It is
+    DERIVED: every item is copied out of ledger/runtime-cpu.json, so the cpu variant has to be
+    generated first, and re-generating cpu means re-generating cpu-fast.
     rocm-gfx1151 is the Radeon variant (convoy C); it is never built by default because it
     downloads 1.27 GB -- the AMD index publishes no hash, so the only way to obtain a sha256
     for those files is to fetch them and compute it (see "AMD index" below).
 
+.PARAMETER ModelSet
+    Which model ledgers to build: v4 = ledger/models.json (what the torch variants load),
+    v5 = ledger/models-v5.json (the one .gguf the cpu-fast variant loads). -SkipModels skips both.
+    Name the set when only one is wanted: the codec row of models.json is pinned to whatever the
+    head is on the day it is generated, so a careless re-run moves that pin and every
+    installed copy then sees its model ledger as changed.
+
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -Variant cpu-fast -ModelSet v5 -SkipPythonEmbed -SkipVcRedist
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -Variant rocm-gfx1151 -SkipPythonEmbed -SkipModels -SkipVcRedist
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('cpu', 'cu130', 'cu126', 'rocm-gfx1151')]
-    [string[]]$Variant = @('cpu', 'cu130', 'cu126'),
+    [ValidateSet('cpu', 'cpu-fast', 'cu130', 'cu126', 'rocm-gfx1151')]
+    [string[]]$Variant = @('cpu', 'cpu-fast', 'cu130', 'cu126'),
+    [ValidateSet('v4', 'v5')]
+    [string[]]$ModelSet = @('v4', 'v5'),
     [switch]$SkipRuntime,
     [switch]$SkipPythonEmbed,
     [switch]$SkipModels,
@@ -146,10 +160,66 @@ $Archives = @(
        license = 'MIT'; license_file = 'LICENSE' }
 )
 
+# --------------------------------------------------------------------------- cpu-fast variant
+#
+# docs/design/cpu-fast.md section 8. The synthesis is done by a native child process, so the
+# python side is only the HTTP wrapper: no torch, no transformers, no huggingface-hub (the one
+# model file is fetched by the launcher itself, not by ywk_fetch_models.py).
+#
+# Nothing is pinned here. The roots below are resolved by uv with every version constrained to
+# what runtime-cpu.json already pins, and each item is then copied from that file unchanged --
+# same url, sha256, size and licence cell. The two lists are checks, not sources:
+#   * $CpuFastRoots must cover the direct dependencies of the upstream server package except
+#     the ones named in $CpuFastNotNeeded, so an upstream bump that adds one stops the run;
+#   * $CpuFastExpectedItems is the closure as reviewed. A resolver answer that differs in
+#     either direction stops the run instead of quietly growing or shrinking the runtime.
+$CpuFastVariant = 'cpu-fast'
+$CpuFastRoots = @(
+    'fastapi',            # upstream server app.py
+    'uvicorn',            # upstream asks for uvicorn[standard]; see $CpuFastDroppedExtras
+    'pydantic-settings',  # upstream server config.py
+    'python-dotenv',      # upstream direct dependency (pydantic-settings reads .env through it)
+    'python-multipart',   # upstream server app.py declares File/Form routes
+    'soundfile',          # upstream server audio.py; decoding reference recordings
+    'numpy',              # PCM handling (soundfile pulls it as well)
+    'regex'               # server/ywk_emoji.py
+)
+$CpuFastNotNeeded = @('torch', 'torchaudio', 'huggingface-hub', 'irodori-tts')
+# uvicorn[standard] adds these on Windows. All are optional at run time: without httptools
+# uvicorn parses HTTP with h11, and the others serve coloured console output on old Windows
+# consoles, websockets, --reload and yaml log configs, none of which this server uses. (click 8.5.0
+# no longer requires colorama; in the cpu ledger it arrives through tqdm and typer.)
+$CpuFastDroppedExtras = @('colorama', 'httptools', 'pyyaml', 'watchfiles', 'websockets')
+$CpuFastExpectedItems = @(
+    'annotated-doc', 'annotated-types', 'anyio', 'cffi', 'click', 'fastapi', 'h11',
+    'idna', 'numpy', 'pycparser', 'pydantic', 'pydantic-core', 'pydantic-settings',
+    'python-dotenv', 'python-multipart', 'regex', 'soundfile', 'starlette',
+    'typing-extensions', 'typing-inspection', 'uvicorn'
+)
+
 # Model repositories (models.json).
 $ModelRepos = @(
     @{ repo = 'Aratako/Irodori-TTS-v4.1-Small';        revision = '2b28324dc263ed5e6638b3cf3dd94c82ead07b4b'; role = 'checkpoint' },
     @{ repo = 'Aratako/Semantic-DACVAE-Japanese-32dim'; revision = ''; role = 'codec' }
+)
+
+# models-v5.json: the cpu-fast variant's model. It is a separate file on purpose -- the launcher
+# treats every file named in models.json as required whatever the variant is, so a row there
+# would make every GPU user download 1.76 GB they never use.
+#
+# "files" is a filter: the repo also carries F16 and Q4..Q6 conversions of the same model, and
+# only the named file is recorded. The sha256 and size are references in the sense of
+# $EmbedSha256Ref: the values written come from the Hugging Face API, and a mismatch stops the run.
+$ModelReposV5 = @(
+    @{ repo = 'sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF'
+       revision = '555e378bc9b97d75ea17888bfc2c03dcd256d479'
+       role = 'checkpoint'
+       files = @(
+           @{ path = 'Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf'
+              size = [int64]1759757216
+              sha256 = '33b87bec3b9bcc7d777b7ecdaebd2b987584883098e119949f9aaf40cb3ad25d' }
+       )
+       license_dir = 'licenses/irodori-tts-v5-small-pdd/' }
 )
 
 $VcRedistAkaMs = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
@@ -831,11 +901,136 @@ function Get-YwkPruneSet {
     return ,$removed
 }
 
+function New-YwkCpuFastLedger {
+    <#
+      .SYNOPSIS
+        Write ledger/runtime-cpu-fast.json as a checked subset of ledger/runtime-cpu.json.
+      .DESCRIPTION
+        See the comment above $CpuFastRoots for what is resolved and what is only compared.
+      .OUTPUTS
+        The number of items written.
+    #>
+    $v = $CpuFastVariant
+    $cpuLedgerPath = Join-Path $LedgerDir 'runtime-cpu.json'
+    if (-not (Test-Path -LiteralPath $cpuLedgerPath)) {
+        throw ('the cpu-fast ledger is derived from ' + $cpuLedgerPath + ', which is missing. Generate the cpu variant first.')
+    }
+    $cpuLedger = Read-YwkJsonFile -Path $cpuLedgerPath
+
+    # 1. upstream drift: every direct dependency of the server package is either a root here
+    #    or named as not needed.
+    foreach ($spec in (Get-YwkPyProjectDependencies -Path $serverPyproject)) {
+        $n = Get-YwkRequirementName -Spec $spec
+        if (($CpuFastRoots -notcontains $n) -and ($CpuFastNotNeeded -notcontains $n)) {
+            throw ('upstream Irodori-TTS-Server now depends on "' + $spec +
+                   '", which cpu-fast neither installs nor lists as not needed. Decide, then edit $CpuFastRoots or $CpuFastNotNeeded.')
+        }
+    }
+
+    # 2. closure, with every version held to the cpu ledger's pin.
+    $inPath = Join-Path $LogDir ('requirements-' + $v + '.in')
+    $conPath = Join-Path $LogDir ('constraints-' + $v + '.txt')
+    $outPath = Join-Path $LogDir ('requirements-' + $v + '.txt')
+    $null = Write-YwkTextFile -Path $inPath -Newline 'LF' -Text (($CpuFastRoots -join "`n") + "`n")
+    $cpuByName = @{}
+    $conLines = New-Object System.Collections.Generic.List[string]
+    foreach ($ci in $cpuLedger.items) {
+        $n = Get-YwkNormalizedName -Name ([string]$ci.name)
+        $cpuByName[$n] = $ci
+        # "+cpu" / "+<commit>" builds are not on PyPI, and none of them belongs in here.
+        if ([string]$ci.version -match '\+') { continue }
+        $conLines.Add($n + '==' + [string]$ci.version)
+    }
+    $null = Write-YwkTextFile -Path $conPath -Newline 'LF' -Text (($conLines -join "`n") + "`n")
+    $uvArgs = @(
+        'pip', 'compile', $inPath,
+        '--constraint', $conPath,
+        '--python-version', '3.12',
+        '--python-platform', 'windows',
+        '--annotation-style', 'line',
+        '--no-header',
+        '-o', $outPath
+    )
+    # uv takes an existing -o file as a preference; start clean so the answer depends only on
+    # the roots and the constraints.
+    if (Test-Path -LiteralPath $outPath) { Remove-Item -LiteralPath $outPath -Force }
+    Write-YwkLog -Message ('uv pip compile (' + $v + ') constrained to ledger/runtime-cpu.json')
+    $r = Invoke-YwkNative -FilePath $uv.Path -Arguments $uvArgs -WorkingDirectory $LogDir -Environment (New-YwkChildEnvironment) -TimeoutSeconds 1800
+    $null = Write-YwkTextFile -Path (Join-Path $LogDir ('uv-compile-' + $v + '.log')) -Newline 'LF' `
+        -Text (('$ uv ' + ($uvArgs -join ' ')) + "`n--- stdout ---`n" + $r.StdOut + "`n--- stderr ---`n" + $r.StdErr + "`n(exit " + $r.ExitCode + ")`n")
+    if ($r.ExitCode -ne 0) {
+        throw ('uv pip compile failed for variant ' + $v + ' (exit ' + $r.ExitCode + '). See ledger-log/uv-compile-' + $v + '.log')
+    }
+
+    # 3. the resolved set, the reviewed set and the cpu ledger have to agree.
+    $resolved = @{}
+    foreach ($row in (Read-YwkCompiled -Path $outPath)) {
+        if (-not $cpuByName.ContainsKey($row.name)) {
+            throw ($row.name + '==' + $row.version + ' is needed by cpu-fast but is not in runtime-cpu.json. Refusing to invent a pin.')
+        }
+        if ([string]$cpuByName[$row.name].version -ne $row.version) {
+            throw ($row.name + ' resolved to ' + $row.version + ' but runtime-cpu.json pins ' + [string]$cpuByName[$row.name].version)
+        }
+        $resolved[$row.name] = $true
+    }
+    $extra = @($resolved.Keys | Where-Object { $CpuFastExpectedItems -notcontains $_ } | Sort-Object)
+    $gone = @($CpuFastExpectedItems | Where-Object { -not $resolved.ContainsKey($_) })
+    if ($extra.Count -gt 0 -or $gone.Count -gt 0) {
+        throw ('the cpu-fast closure moved. New: ' + ($extra -join ', ') + ' / no longer needed: ' + ($gone -join ', ') +
+               '. Review it, then edit $CpuFastExpectedItems.')
+    }
+
+    # 4. copy the items, in the cpu ledger's order.
+    $items = New-Object System.Collections.Generic.List[object]
+    $total = [int64]0
+    foreach ($ci in $cpuLedger.items) {
+        if (-not $resolved.ContainsKey((Get-YwkNormalizedName -Name ([string]$ci.name)))) { continue }
+        $items.Add($ci)
+        $total = $total + [int64]$ci.size
+    }
+
+    $ledger = [ordered]@{
+        schema      = 1
+        name        = ('runtime-' + $v)
+        generated   = $generated
+        generator   = 'build/make-ledger.ps1'
+        python      = $PythonVersion
+        python_tag  = $PythonTag
+        platform_tag = $PlatformTag
+        uv          = $uv.Version
+        # Kept although nothing here is torch: the wrapper of this variant still imports the
+        # upstream server package (and irodori_tts.text_normalization) from the app tree, so the
+        # same two pins apply. Copied, not retyped, so it cannot disagree with the cpu ledger.
+        upstream    = $cpuLedger.upstream
+        resolution  = [ordered]@{
+            command   = 'uv pip compile --constraint <the pins of runtime-cpu.json> --python-version 3.12 --python-platform windows'
+            roots     = $CpuFastRoots
+            dropped_top_level = $CpuFastNotNeeded
+            dropped_extras = $CpuFastDroppedExtras
+            shared_with = 'runtime-cpu.json'
+            shared_with_generated = [string]$cpuLedger.generated
+            shared_items_verified = $items.Count
+            log = 'build/out/ledger-log/'
+        }
+        count       = $items.Count
+        items       = $items.ToArray()
+    }
+    $path = Join-Path $LedgerDir ('runtime-' + $v + '.json')
+    $null = Write-YwkJsonFile -Path $path -Value $ledger -Depth 20
+    Write-YwkLog -Message ('wrote ' + $path + ' (' + $items.Count + ' items, ' + $total + ' B, all copied from runtime-cpu.json)')
+    return $items.Count
+}
+
 $ledgerSummaries = New-Object System.Collections.Generic.List[string]
 
 if (-not $SkipRuntime) {
     foreach ($v in $Variant) {
         Write-YwkLog -Level 'STEP' -Message ('=== variant ' + $v + ' ===')
+        if ($v -eq $CpuFastVariant) {
+            $n = New-YwkCpuFastLedger
+            $ledgerSummaries.Add('runtime-' + $v + '.json  ' + $n + ' items')
+            continue
+        }
         $index = $TorchIndexOf[$v]
         $localTag = $LocalTagOf[$v]
         $isRocm = ($v -eq $RocmVariant)
@@ -1327,9 +1522,22 @@ if (-not $SkipPythonEmbed) {
 # --------------------------------------------------------------------------- models
 
 if (-not $SkipModels) {
-    Write-YwkLog -Level 'STEP' -Message '=== models ==='
+  # Always built in this order, whatever order -ModelSet named them in.
+  foreach ($set in @('v4', 'v5')) {
+    if ($ModelSet -notcontains $set) { continue }
+    $setName = 'models'
+    $setRepos = $ModelRepos
+    $setNotes = @()
+    if ($set -eq 'v5') {
+        $setName = 'models-v5'
+        $setRepos = $ModelReposV5
+        $setNotes = @(
+            'Used by the cpu-fast variant only (docs/design/cpu-fast.md). The repo also holds other conversions of the same model; files[] lists the one file this app fetches, so file_count and total_bytes count that file and not the whole repo.'
+        )
+    }
+    Write-YwkLog -Level 'STEP' -Message ('=== ' + $setName + ' ===')
     $repoEntries = New-Object System.Collections.Generic.List[object]
-    foreach ($m in $ModelRepos) {
+    foreach ($m in $setRepos) {
         $rev = $m.revision
         $meta = Invoke-YwkHttpGetString -Url ('https://huggingface.co/api/models/' + $m.repo) | ConvertFrom-Json
         $headSha = [string]$meta.sha
@@ -1341,8 +1549,14 @@ if (-not $SkipModels) {
         }
         $tree = Invoke-YwkHttpGetString -Url ('https://huggingface.co/api/models/' + $m.repo + '/tree/' + $rev + '?recursive=true') | ConvertFrom-Json
         $files = New-Object System.Collections.Generic.List[object]
+        $wanted = @{}
+        $isFiltered = $m.ContainsKey('files')
+        if ($isFiltered) {
+            foreach ($w in $m.files) { $wanted[[string]$w.path] = $w }
+        }
         foreach ($e in $tree) {
             if ([string]$e.type -ne 'file') { continue }
+            if ($isFiltered -and -not $wanted.ContainsKey([string]$e.path)) { continue }
             $sha256 = $null
             $verify = 'git-blob-sha1'
             $size = [int64]$e.size
@@ -1351,6 +1565,13 @@ if (-not $SkipModels) {
                     $sha256 = ([string]$e.lfs.oid).ToLowerInvariant()
                     $verify = 'sha256'
                     $size = [int64]$e.lfs.size
+                }
+            }
+            if ($isFiltered) {
+                $ref = $wanted[[string]$e.path]
+                if ($sha256 -ne $ref.sha256 -or $size -ne $ref.size) {
+                    throw ($m.repo + '/' + [string]$e.path + ' @ ' + $rev + ' is now ' + $size + ' B sha256=' + $sha256 +
+                           ' but the reference is ' + $ref.size + ' B sha256=' + $ref.sha256)
                 }
             }
             $files.Add([ordered]@{
@@ -1362,9 +1583,13 @@ if (-not $SkipModels) {
                 url           = ('https://huggingface.co/' + $m.repo + '/resolve/' + $rev + '/' + [string]$e.path)
             })
         }
+        if ($isFiltered -and $files.Count -ne $wanted.Count) {
+            throw ($m.repo + ' @ ' + $rev + ' carries ' + $files.Count + ' of the ' + $wanted.Count + ' files named for it: ' +
+                   (@($wanted.Keys) -join ', '))
+        }
         $totalBytes = [int64]0
         foreach ($f in $files) { $totalBytes = $totalBytes + [int64]$f.size }
-        $repoEntries.Add([ordered]@{
+        $entry = [ordered]@{
             kind         = 'hf-repo'
             role         = $m.role
             repo         = $m.repo
@@ -1374,21 +1599,34 @@ if (-not $SkipModels) {
             file_count   = $files.Count
             total_bytes  = $totalBytes
             files        = $files.ToArray()
-        })
+        }
+        if ($m.ContainsKey('license_dir')) {
+            # What the card of the pinned revision declares, read off the API. The texts, the
+            # ethical restrictions and the sources are under license_dir.
+            $pinned = Invoke-YwkHttpGetString -Url ('https://huggingface.co/api/models/' + $m.repo + '/revision/' + $rev) | ConvertFrom-Json
+            $entry['license'] = [string]$pinned.cardData.license
+            if ([string]::IsNullOrEmpty($entry['license'])) {
+                throw ($m.repo + ' @ ' + $rev + ' declares no license on its card.')
+            }
+            $entry['license_source'] = 'huggingface api cardData.license of the pinned revision'
+            $entry['license_texts'] = $m.license_dir
+        }
+        $repoEntries.Add($entry)
         Write-YwkLog -Message ($m.repo + ' @ ' + $rev + ': ' + [string]$files.Count + ' files, ' + $totalBytes + ' B')
     }
     $models = [ordered]@{
         schema    = 1
-        name      = 'models'
+        name      = $setName
         generated = $generated
         generator = 'build/make-ledger.ps1'
         sha256_source = 'huggingface api /api/models/<repo>/tree/<rev>: lfs.oid for LFS files (that field is the sha256), git blob sha1 otherwise'
-        notes     = @()
+        notes     = $setNotes
         repos     = $repoEntries.ToArray()
     }
-    $null = Write-YwkJsonFile -Path (Join-Path $LedgerDir 'models.json') -Value $models -Depth 20
-    Write-YwkLog -Message 'wrote ledger/models.json'
-    $ledgerSummaries.Add('models.json  ' + $repoEntries.Count + ' repos')
+    $null = Write-YwkJsonFile -Path (Join-Path $LedgerDir ($setName + '.json')) -Value $models -Depth 20
+    Write-YwkLog -Message ('wrote ledger/' + $setName + '.json')
+    $ledgerSummaries.Add($setName + '.json  ' + $repoEntries.Count + ' repos')
+  }
 }
 
 # --------------------------------------------------------------------------- vc_redist

@@ -37,7 +37,18 @@
       3. voice = a reference wav written from shot 1 -- the only shot that opens an audio file,
          which is the path patches/0001 fixes (torchaudio raises ImportError without torchcodec).
 
-    -Device / -Precision default off the variant: cpu -> cpu/fp32, everything else -> cuda:0
+    -Port defaults to 18190. It used to be 18089, which has since become the launcher's control
+    port, so the default collided with a running app.
+
+    -Variant cpu-fast (docs/design/cpu-fast.md) is torch-free: the wrapper drives irodori-cpu as
+    a child process and refuses to start without its two paths, so -CpuFastExe and -CpuFastModel
+    are needed even without -WithModel. They default to build/out/cpu-fast/irodori-cpu.exe and to
+    the file ledger/models-v5.json names inside -HfHome. The run also checks that /params and
+    /ywk/status answer model.family = "v5" (and "v4" on the other variants), and that the native
+    child is gone once the wrapper has been killed.
+
+    -Device / -Precision default off the variant: cpu -> cpu/fp32, cpu-fast -> cpu/int8 (int8 is
+    what the child always uses and is only compared, never sent), everything else -> cuda:0
     and bf16 (decisions.md 5 and 36 make bf16 mandatory on Radeon; the wrapper enforces it).
 
     While the wrapper is not in place yet (seat S2 delivers server/ywk_server.py), pass
@@ -49,12 +60,14 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File build\verify-runtime.ps1 -Variant cpu -WithModel
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File build\verify-runtime.ps1 -Variant rocm-gfx1151 -WithModel
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File build\verify-runtime.ps1 -Variant cpu-fast -WithModel -CpuFastModel C:\models\Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('cpu', 'cu130', 'cu126', 'rocm-gfx1151')]
+    [ValidateSet('cpu', 'cpu-fast', 'cu130', 'cu126', 'rocm-gfx1151')]
     [string]$Variant = 'cpu',
-    [int]$Port = 18089,
+    [int]$Port = 18190,
     [switch]$WithModel,
     [switch]$HealthOnly,
     [int]$StartupTimeoutSeconds = 90,
@@ -64,10 +77,15 @@ param(
     # Upstream resolve_runtime_dtype accepts fp32 and bf16 only
     # (upstream/Irodori-TTS/irodori_tts/inference_runtime.py:304-312), and bf16 there requires
     # a CUDA or XPU device -- ROCm's torch reports device type "cuda", so it qualifies.
-    [ValidateSet('', 'fp32', 'bf16')]
+    # int8 belongs to cpu-fast alone, which does not go through that function.
+    [ValidateSet('', 'fp32', 'bf16', 'int8')]
     [string]$Precision = '',
     [string]$HfHome = '',
-    [string]$OutRoot = ''
+    [string]$OutRoot = '',
+    [string]$CpuFastExe = '',
+    [string]$CpuFastModel = '',
+    # 0 leaves the wrapper to choose.
+    [int]$CpuFastThreads = 0
 )
 
 Set-StrictMode -Version Latest
@@ -88,13 +106,20 @@ $null = Start-YwkLog -Path (Join-Path $LogDir ('verify-runtime-' + $Variant + '.
 
 # Variant defaults. The variant, not the caller, decides what "the obvious device" is; an
 # explicit -Device / -Precision always wins so a Radeon box can still be driven on the cpu.
+$isCpuFast = ($Variant -eq 'cpu-fast')
 if ([string]::IsNullOrEmpty($Device)) {
-    if ($Variant -eq 'cpu') { $Device = 'cpu' } else { $Device = 'cuda:0' }
+    if ($Variant -eq 'cpu' -or $isCpuFast) { $Device = 'cpu' } else { $Device = 'cuda:0' }
 }
 if ([string]::IsNullOrEmpty($Precision)) {
-    if ($Device -eq 'cpu') { $Precision = 'fp32' } else { $Precision = 'bf16' }
+    if ($isCpuFast) { $Precision = 'int8' } elseif ($Device -eq 'cpu') { $Precision = 'fp32' } else { $Precision = 'bf16' }
 }
-if ($Device -eq 'cpu' -and $Precision -ne 'fp32') {
+if ($isCpuFast -and ($Device -ne 'cpu' -or $Precision -ne 'int8')) {
+    throw ('-Variant cpu-fast runs on cpu in int8 only; -Device ' + $Device + ' -Precision ' + $Precision + ' cannot be asked of it.')
+}
+if (-not $isCpuFast -and $Precision -eq 'int8') {
+    throw ('-Precision int8 exists on -Variant cpu-fast only.')
+}
+if (-not $isCpuFast -and $Device -eq 'cpu' -and $Precision -ne 'fp32') {
     throw ('-Device cpu with -Precision ' + $Precision + ': the wrapper ties cpu to fp32 (design doc section 4-6).')
 }
 if ($Variant -like 'rocm*' -and $Device -ne 'cpu' -and $Precision -ne 'bf16') {
@@ -103,6 +128,22 @@ if ($Variant -like 'rocm*' -and $Device -ne 'cpu' -and $Precision -ne 'bf16') {
 }
 if ([string]::IsNullOrEmpty($HfHome)) {
     $HfHome = Join-Path $env:USERPROFILE '.cache\huggingface'
+}
+
+if ($isCpuFast) {
+    if ([string]::IsNullOrEmpty($CpuFastExe)) { $CpuFastExe = Join-Path $OutRoot 'cpu-fast\irodori-cpu.exe' }
+    if ([string]::IsNullOrEmpty($CpuFastModel)) {
+        $v5 = @((Read-YwkJsonFile -Path (Join-Path $RepoRoot 'ledger\models-v5.json')).repos)[0]
+        $CpuFastModel = Join-Path $HfHome ('hub\' + $v5.hf_cache_dir + '\snapshots\' + $v5.revision + '\' + @($v5.files)[0].path)
+    }
+    foreach ($need in @(@{ n = '-CpuFastExe'; p = $CpuFastExe }, @{ n = '-CpuFastModel'; p = $CpuFastModel })) {
+        if (-not (Test-Path -LiteralPath $need.p -PathType Leaf)) {
+            throw ($need.n + ': ' + $need.p + ' does not exist. The cpu-fast wrapper needs it before it starts (docs/design/cpu-fast.md section 3).')
+        }
+    }
+    # Absolute, because the server runs in another working directory.
+    $CpuFastExe = (Resolve-Path -LiteralPath $CpuFastExe).Path
+    $CpuFastModel = (Resolve-Path -LiteralPath $CpuFastModel).Path
 }
 
 Write-YwkLog -Level 'STEP' -Message ('verify-runtime: variant=' + $Variant + ' port=' + $Port +
@@ -224,7 +265,16 @@ $childEnv = [ordered]@{
     'PYTHONUNBUFFERED'              = '1'
     'PYTHONIOENCODING'              = 'utf-8'
 }
-if ($WithModel) {
+if ($isCpuFast) {
+    # No checkpoint name and no precision: the model is the .gguf, and the child is int8 always.
+    # No HF_HOME either -- this variant has no huggingface-hub to read it.
+    $childEnv.Remove('IRODORI_HF_CHECKPOINT')
+    $childEnv['YWK_CPU_FAST_EXE'] = $CpuFastExe
+    $childEnv['YWK_CPU_FAST_MODEL'] = $CpuFastModel
+    if ($CpuFastThreads -gt 0) { $childEnv['YWK_CPU_FAST_THREADS'] = [string]$CpuFastThreads }
+    $childEnv['HF_HUB_OFFLINE'] = '1'
+    if ($WithModel) { $childEnv['IRODORI_PRELOAD'] = 'true' } else { $childEnv['IRODORI_PRELOAD'] = 'false' }
+} elseif ($WithModel) {
     if (-not (Test-Path -LiteralPath $HfHome)) {
         throw ('-WithModel needs a Hugging Face cache at ' + $HfHome + ' (read only). It is not there.')
     }
@@ -251,6 +301,12 @@ foreach ($k in $childEnv.Keys) {
     $saved[$k] = [System.Environment]::GetEnvironmentVariable($k)
     [System.Environment]::SetEnvironmentVariable($k, [string]$childEnv[$k])
 }
+
+# A reference shot on cpu-fast leaves its converted voice under voices\v5. That directory is the
+# app tree's, which gets packaged, so it is removed again unless it was there to begin with.
+$voiceCacheV5 = Join-Path $AppVoices 'v5'
+$hadVoiceCacheV5 = Test-Path -LiteralPath $voiceCacheV5
+$workers = @()
 
 $proc = $null
 $results = New-Object System.Collections.Generic.List[object]
@@ -421,6 +477,15 @@ try {
                 Add-YwkResult -Name '/ywk/status.variant' `
                     -Ok ((Get-YwkField -Object $status -Name 'variant') -eq $Variant) `
                     -Detail ('variant=' + (Get-YwkField -Object $status -Name 'variant') + ' (want ' + $Variant + ')')
+                $wantFamily = 'v4'
+                if ($isCpuFast) { $wantFamily = 'v5' }
+                $params = $null
+                try { $params = $p.Body | ConvertFrom-Json } catch { $params = $null }
+                foreach ($pair in @(@{ n = '/ywk/status'; o = $status }, @{ n = '/params'; o = $params })) {
+                    $family = Get-YwkField -Object (Get-YwkField -Object $pair.o -Name 'model') -Name 'family'
+                    Add-YwkResult -Name ($pair.n + '.model.family') -Ok ([string]$family -eq $wantFamily) `
+                        -Detail ('family=' + [string]$family + ' (want ' + $wantFamily + ')')
+                }
                 if ($WithModel) {
                     $dev = Get-YwkField -Object $status -Name 'device'
                     $actual = Get-YwkField -Object $dev -Name 'actual'
@@ -535,6 +600,16 @@ try {
 } finally {
     if ($null -ne $proc) {
         if (-not $proc.HasExited) {
+            if ($isCpuFast) {
+                # Remember the native child before its parent goes: afterwards nothing ties it
+                # to this run. Matched on parent pid AND image path, so a worker that belongs to
+                # an app the owner is running is never a candidate.
+                $workers = @(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId = ' + $proc.Id) |
+                             Where-Object { $_.ExecutablePath -eq $CpuFastExe } | ForEach-Object { [int]$_.ProcessId })
+                if ($WithModel -and $workers.Count -eq 0) {
+                    Add-YwkResult -Name 'an irodori-cpu child was running' -Ok $false -Detail ('no child of pid ' + $proc.Id + ' runs ' + $CpuFastExe)
+                }
+            }
             Write-YwkLog -Message ('killing pid ' + $proc.Id)
             try {
                 Stop-Process -Id $proc.Id -Force -ErrorAction Stop
@@ -546,6 +621,17 @@ try {
         if (-not $proc.HasExited) {
             Write-YwkLog -Level 'WARN' -Message 'the server process is still alive after Stop-Process'
         }
+    }
+    foreach ($w in $workers) {
+        # The child reads its requests from a pipe the wrapper held, so it ends by itself.
+        $wp = Get-Process -Id $w -ErrorAction SilentlyContinue
+        $ended = $true
+        if ($null -ne $wp) { $ended = $wp.WaitForExit(10000) }
+        if (-not $ended) { Stop-Process -Id $w -Force -ErrorAction SilentlyContinue }
+        Add-YwkResult -Name 'the irodori-cpu child ended with the wrapper' -Ok $ended -Detail ('pid=' + $w)
+    }
+    if ($isCpuFast -and -not $hadVoiceCacheV5 -and (Test-Path -LiteralPath $voiceCacheV5)) {
+        Remove-Item -LiteralPath $voiceCacheV5 -Recurse -Force -ErrorAction SilentlyContinue
     }
     foreach ($k in $childEnv.Keys) {
         [System.Environment]::SetEnvironmentVariable($k, $saved[$k])

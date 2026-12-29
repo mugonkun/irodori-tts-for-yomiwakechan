@@ -12,10 +12,12 @@
 |---|---|---|
 | `python-embed.json` | 埋め込み Python 3.12.10（`python-3.12.10-embed-amd64.zip`） | `make-ledger.ps1`（実ダウンロード＋sha256 再計算） |
 | `runtime-cpu.json` | CPU 変種の site-packages 一式（開発・検分用） | 同上 |
+| `runtime-cpu-fast.json` | 「CPU（高速）」の変種＝torch の無い小さい一式（21 item）。**全件 `runtime-cpu.json` の写し**（§4-7） | `make-ledger.ps1 -Variant cpu-fast` |
 | `runtime-cu130.json` | **既定**（NVIDIA・ドライバ 580 以上） | 同上 |
 | `runtime-cu126.json` | 選択肢（ドライバ 560.76 以上） | 同上 |
 | `runtime-rocm-gfx1151.json` | Radeon 変種（gfx1151・**未保障・別リリース**）。**便 C が 2026-09-05 に実生成**（107 item） | `make-ledger.ps1 -Variant rocm-gfx1151`（§ 9） |
 | `models.json` | HF 3 リポの pin 版と檔ごとのハッシュ | 同上（HF API） |
+| `models-v5.json` | 「CPU（高速）」の変種だけが使うモデル＝HF 1 リポ・1 檔（`.gguf`）。**`models.json` に混ぜない**（§6-1） | `make-ledger.ps1 -ModelSet v5`（HF API） |
 | `vc_redist.json` | `msvcp140.dll` を入れる Microsoft の再頒布パッケージ | 同上（版固定直リンク＋実ダウンロード） |
 
 生成の逐語ログは **`build/out/ledger-log/`**（git 管理外）＝`requirements.in`・`overrides.txt`・
@@ -252,6 +254,28 @@ torchaudio==2.11.0.2+rocm10.0.0             （cpu 変種は torchaudio==2.10.0�
 § 2 の「`license` 欄は空にしない」は守られ、`build/check-licenses.ps1` はこの `未特定` を見て
 `licenses/first-run-notices.md` にその item 名が出ていることを要求する（§ B1〜B8）。
 
+### 4-7. cpu-fast 変種（`runtime-cpu-fast.json`）
+
+合成は子プロセス（irodori-cpu）がするので、Python 側は HTTP の包みだけ＝**torch も transformers も
+huggingface-hub も入れない**（`docs/design/cpu-fast.md` §8）。新しい pin は 1 つも作らない：
+
+1. 根（`$CpuFastRoots`）＝`fastapi`・`uvicorn`・`pydantic-settings`・`python-dotenv`・`python-multipart`・
+   `soundfile`・`numpy`・`regex`。上流サーバの `pyproject.toml` の直接依存が、この根にも
+   「要らない物」（`torch`・`torchaudio`・`huggingface-hub`・`irodori-tts`）にも無ければ**止まる**。
+2. `uv pip compile` で閉包を解く。版は全部 `runtime-cpu.json` の版に縛る（`--constraint`）。
+3. 解けた集合が見直し済みの一覧（`$CpuFastExpectedItems`・21 件）と違えば**止まる**。
+   `runtime-cpu.json` に無い物が要ると言われても**止まる**。
+4. item は `runtime-cpu.json` から**そのまま写す**（url・sha256・size・許諾の欄とも同じ）。
+
+- `uvicorn[standard]` の追加分（`colorama`・`httptools`・`pyyaml`・`watchfiles`・`websockets`）は外した。
+  HTTP の読み取りは `httptools` の代わりに `h11` が受け持つ。
+- **`upstream` の欄は残す**＝この変種の読み上げ側も、上流のサーバの Python をアプリの中から import するので、
+  同じ 2 つの pin が前提になる（`runtime-cpu.json` からの写し）。
+- **`runtime-cpu.json` を作り直したら、これも作り直す**（既定の `-Variant` には両方入っている）。
+- **`vc_redist` は要らない**（2026-12-29・組んだ木の全 `.pyd`／`.dll` の import を見て、実行中に読まれた DLL も確認）＝
+  要るのは `vcruntime140.dll` と `vcruntime140_1.dll` だけで、どちらも埋め込み Python が持つ。
+  `msvcp140` を使うのは numpy だけで、numpy の wheel が自分用の写し（`numpy.libs/msvcp140-<hash>.dll`）を持っている。
+
 ---
 
 ## 5. wheel を出していない依存（`kind: "sdist"`）
@@ -275,6 +299,21 @@ torchaudio==2.11.0.2+rocm10.0.0             （cpu 変種は torchaudio==2.10.0�
   上流サーバが必要分だけ落とした既存キャッシュに対しては `.gitattributes` や `README.md` を「無い」と報告する。
   これは異常ではなく、台帳が revision 全体を持っていることの結果。
 
+### 6-1. `models-v5.json`（「CPU（高速）」の変種だけ）
+
+- 1 リポ・1 檔・**1,759,757,216 B**＝`sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF`
+  （revision `555e378bc9b97d75ea17888bfc2c03dcd256d479`）の `Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf`。
+- **`models.json` と檔を分けた理由**＝ランチャは `models.json` に載っている檔を、動かし方に依らず全部要る物として扱う。
+  そこへ足すと、GPU で使っている人全員に 1.76 GB を取らせてしまう。
+- リポには同じモデルの別の変換（F16・Q4〜Q6）も在るので、`make-ledger.ps1` の `$ModelReposV5` の `files` で
+  **名指しした檔だけ**を載せる。`file_count`・`total_bytes` もその 1 檔の値（リポ全体ではない）。
+- `size`・`sha256` は HF API の値。`$ModelReposV5` の参照値と違えば**止まる**。2026-12-29 に手元の檔からも計算して一致。
+- `license`・`license_source`・`license_texts` は、この檔にだけ在る欄（許諾の原文＝`licenses/irodori-tts-v5-small-pdd/`）。
+- **片方だけ作り直すときは `-ModelSet v5` か `-ModelSet v4` と名指しする**＝`models.json` のコーデックの行は
+  「生成した日の head」を pin する作りなので、うっかり両方作り直すと pin が動き、入れてある機体すべてで
+  コーデックの行が「変わった」扱いになる（2026-12-29 の時点で head は既に `2ad9673b…` へ動いている。
+  カードが変わっただけで、`weights.pth` の sha256 は同じ）。
+
 ---
 
 ## 7. 大きさ（2026-09-04 の生成・items の `size` 合計）
@@ -282,6 +321,7 @@ torchaudio==2.11.0.2+rocm10.0.0             （cpu 変種は torchaudio==2.10.0�
 | 変種 | items | wheel/sdist/archive の合計 |
 |---|---|---|
 | `runtime-cpu` | 101 | **270.1 MiB** |
+| `runtime-cpu-fast` | 21 | **16.6 MiB**（17,366,050 B・うち numpy 12,464,674 B）。2026-12-29 の生成。組んだ後＝1,507 檔・79,550,195 B（埋め込み Python を含む） |
 | `runtime-cu130` | 101 | **1,944.1 MiB**（うち torch 1,867,405,006 B） |
 | `runtime-cu126` | 101 | **2,632.9 MiB**（うち torch 2,589,881,452 B） |
 | `runtime-rocm-gfx1151` | 107 | **1,465.5 MiB**（うち AMD 由来 8 件で 1,367,591,795 B・残り 169,104,569 B は cpu 変種と同じ item） |
@@ -293,6 +333,7 @@ torchaudio==2.11.0.2+rocm10.0.0             （cpu 変種は torchaudio==2.10.0�
 | 変種 | 落とすバイト（`python-embed`＋`vc_redist`＋`runtime-<変種>`＋`models` の `size`） | GiB | 取得中に要る空き |
 |---|---|---|---|
 | `cpu` | 3,820,671,826 B | **3.56 GiB** | **4.53 GiB** ※ |
+| `cpu-fast` | 1,788,256,872 B（`python-embed`＋`runtime-cpu-fast`＋`models-v5`。`vc_redist` は要らないので足していない。irodori-cpu の実行ファイルは含まない） | **1.67 GiB** | 未算出（ランチャの式がこの変種に合わせて決まってから） |
 | `cu130` | 5,575,940,763 B | **5.19 GiB** | **11.56 GiB** ※ |
 | `cu126` | 6,298,208,985 B | **5.87 GiB** | **14.45 GiB** ※ |
 | `rocm-gfx1151` | 5,074,119,081 B | **4.73 GiB** | **9.55 GiB** ※ |
@@ -319,6 +360,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -Variant cu130 -SkipModels -SkipVcRedist -SkipPythonEmbed
 ```
 
+- 「CPU（高速）」の 2 檔だけを作り直す＝
+  `build\make-ledger.ps1 -Variant cpu-fast -ModelSet v5 -SkipPythonEmbed -SkipVcRedist`。
+- **上の 1 行目（引数なし）は `models.json` も作り直す**＝コーデックの pin が動く（§6-1）。
 - ネットに出る。uv **0.12.7** 以外では止まる（`decisions.md` 25 の機体前提）。
 - `build/cache/` は再利用する（sha256 が合えば再取得しない）。
 - **cu130 / cu126 は URL と sha256 を引くだけで wheel を落とさない**（HEAD で size を見るだけ）。
