@@ -37,6 +37,8 @@ public sealed class HttpDownloader : IDownloader, IDisposable
 
     private readonly HttpClient _client;
     private readonly bool _ownsClient;
+    private readonly object _throttleGate = new();
+    private DateTimeOffset _throttleFree;
     private bool _disposed;
 
     /// <summary>既定の <see cref="HttpClient"/>（リダイレクト追従・無圧縮・長い読み待ち）で作る。</summary>
@@ -71,6 +73,63 @@ public sealed class HttpDownloader : IDownloader, IDisposable
     /// </para>
     /// </summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>試し用の絞りの環境変数（毎秒のバイト数・<c>docs/design/preparation-status.md</c> §3）。</summary>
+    public const string TestMaxBytesPerSecondVariable = "YWK_LAUNCHER_TEST_MAX_BYTES_PER_SEC";
+
+    /// <summary>
+    /// <b>試し用の絞り</b>（null＝絞らない）＝この取り手が落とす物<b>ぜんぶを合わせた</b>毎秒のバイト数。
+    /// 画面にも設定にも出さない。
+    /// </summary>
+    public long? MaxBytesPerSecond { get; init; }
+
+    /// <summary>環境変数の値を読む（<b>純関数</b>）。読めない・0 以下は null＝絞らない。</summary>
+    public static long? ParseMaxBytesPerSecond(string? value) =>
+        long.TryParse(value, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite,
+            CultureInfo.InvariantCulture, out var rate) && rate > 0
+            ? rate
+            : null;
+
+    /// <summary>
+    /// ディスクがいっぱいで書けなかったか（<c>ERROR_DISK_FULL</c>／<c>ERROR_HANDLE_DISK_FULL</c>・<b>純関数</b>）。
+    /// </summary>
+    public static bool IsDiskFull(Exception? exception) =>
+        exception is IOException { HResult: unchecked((int)0x80070070) or unchecked((int)0x80070027) };
+
+    /// <summary>落とした物が一覧と合わない（回線の失敗と分けるための型）。</summary>
+    private sealed class MismatchException(string message) : IOException(message);
+
+    private static DownloadFailureKind KindOf(Exception exception) => exception switch
+    {
+        MismatchException => DownloadFailureKind.HashMismatch,
+        _ when IsDiskFull(exception) => DownloadFailureKind.DiskFull,
+        _ => DownloadFailureKind.Network,
+    };
+
+    /// <summary>絞っている回だけ、読んだ分に見合う時間を待つ（2 檔を並べて落としても合計で絞る）。</summary>
+    private Task ThrottleAsync(int bytes, CancellationToken cancellationToken)
+    {
+        if (MaxBytesPerSecond is not > 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        TimeSpan wait;
+        lock (_throttleGate)
+        {
+            var now = DateTimeOffset.UtcNow;
+            _throttleFree = (_throttleFree > now ? _throttleFree : now)
+                + TimeSpan.FromSeconds((double)bytes / MaxBytesPerSecond.Value);
+            wait = _throttleFree - now;
+        }
+
+        return Task.Delay(wait, cancellationToken);
+    }
+
+    /// <summary>1 度に読む量＝絞っている回は 0.1 秒ぶんまで（大きく読むと、待ちが無通信の期限を超える）。</summary>
+    private int ReadSize => MaxBytesPerSecond is long rate and > 0
+        ? (int)Math.Clamp(rate / 10, 1, BufferSize)
+        : BufferSize;
 
     /// <summary>既定の client（<c>Common.ps1</c> の <c>UserAgent</c> と読み待ちを倣う）。</summary>
     public static HttpClient CreateDefaultClient()
@@ -151,6 +210,7 @@ public sealed class HttpDownloader : IDownloader, IDisposable
         // Get-YwkCachedItem が url ごとに入り直すので offset を必ず読み直している。
         var lastOffsets = new Dictionary<string, long>(StringComparer.Ordinal);
         string? lastFailure = null;
+        var lastKind = DownloadFailureKind.Network;
         var resumed = false;
 
         for (var attempt = 1; attempt <= attempts; attempt++)
@@ -192,7 +252,7 @@ public sealed class HttpDownloader : IDownloader, IDisposable
                     {
                         // 長さ違いの .part を残すと、次の試行が「サーバが拒む範囲」を頼んで 416 で詰まる。
                         SafeDelete(part);
-                        throw new IOException(string.Create(CultureInfo.InvariantCulture,
+                        throw new MismatchException(string.Create(CultureInfo.InvariantCulture,
                             $"長さが違う（{size} B・台帳は {request.ExpectedSize.Value} B）"));
                     }
 
@@ -201,7 +261,7 @@ public sealed class HttpDownloader : IDownloader, IDisposable
                     if (want is not null && !string.Equals(got, want, StringComparison.Ordinal))
                     {
                         SafeDelete(part);
-                        throw new IOException("sha256 が台帳と合わない");
+                        throw new MismatchException("sha256 が台帳と合わない");
                     }
 
                     Report(progress, request, DownloadPhase.Committing, size, request.ExpectedSize, 0, attempt, url);
@@ -219,6 +279,7 @@ public sealed class HttpDownloader : IDownloader, IDisposable
                                                or TaskCanceledException or UnauthorizedAccessException)
                 {
                     lastFailure = Describe(request.DisplayName, url, ex);
+                    lastKind = KindOf(ex);
                 }
             }
         }
@@ -233,7 +294,7 @@ public sealed class HttpDownloader : IDownloader, IDisposable
             resumed,
             false,
             attempts,
-            lastFailure ?? (request.DisplayName + " を取得できなかった。"));
+            lastFailure ?? (request.DisplayName + " を取得できなかった。")) { Failure = lastKind };
     }
 
     /// <inheritdoc />
@@ -407,7 +468,7 @@ public sealed class HttpDownloader : IDownloader, IDisposable
             int read;
             try
             {
-                read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), idle.Token)
+                read = await stream.ReadAsync(buffer.AsMemory(0, ReadSize), idle.Token)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -427,6 +488,12 @@ public sealed class HttpDownloader : IDownloader, IDisposable
 
             await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             received += read;
+
+            if (MaxBytesPerSecond is not null)
+            {
+                await ThrottleAsync(read, cancellationToken).ConfigureAwait(false);
+                idle.CancelAfter(IdleTimeout); // 自分で待った分を「無通信」に数えない
+            }
 
             var now = clock.Elapsed;
             if (progress is not null && now - lastReport >= ProgressInterval)
@@ -476,7 +543,7 @@ public sealed class HttpDownloader : IDownloader, IDisposable
             bytesPerSecond,
             DownloadProgress.EstimateEta(received, total, bytesPerSecond),
             attempt,
-            url));
+            url) { FileKey = DownloadProgress.KeyFor(request) });
     }
 
     private static void SafeDelete(string path)

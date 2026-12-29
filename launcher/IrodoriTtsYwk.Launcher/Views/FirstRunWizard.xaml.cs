@@ -42,7 +42,14 @@ public partial class FirstRunWizard : Window
     private void OnLoadedProbeDriver(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoadedProbeDriver;
-        _ = _model.RefreshDriverAsync();
+        _ = PrepareAsync();
+    }
+
+    /// <summary>ドライバを見て動かし方を決め、設定が入の回だけ、そのまま続きを始める。</summary>
+    private async System.Threading.Tasks.Task PrepareAsync()
+    {
+        await _model.RefreshDriverAsync().ConfigureAwait(true);
+        await _model.TryAutoContinueAsync().ConfigureAwait(true);
     }
 
     /// <summary>

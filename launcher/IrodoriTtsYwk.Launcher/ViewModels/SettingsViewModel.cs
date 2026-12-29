@@ -1047,6 +1047,7 @@ public sealed class SettingsViewModel : ObservableObject
         to.UiScale = from.UiScale;
         to.ReadyTimeoutSeconds = from.ReadyTimeoutSeconds;
         to.AutoStartServer = from.AutoStartServer;
+        to.AutoContinuePreparation = from.AutoContinuePreparation;
         to.ShowMemoryPanel = from.ShowMemoryPanel;
         to.DifferentialUpdate = from.DifferentialUpdate;
 

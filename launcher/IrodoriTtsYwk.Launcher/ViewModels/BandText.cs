@@ -528,13 +528,13 @@ public static class BandText
                 BandSeverity.Neutral,
                 StoppedByUser,
                 HeldAfterFailureHint,
-                "もう一度試す",
+                UiStrings.BandTryAgainButton,
                 BandActionKind.Start),
             ServerState.Stopped when facts.UserStopped || facts.AutoStartDisabled => new BandLine(
                 BandSeverity.Neutral,
                 StoppedByUser,
                 facts.AutoStartDisabled && !facts.UserStopped ? AutoStartOffHint : null,
-                "もう一度動かす",
+                UiStrings.SettingsStartButton,
                 BandActionKind.Start),
             // 起こしている最中（Starting）もここ＝待っている秒を同じ形で添える。
             ServerState.Starting => new BandLine(

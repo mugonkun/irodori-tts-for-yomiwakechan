@@ -554,7 +554,7 @@ public sealed class CorrectionThreeWizardTests : IDisposable
             static () => new NoopInstaller(),
             startServer)
         {
-            ModelFetcher = static (_, _) => Task.FromResult(true),
+            ModelFetcher = static (_, _) => Task.FromResult<ModelFetchOutcome>(true),
         };
 
         return vm;

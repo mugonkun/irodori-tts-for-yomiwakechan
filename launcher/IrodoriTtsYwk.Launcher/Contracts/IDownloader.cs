@@ -31,6 +31,25 @@ public enum DownloadPhase
     Failed,
 }
 
+/// <summary>取れなかった訳の種類（画面の文と、制御の口の <c>failure.code</c> を選ぶ）。</summary>
+public enum DownloadFailureKind
+{
+    /// <summary>失敗していない・種類を言えない。</summary>
+    None,
+
+    /// <summary>回線・HTTP・書けない・無通信の打ち切り。</summary>
+    Network,
+
+    /// <summary>落とした物が一覧と合わない（長さか中身）。</summary>
+    HashMismatch,
+
+    /// <summary>ディスクがいっぱいになった。</summary>
+    DiskFull,
+
+    /// <summary>何を落とすかの一覧が読めない・落とす道具が欠けている。</summary>
+    Ledger,
+}
+
 /// <summary>取得 1 件の注文。</summary>
 /// <param name="Url">第 1 候補。</param>
 /// <param name="FallbackUrl">同じ檔を出す別ホスト（無ければ null）。</param>
@@ -82,6 +101,16 @@ public sealed record DownloadProgress(
     int Attempt,
     string? Url)
 {
+    /// <summary>どの檔の報せか（着地先の檔名）。同じ口に 2 檔の報せが混ざるので、これで分ける。</summary>
+    public string? FileKey { get; init; }
+
+    /// <summary>注文から <see cref="FileKey"/> を作る。</summary>
+    public static string KeyFor(DownloadRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return System.IO.Path.GetFileName(request.DestinationPath);
+    }
+
     /// <summary>0〜1。分母が無ければ null。</summary>
     public double? Fraction => TotalBytes is > 0
         ? Math.Clamp((double)BytesReceived / TotalBytes.Value, 0, 1)
@@ -125,7 +154,11 @@ public sealed record DownloadResult(
     bool Resumed,
     bool FromCache,
     int Attempts,
-    string? FailureReason);
+    string? FailureReason)
+{
+    /// <summary>取れなかった訳の種類（<see cref="Ok"/> なら <c>None</c>・<b>最後の試行の物</b>）。</summary>
+    public DownloadFailureKind Failure { get; init; }
+}
 
 /// <summary>
 /// 契約 ⑵＝HTTP 取得（Range 再開・sha256・<c>.part</c>→Rename・進捗）。

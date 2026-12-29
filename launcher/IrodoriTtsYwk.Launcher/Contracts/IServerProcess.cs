@@ -17,11 +17,9 @@ namespace IrodoriTtsYwk.Launcher.Contracts;
 /// プロセスが死ぬのではなく <c>/ywk/status.runtime.error</c> に理由 1 行が載り、
 /// <see cref="Services.Server.ServerStateMachine.ApplyReadiness"/> がそれを見て
 /// <c>Failed</c>（理由つき）へ落とす。
-/// <b>読込に失敗した個体は殺さない</b>（裁定 105 ⑴・是正・便 G）＝起動の待ちの最中でも、
-/// 待機に上がった後の見張りでも、子は bind したまま理由を答えて生きている＝本体の走査も
-/// この窓もその理由を読める。ポートを閉じるのは「サーバ停止」（Failed でも押せる＝
-/// 是正 2026-09-05）。「止めろと言われる前に止める」（<see cref="Services.Server.ServerProcess.StartAsync"/>）
-/// は期限切れ・ログからの bind 失敗＝<b>答えない個体</b>にだけ効く。
+/// <b>読込に失敗した個体は、ランチャが落とす</b>（契約 ⑽ 10-4・起動の待ちの最中は v2.2.1 から・
+/// 見張りの側は v2.1.0 から）＝生きたまま 503 を返し続けると、本体は「混んでいるだけ」と読む。
+/// 理由 1 行は状態機械（<see cref="IServerProcess.FailureReason"/>）と制御の口に残る。
 /// </para>
 /// </summary>
 public enum ServerState

@@ -639,6 +639,9 @@ public static class UiStrings
     /// <summary>詳細 5 行目の 2 つ目（旧「サーバ起動」）。</summary>
     public const string SettingsStartButton = "もう一度動かす";
 
+    /// <summary>試作の板で前回起こせなかった回の、帯の 1 手。</summary>
+    public const string BandTryAgainButton = "もう一度試す";
+
     /// <summary>詳細 5 行目の 3 つ目（旧「初回取得をやり直す」）。</summary>
     public const string SettingsFirstRunButton = "はじめの準備をやり直す";
 
@@ -733,6 +736,15 @@ public static class UiStrings
     /// <summary>前の段へ戻る。</summary>
     public const string WizardBackButton = "戻る";
 
+    /// <summary>お知らせの段の次の 1 手。</summary>
+    public const string WizardNextButton = "次へ";
+
+    /// <summary>「これからすること」の段の 1 手＝ここからダウンロードが始まる。</summary>
+    public const string WizardStartButton = "準備を始める";
+
+    /// <summary>失敗した段・中断した段の 1 手。</summary>
+    public const string WizardRetryButton = "もう一度";
+
     /// <summary>やめて閉じる。</summary>
     /// <remarks>続きから再開できるので「やめる」ではなく「中断する」（Astra の 4 回目の検分）。</remarks>
     public const string WizardCancelButton = "中断する";
@@ -780,6 +792,105 @@ public static class UiStrings
     public const string WizardGpuMemoryLimitAppliedFormat =
         "GPU メモリの上限はおすすめの {0} GB にしました（設定 › "
         + AdvancedHeader + "で変えられます）。";
+
+    // ===================== 準備の段階（制御の口で読み分けちゃん2 へ渡す字）=====================
+    // **読み分けちゃん2 の画面にそのまま出てよい短い文**＝数（秒・件数・割合）は入れない（欄が別に在る）。
+
+    public const string PreparationIdle = "準備することはありません";
+
+    public const string PreparationWaitingUser = "操作を待っています";
+
+    public const string PreparationDownloadingRuntime = "必要な部品をダウンロードしています";
+
+    public const string PreparationInstalling = "ダウンロードしたファイルを使えるようにしています";
+
+    public const string PreparationDownloadingModel = "声のデータをダウンロードしています";
+
+    public const string PreparationCheckingFiles = "新しいファイルを確認しています";
+
+    public const string PreparationStartingServer = "起動しています";
+
+    public const string PreparationLoadingModel = "声を読み込んでいます";
+
+    public const string PreparationPreparingVoices = "声の準備をしています";
+
+    public const string PreparationReady = "使えます";
+
+    public const string PreparationFailed = "準備が止まりました";
+
+    public const string PreparationCancelled = "準備を中断しました";
+
+    /// <summary>落としている物の短い名。</summary>
+    public const string PreparationItemRuntime = "動かすための一式";
+
+    public const string PreparationItemModels = "声のデータ";
+
+    public const string PreparationItemWindowsParts = "Microsoft の部品";
+
+    // **読み分けちゃん2 の窓に、そのまま 1 行で出る文**（docs/design/preparation-status.md §2-2）＝
+    // どの窓の話かの主語を必ず入れ、40 字くらいまで。このアプリの窓に出す長い文とは分ける。
+
+    public const string PreparationNeedsConsent =
+        "irodori-TTS の画面で、お知らせに同意して〔" + WizardNextButton + "〕を押してください。";
+
+    /// <summary>「この釦を押してください」（<c>{0}</c>＝irodori-TTS の画面の釦の字）。</summary>
+    public const string PreparationNeedsPressFormat = "irodori-TTS の画面で、〔{0}〕を押してください。";
+
+    public const string PreparationNeedsWindows =
+        "irodori-TTS の準備のため、Windows の確認で「" + WindowsYesButton + "」を押してください。";
+
+    public const string PreparationNeedsAnswer =
+        "irodori-TTS の確認の窓で、部品を入れるかどうかを選んでください。";
+
+    public const string PreparationNeedsOtherRuntime =
+        "irodori-TTS の画面で、別の動かし方を選んでください（ドライバが古いため）。";
+
+    /// <summary>試作の板で前回起こせなかった回。</summary>
+    public const string PreparationNeedsTryAgain =
+        "irodori-TTS の画面で、〔" + BandTryAgainButton + "〕か、別の GPU を選んでください。";
+
+    /// <summary>Windows の確認の窓の釦。</summary>
+    public const string WindowsYesButton = "はい";
+
+    /// <summary>起こせなかった事だけが分かっている回の 1 文。</summary>
+    public const string PreparationStartFailed = "irodori-TTS の読み上げを始められませんでした。";
+
+    public const string PreparationFailedDownload = "irodori-TTS の部品をダウンロードできませんでした。";
+
+    public const string PreparationFailedDisk = "irodori-TTS の準備に必要な空き容量が足りません。";
+
+    public const string PreparationFailedHash = "irodori-TTS のダウンロードしたファイルが壊れていました。";
+
+    public const string PreparationFailedInstall = "irodori-TTS の部品を使えるようにできませんでした。";
+
+    public const string PreparationFailedModels = "irodori-TTS の声のデータをダウンロードできませんでした。";
+
+    public const string PreparationFailedWindowsParts = "irodori-TTS に必要な Microsoft の部品を入れられませんでした。";
+
+    public const string PreparationFailedAppFiles = "irodori-TTS のファイルが壊れています。アプリを入れ直してください。";
+
+    public const string PreparationFailedNotices = "irodori-TTS のお知らせが読めません。アプリを入れ直してください。";
+
+    public const string PreparationFailedUnexpected = "irodori-TTS の準備が、予期しない失敗で止まりました。";
+
+    public const string PreparationFailedLoad = "irodori-TTS の声を読み込めませんでした。";
+
+    public const string PreparationFailedPort = "irodori-TTS のつなぎ口を、ほかのアプリが使っています。";
+
+    public const string PreparationFailedGpu = "irodori-TTS で使う GPU が見つかりません。";
+
+    public const string PreparationFailedNotAcquired = "irodori-TTS のはじめの準備が、まだ終わっていません。";
+
+    public const string PreparationFailedMissingExe = "irodori-TTS のファイルが足りません。アプリを入れ直してください。";
+
+    public const string PreparationFailedCpu = "irodori-TTS のいまの動かし方は、この PC では使えません。";
+
+    /// <summary>準備の間に、口から復帰・切り替え・休止を頼まれた回の答え。</summary>
+    public const string PreparationRefusedRunning =
+        "いま準備を進めています。準備が終わってから、もう一度お試しください。";
+
+    public const string PreparationRefusedWaiting =
+        "準備がまだ終わっていません。アプリの画面で操作を待っています。";
 
     // ===================== このアプリについて（AboutView.xaml）=====================
 

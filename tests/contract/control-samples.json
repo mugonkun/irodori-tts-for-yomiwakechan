@@ -43,6 +43,29 @@
       "server": {
         "port": 18088,
         "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "failed",
+        "label": "準備が止まりました",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 6,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": {
+          "code": "load_failed",
+          "message": "irodori-TTS の声を読み込めませんでした。",
+          "retryable": true
+        },
+        "needs_user": {
+          "kind": "retry",
+          "message": "irodori-TTS の画面で、〔もう一度動かす〕を押してください。",
+          "action_label": "もう一度動かす"
+        }
       }
     }
   },
@@ -83,6 +106,21 @@
       "server": {
         "port": 18088,
         "pid": null
+      },
+      "preparation": {
+        "active": false,
+        "stage": "idle",
+        "label": "準備することはありません",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 4,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -123,6 +161,21 @@
       "server": {
         "port": 18088,
         "pid": 4321
+      },
+      "preparation": {
+        "active": false,
+        "stage": "ready",
+        "label": "使えます",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 3,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -170,6 +223,21 @@
       "server": {
         "port": 18088,
         "pid": null
+      },
+      "preparation": {
+        "active": false,
+        "stage": "idle",
+        "label": "準備することはありません",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 4,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -210,6 +278,21 @@
       "server": {
         "port": 18088,
         "pid": 4321
+      },
+      "preparation": {
+        "active": false,
+        "stage": "ready",
+        "label": "使えます",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 3,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -250,6 +333,21 @@
       "server": {
         "port": 18088,
         "pid": 4321
+      },
+      "preparation": {
+        "active": false,
+        "stage": "ready",
+        "label": "使えます",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 3,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -290,6 +388,1084 @@
       "server": {
         "port": 18088,
         "pid": 4321
+      },
+      "preparation": {
+        "active": true,
+        "stage": "starting_server",
+        "label": "起動しています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 1,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": 60,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_cancelled": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "cancelled",
+        "label": "準備を中断しました",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:03:21Z",
+        "overall": 0.569,
+        "download": null,
+        "items": null,
+        "progress_seq": 113,
+        "last_progress_at": "2026-12-24T09:03:21Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": {
+          "kind": "retry",
+          "message": "irodori-TTS の画面で、〔もう一度〕を押してください。",
+          "action_label": "もう一度"
+        }
+      }
+    }
+  },
+  "control.prep_checking_files": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "checking_files",
+        "label": "新しいファイルを確認しています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:03:21Z",
+        "overall": 0.91,
+        "download": null,
+        "items": {
+          "done": 900,
+          "total": 1507
+        },
+        "progress_seq": 115,
+        "last_progress_at": "2026-12-24T09:03:21Z",
+        "stall_after_seconds": 60,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_downloading_model": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "downloading_model",
+        "label": "声のデータをダウンロードしています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:40Z",
+        "overall": 0.569,
+        "download": {
+          "label": "声のデータ",
+          "done_bytes": 1100000000,
+          "total_bytes": 1759757216,
+          "bytes_per_second": 11000000,
+          "eta_seconds": 60
+        },
+        "items": null,
+        "progress_seq": 111,
+        "last_progress_at": "2026-12-24T09:02:21Z",
+        "stall_after_seconds": 90,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_downloading_model_stalled": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "downloading_model",
+        "label": "声のデータをダウンロードしています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:40Z",
+        "overall": 0.569,
+        "download": {
+          "label": "声のデータ",
+          "done_bytes": 1100000000,
+          "total_bytes": 1759757216,
+          "bytes_per_second": 0,
+          "eta_seconds": null
+        },
+        "items": null,
+        "progress_seq": 111,
+        "last_progress_at": "2026-12-24T09:02:21Z",
+        "stall_after_seconds": 90,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_downloading_model_start": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "downloading_model",
+        "label": "声のデータをダウンロードしています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:40Z",
+        "overall": 0.1,
+        "download": {
+          "label": "声のデータ",
+          "done_bytes": 0,
+          "total_bytes": null,
+          "bytes_per_second": null,
+          "eta_seconds": null
+        },
+        "items": null,
+        "progress_seq": 11,
+        "last_progress_at": "2026-12-24T09:00:40Z",
+        "stall_after_seconds": 90,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_downloading_runtime": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "downloading_runtime",
+        "label": "必要な部品をダウンロードしています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:30Z",
+        "overall": 0.03,
+        "download": {
+          "label": "動かすための一式",
+          "done_bytes": 17000000,
+          "total_bytes": 28000000,
+          "bytes_per_second": 4250000,
+          "eta_seconds": 3
+        },
+        "items": null,
+        "progress_seq": 6,
+        "last_progress_at": "2026-12-24T09:00:35Z",
+        "stall_after_seconds": 90,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_failed_model_download": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "failed",
+        "label": "準備が止まりました",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:03:21Z",
+        "overall": 0.569,
+        "download": null,
+        "items": null,
+        "progress_seq": 112,
+        "last_progress_at": "2026-12-24T09:03:21Z",
+        "stall_after_seconds": null,
+        "failure": {
+          "code": "model_download_failed",
+          "message": "irodori-TTS の声のデータをダウンロードできませんでした。",
+          "retryable": true
+        },
+        "needs_user": {
+          "kind": "retry",
+          "message": "irodori-TTS の画面で、〔もう一度〕を押してください。",
+          "action_label": "もう一度"
+        }
+      }
+    }
+  },
+  "control.prep_failed_start": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "failed",
+      "reason": "モデルの読込に失敗＝out of memory",
+      "reason_code": "load_failed",
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "launcher_ui",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "failed",
+        "label": "準備が止まりました",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 2,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": {
+          "code": "load_failed",
+          "message": "irodori-TTS の声を読み込めませんでした。",
+          "retryable": true
+        },
+        "needs_user": {
+          "kind": "retry",
+          "message": "irodori-TTS の画面で、〔もう一度動かす〕を押してください。",
+          "action_label": "もう一度動かす"
+        }
+      }
+    }
+  },
+  "control.prep_installing": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "installing",
+        "label": "ダウンロードしたファイルを使えるようにしています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:37Z",
+        "overall": 0.068,
+        "download": null,
+        "items": {
+          "done": 8,
+          "total": 22
+        },
+        "progress_seq": 10,
+        "last_progress_at": "2026-12-24T09:00:37Z",
+        "stall_after_seconds": 180,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_loading_model": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "loading",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:03:26Z",
+      "changed_by": "launcher_ui",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      },
+      "preparation": {
+        "active": true,
+        "stage": "loading_model",
+        "label": "声を読み込んでいます",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:03:26Z",
+        "overall": 0.95,
+        "download": null,
+        "items": null,
+        "progress_seq": 117,
+        "last_progress_at": "2026-12-24T09:03:26Z",
+        "stall_after_seconds": 180,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_preparing_voices": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "warming",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:03:26Z",
+      "changed_by": "launcher_ui",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      },
+      "preparation": {
+        "active": true,
+        "stage": "preparing_voices",
+        "label": "声の準備をしています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:03:26Z",
+        "overall": 1,
+        "download": null,
+        "items": {
+          "done": 1,
+          "total": 2
+        },
+        "progress_seq": 118,
+        "last_progress_at": "2026-12-24T09:03:26Z",
+        "stall_after_seconds": 120,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_ready": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "ready",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:03:30Z",
+      "changed_by": "launcher_ui",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": 4321
+      },
+      "preparation": {
+        "active": false,
+        "stage": "ready",
+        "label": "使えます",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:03:30Z",
+        "overall": 1,
+        "download": null,
+        "items": null,
+        "progress_seq": 119,
+        "last_progress_at": "2026-12-24T09:03:30Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_starting_server": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "launcher_ui",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "starting_server",
+        "label": "起動しています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:03:26Z",
+        "overall": 0.95,
+        "download": null,
+        "items": null,
+        "progress_seq": 116,
+        "last_progress_at": "2026-12-24T09:03:26Z",
+        "stall_after_seconds": 60,
+        "failure": null,
+        "needs_user": null
+      }
+    }
+  },
+  "control.prep_waiting_confirm_start": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "waiting_user",
+        "label": "操作を待っています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 2,
+        "last_progress_at": "2026-12-24T09:00:20Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": {
+          "kind": "confirm_start",
+          "message": "irodori-TTS の画面で、〔準備を始める〕を押してください。",
+          "action_label": "準備を始める"
+        }
+      }
+    }
+  },
+  "control.prep_waiting_consent": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "waiting_user",
+        "label": "操作を待っています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 1,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": {
+          "kind": "consent",
+          "message": "irodori-TTS の画面で、お知らせに同意して〔次へ〕を押してください。",
+          "action_label": "次へ"
+        }
+      }
+    }
+  },
+  "control.prep_waiting_open_preparation": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "waiting_user",
+        "label": "操作を待っています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 1,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": {
+          "kind": "open_preparation",
+          "message": "irodori-TTS の画面で、〔はじめの準備をする〕を押してください。",
+          "action_label": "はじめの準備をする"
+        }
+      }
+    }
+  },
+  "control.prep_waiting_start_manually": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "waiting_user",
+        "label": "操作を待っています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 1,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": {
+          "kind": "start_manually",
+          "message": "irodori-TTS の画面で、〔もう一度動かす〕を押してください。",
+          "action_label": "もう一度動かす"
+        }
+      }
+    }
+  },
+  "control.prep_waiting_windows_permission": {
+    "request": "GET /ywk/control",
+    "status": 200,
+    "body": {
+      "schema": 1,
+      "engine": "irodori-ywk",
+      "version": "v9.9.9",
+      "state": "stopped",
+      "reason": null,
+      "reason_code": null,
+      "since": "2026-12-24T09:00:00Z",
+      "changed_by": "startup",
+      "operation": null,
+      "last_operation": null,
+      "gpu": {
+        "current": null,
+        "selected": "gpu-11111111-2222-3333-4444-555555555555",
+        "previous": null
+      },
+      "memory": {
+        "dedicated": null,
+        "sampled_at": null
+      },
+      "gpu_pressure": {
+        "state": "ok",
+        "cause": null,
+        "affected_total": 0,
+        "affected_consecutive": 0,
+        "slow_count": 0,
+        "slow_since": null,
+        "last_affected_at": null,
+        "last_checked_at": null,
+        "last_ratio": null
+      },
+      "server": {
+        "port": 18088,
+        "pid": null
+      },
+      "preparation": {
+        "active": true,
+        "stage": "waiting_user",
+        "label": "操作を待っています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:35Z",
+        "overall": 0.03,
+        "download": null,
+        "items": null,
+        "progress_seq": 7,
+        "last_progress_at": "2026-12-24T09:00:35Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": {
+          "kind": "windows_permission",
+          "message": "irodori-TTS の準備のため、Windows の確認で「はい」を押してください。",
+          "action_label": "はい"
+        }
       }
     }
   },
@@ -330,6 +1506,21 @@
       "server": {
         "port": 18088,
         "pid": 4321
+      },
+      "preparation": {
+        "active": false,
+        "stage": "ready",
+        "label": "使えます",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 3,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -377,6 +1568,21 @@
       "server": {
         "port": 18088,
         "pid": 4321
+      },
+      "preparation": {
+        "active": false,
+        "stage": "ready",
+        "label": "使えます",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 7,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -424,6 +1630,21 @@
       "server": {
         "port": 18088,
         "pid": null
+      },
+      "preparation": {
+        "active": false,
+        "stage": "idle",
+        "label": "準備することはありません",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 4,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -464,6 +1685,21 @@
       "server": {
         "port": 18088,
         "pid": null
+      },
+      "preparation": {
+        "active": false,
+        "stage": "idle",
+        "label": "準備することはありません",
+        "started_at": null,
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 0,
+        "last_progress_at": null,
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -504,6 +1740,21 @@
       "server": {
         "port": 18088,
         "pid": null
+      },
+      "preparation": {
+        "active": false,
+        "stage": "idle",
+        "label": "準備することはありません",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 4,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": null,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -550,6 +1801,21 @@
       "server": {
         "port": 18088,
         "pid": 4321
+      },
+      "preparation": {
+        "active": true,
+        "stage": "starting_server",
+        "label": "起動しています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 5,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": 60,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -603,6 +1869,21 @@
       "server": {
         "port": 18088,
         "pid": 4321
+      },
+      "preparation": {
+        "active": true,
+        "stage": "starting_server",
+        "label": "起動しています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 5,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": 60,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -643,6 +1924,21 @@
       "server": {
         "port": 18088,
         "pid": 4321
+      },
+      "preparation": {
+        "active": true,
+        "stage": "preparing_voices",
+        "label": "声の準備をしています",
+        "started_at": "2026-12-24T09:00:00Z",
+        "stage_since": "2026-12-24T09:00:00Z",
+        "overall": null,
+        "download": null,
+        "items": null,
+        "progress_seq": 2,
+        "last_progress_at": "2026-12-24T09:00:00Z",
+        "stall_after_seconds": 120,
+        "failure": null,
+        "needs_user": null
       }
     }
   },
@@ -770,6 +2066,30 @@
         "type": "invalid_request_error",
         "param": "drain_seconds",
         "code": "ywk_out_of_range"
+      }
+    }
+  },
+  "error.ywk_preparing": {
+    "request": "POST /ywk/wake {}",
+    "status": 409,
+    "body": {
+      "error": {
+        "message": "準備がまだ終わっていません。アプリの画面で操作を待っています。",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "ywk_preparing"
+      }
+    }
+  },
+  "error.ywk_preparing_running": {
+    "request": "POST /ywk/sleep {}",
+    "status": 409,
+    "body": {
+      "error": {
+        "message": "いま準備を進めています。準備が終わってから、もう一度お試しください。",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "ywk_preparing"
       }
     }
   },

@@ -59,6 +59,7 @@ public sealed class SettingsRoundTripTests : IDisposable
             VariantChosenByUser = true,
             AcceptedNoticesSha256 = new string('a', 64),
             AutoStartServer = false,
+            AutoContinuePreparation = true,
             ShowMemoryPanel = false,
             LastTestVoice = "月読アイ",
             LastTestNumSteps = 10,
@@ -90,6 +91,7 @@ public sealed class SettingsRoundTripTests : IDisposable
         Assert.True(read.FirstRunCompleted);
         Assert.Equal(written.AcceptedNoticesSha256, read.AcceptedNoticesSha256);
         Assert.False(read.AutoStartServer);
+        Assert.True(read.AutoContinuePreparation);
         Assert.False(read.ShowMemoryPanel);
         Assert.Equal(written.LastTestVoice, read.LastTestVoice);
         Assert.Equal(written.LastTestNumSteps, read.LastTestNumSteps);

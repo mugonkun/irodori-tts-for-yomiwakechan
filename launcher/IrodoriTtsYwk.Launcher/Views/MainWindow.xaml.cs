@@ -194,7 +194,8 @@ public partial class MainWindow : Window
             tracker,
             AppVersion.Display,
             serverPort: static () => AppServices.Settings.Port,
-            selectedUuid: static () => AppServices.Settings.GpuUuid);
+            selectedUuid: static () => AppServices.Settings.GpuUuid,
+            preparation: _model.Preparation);
 
         var server = new Services.Control.ControlHttpServer(coordinator);
         AppServices.Control = coordinator;
@@ -213,6 +214,9 @@ public partial class MainWindow : Window
         _model.GpuPicker.ReportAction = CopyGpuReport;
         _model.Settings.Applied += OnSettingsApplied;
         _ = RefreshGpuPickerAsync(refresh: false);
+
+        // **口を開ける前に**、この後どうするか（はじめの準備・自動で起こす・押すのを待つ）を準備の段階へ写す。
+        _model.PublishLaunchDecision();
 
         if (!server.TryStart(Services.Control.ControlContract.DefaultPort, out _))
         {
@@ -558,6 +562,9 @@ public partial class MainWindow : Window
     private async System.Threading.Tasks.Task<string?> StopAndAcquireAsync(
         string name, string variant, string? driverVersion, Action<LauncherSettings> apply)
     {
+        // 止めた後の「何も無い」姿を見せない＝この後すぐ準備の窓が開く。
+        _model.AnnounceWizard();
+
         // いまの読み上げを止める（画面から止めた扱い＝取得が済めば、はじめの準備が起こす）。
         await _model.StopServerAsync().ConfigureAwait(true);
 
@@ -745,12 +752,21 @@ public partial class MainWindow : Window
             firstRun.Preselect(preselect, driverVersion);
         }
 
-        var wizard = new FirstRunWizard(firstRun) { Owner = this };
-        wizard.ShowDialog();
+        try
+        {
+            var wizard = new FirstRunWizard(firstRun) { Owner = this };
+            wizard.ShowDialog();
+        }
+        catch
+        {
+            _model.WizardClosed(firstRun); // 窓を出せなかった＝利用者待ちのまま残さない
+            throw;
+        }
 
         // ウィザードで変種・場所が変わりうる＝状態帯と話者を引き直す
         // （GPU メモリ欄の可否は状態帯の束縛が拾う＝low 6 の ⑸）。
         _model.ReapplySettings();
+        _model.WizardClosed(firstRun);
         _model.Voices.Reload();
     }
 

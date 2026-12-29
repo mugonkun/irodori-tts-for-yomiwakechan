@@ -302,12 +302,22 @@ public sealed class ServerProcess : IServerProcess
 
         var started = Stopwatch.GetTimestamp();
 
+        bool leftover;
         lock (_gate)
         {
-            if (_process is not null && !HasExited(_process))
+            var alive = _process is not null && !HasExited(_process);
+            leftover = alive && _machine.State is ServerState.Failed;
+            if (alive && !leftover)
             {
                 return Fail(started, "サーバは既に起きています（停止してから起こしてください）。", raise: false);
             }
+        }
+
+        // **失敗した個体が生きて残っていたら、落としてから起こす**（v2.2.1）＝断ると、準備の窓の〔もう一度〕も
+        // 帯の〔もう一度動かす〕も、別に止めるまで永久に同じ所で断られる。
+        if (leftover)
+        {
+            await KillChildAsync(cancellationToken).ConfigureAwait(false);
         }
 
         _machine.Reset();
@@ -472,36 +482,22 @@ public sealed class ServerProcess : IServerProcess
         {
             StartWatch(request);
         }
-        else if (IsAliveLoadFailure(result, process))
-        {
-            // **読込に失敗した個体は殺さない**（裁定 105 ⑴＝便 G・設計席の是正）。wrapper は
-            // bind したまま /ywk/status.runtime.error に理由を載せて生きている＝本体の走査も
-            // この窓もその理由を読める。ポートを閉じるのは「サーバ停止」（Failed でも押せる＝
-            // 是正 2026-09-05）。下の「止めろと言われる前に止める」は期限切れ・ログからの
-            // bind 失敗＝**答えない個体**にだけ効く。
-        }
         else
         {
             // **止めろと言われる前に止める**（是正・2026-09-05）。
             // 期限切れ・ログからの bind 失敗で子を残すと、UI の「サーバ停止」は
             // Failed では押せず、「サーバ起動」は「既に起きています」で拒まれる＝
             // GPU とポートを掴んだ孤児から逃げる口が無くなる。ここで必ず落とす。
+            //
+            // **読込に失敗した個体も落とす**（v2.2.1・契約 ⑽ 10-4 の「failed の個体は口を開けたまま残さない」）。
+            // 裁定 105 ⑴ の頃は、本体が 18088 の runtime.error を読めるように生かしていた。いまは理由 1 行を
+            // 制御の口が持ち、生きたまま 503 を返し続ける方が害になる（本体は「混んでいるだけ」と読み、
+            // 代わりの声にも回らない）。見張りの側（StartWatch）は前からこうしている。
             await KillChildAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         return result;
     }
-
-    /// <summary>
-    /// 起動の結末が「読込の失敗」（裁定 105）で、子がまだ答えているか＝理由の接頭辞
-    /// （<see cref="ServerStateMachine.RuntimeLoadFailedPrefix"/>）・終了コード無し・生存の 3 つで判る。
-    /// </summary>
-    private static bool IsAliveLoadFailure(ServerStartResult result, Process process) =>
-        result.ExitCode is null
-        && result.FailureReason is not null
-        && result.FailureReason.StartsWith(
-            ServerStateMachine.RuntimeLoadFailedPrefix, StringComparison.Ordinal)
-        && !HasExited(process);
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {

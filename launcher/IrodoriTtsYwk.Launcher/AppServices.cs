@@ -64,7 +64,11 @@ public static class AppServices
     /// </summary>
     public static IDownloader? Downloader
     {
-        get => _downloader ??= new Services.Ledger.HttpDownloader();
+        get => _downloader ??= new Services.Ledger.HttpDownloader
+        {
+            MaxBytesPerSecond = Services.Ledger.HttpDownloader.ParseMaxBytesPerSecond(
+                Environment.GetEnvironmentVariable(Services.Ledger.HttpDownloader.TestMaxBytesPerSecondVariable)),
+        };
         set => _downloader = value;
     }
 

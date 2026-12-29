@@ -309,7 +309,7 @@ public sealed class RoundTwoCorrectionTests : IDisposable
     }
 
     [Fact]
-    public async Task 読込に失敗した個体は生きたまま理由つきで失敗になる()
+    public async Task 読込に失敗した個体は理由つきで失敗になり_口を開けたまま残らない()
     {
         // 裁定 105 ⑷（便 G＝ポート先行）＝wrapper は bind してから裏でモデルを載せるので、
         // 読込の失敗はもうプロセスの死（exit 3）として届かない。/ywk/status は 200 のまま
@@ -332,18 +332,61 @@ public sealed class RoundTwoCorrectionTests : IDisposable
         // 理由は**標本**から来た＝終了コードの綴りに化けていない（子は生きたまま答えた）。
         Assert.DoesNotContain("異常終了", result.FailureReason!, StringComparison.Ordinal);
         Assert.NotNull(result.ProcessId);
-        // **子は落とさない**（裁定 105 ⑴＝便 G・設計席の是正）。読込に失敗した個体は bind
-        // したまま理由を答えている＝本体の走査がその理由を読める。ポートを閉じるのは
-        // 「サーバ停止」（Failed でも押せる＝是正 2026-09-05）。
-        Assert.NotNull(server.ProcessId);
-        using (var child = System.Diagnostics.Process.GetProcessById(result.ProcessId!.Value))
-        {
-            Assert.False(child.HasExited);
-        }
+        // **子を落とす**（v2.2.1・契約 ⑽ 10-4 の「failed の個体は口を開けたまま残さない」に合わせた）。
+        // 裁定 105 ⑴ の頃は「生かして理由を読ませる」だった＝生きたまま 503 を返し続けると、本体は
+        // 「混んでいるだけ」と読み、〔もう一度〕も「既に起きています」で断られ続けた。理由 1 行は残る。
+        Assert.Throws<ArgumentException>(
+            () => System.Diagnostics.Process.GetProcessById(result.ProcessId!.Value));
+        Assert.Equal(ServerState.Failed, server.State);
         Assert.Contains("モデルの読込に失敗＝", server.FailureReason!, StringComparison.Ordinal);
 
         await server.StopAsync(CancellationToken.None);
         Assert.Null(server.ProcessId);
+    }
+
+    [Fact]
+    public async Task 読込に失敗した後のもう一度は_止める手なしで通る()
+    {
+        var probe = new FailsOnceStatus(RuntimeLoadReason);
+        await using var server = new ServerProcess(
+            new FreePort(), probe, TimeSpan.FromMilliseconds(20),
+            TimeSpan.FromMilliseconds(50), null, _ => LiveChild(5));
+
+        var first = await server.StartAsync(
+            Request(18097, RuntimeVariants.Cpu, TimeSpan.FromSeconds(10)), CancellationToken.None);
+        Assert.False(first.Ok);
+
+        // 準備の窓の〔もう一度〕と同じ＝間に StopAsync を挟まない。
+        var second = await server.StartAsync(
+            Request(18097, RuntimeVariants.Cpu, TimeSpan.FromSeconds(10)), CancellationToken.None);
+        Assert.True(second.Ok, second.FailureReason);
+        Assert.NotEqual(first.ProcessId, second.ProcessId);
+
+        // 載っている個体が居る間の起動は、今までどおり断る（状態も動かさない）。
+        var third = await server.StartAsync(
+            Request(18097, RuntimeVariants.Cpu, TimeSpan.FromSeconds(10)), CancellationToken.None);
+        Assert.False(third.Ok);
+        Assert.Equal(second.ProcessId, server.ProcessId);
+
+        // 失敗と言いながら子が残っている形（起こす前の検査で断った回）も、落としてから起こす。
+        server.ReportPreflightFailure("起こす前に断った。");
+        var fourth = await server.StartAsync(
+            Request(18097, RuntimeVariants.Cpu, TimeSpan.FromSeconds(10)), CancellationToken.None);
+        Assert.True(fourth.Ok, fourth.FailureReason);
+        Assert.NotEqual(second.ProcessId, fourth.ProcessId);
+        Assert.Throws<ArgumentException>(
+            () => System.Diagnostics.Process.GetProcessById(second.ProcessId!.Value));
+    }
+
+    /// <summary>1 度目だけ読込に失敗し、次からは載る。</summary>
+    private sealed class FailsOnceStatus(string reason) : IReadinessProbe
+    {
+        private int _calls;
+
+        public Task<ReadinessSample> ProbeAsync(Uri baseAddress, CancellationToken cancellationToken) =>
+            Interlocked.Increment(ref _calls) == 1
+                ? new LoadFailedStatus(reason).ProbeAsync(baseAddress, cancellationToken)
+                : new ForeignStatus(pid: null).ProbeAsync(baseAddress, cancellationToken);
     }
 
     [Fact]

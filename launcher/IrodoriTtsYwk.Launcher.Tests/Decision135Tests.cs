@@ -535,7 +535,7 @@ public sealed class Decision135WizardLineTests : IDisposable
             static () => new HappyInstaller(),
             startServer);
 
-        vm.ModelFetcher = static (_, _) => Task.FromResult(true);
+        vm.ModelFetcher = static (_, _) => Task.FromResult<ModelFetchOutcome>(true);
         return vm;
     }
 

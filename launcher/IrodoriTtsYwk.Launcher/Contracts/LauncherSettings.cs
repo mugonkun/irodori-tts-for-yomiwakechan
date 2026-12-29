@@ -324,6 +324,15 @@ public sealed class LauncherSettings
     [JsonPropertyName("autoStartServer")]
     public bool AutoStartServer { get; set; } = true;
 
+    /// <summary>
+    /// 声のデータの取得を、〔準備を始める〕を待たずに始めるか（<b>既定 真</b>＝司令官の裁定 2026-12-29
+    /// 「同意済みなら押さずに始める」・画面には出さない・<c>docs/design/preparation-status.md</c> §2）。
+    /// 効くのは、同じ文面のお知らせに同意済みで、動かし方が決まっていて、その一式が揃っていて、
+    /// <b>声のデータだけが無い</b>回に限る。まったく新しいパソコンでは効かない。
+    /// </summary>
+    [JsonPropertyName("autoContinuePreparation")]
+    public bool AutoContinuePreparation { get; set; } = true;
+
     /// <summary>GPU メモリの常時表示（裁定 67 ⑶）。</summary>
     [JsonPropertyName("showMemoryPanel")]
     public bool ShowMemoryPanel { get; set; } = true;
@@ -445,6 +454,7 @@ public sealed class LauncherSettings
         RuntimeLedgers = CopyMap(RuntimeLedgers),
         InstalledAppVersions = CopyMap(InstalledAppVersions),
         AutoStartServer = AutoStartServer,
+        AutoContinuePreparation = AutoContinuePreparation,
         FailedGpuVariant = FailedGpuVariant,
         FailedGpuName = FailedGpuName,
         ShowMemoryPanel = ShowMemoryPanel,

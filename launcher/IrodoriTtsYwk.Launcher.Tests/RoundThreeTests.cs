@@ -131,7 +131,7 @@ public sealed class RoundThreeWizardTests : IDisposable
         IDownloader? downloader,
         IRuntimeInstaller? installer,
         Func<CancellationToken, Task<bool>>? startServer = null,
-        Func<IProgress<ModelFetchProgress>, CancellationToken, Task<bool>>? models = null)
+        Func<IProgress<ModelFetchProgress>, CancellationToken, Task<ModelFetchOutcome>>? models = null)
     {
         var vm = new FirstRunViewModel(
             paths,
@@ -142,7 +142,7 @@ public sealed class RoundThreeWizardTests : IDisposable
             () => installer,
             startServer ?? (static _ => Task.FromResult(true)));
 
-        vm.ModelFetcher = models ?? ((_, _) => Task.FromResult(true));
+        vm.ModelFetcher = models ?? ((_, _) => Task.FromResult<ModelFetchOutcome>(true));
         return vm;
     }
 
@@ -230,7 +230,7 @@ public sealed class RoundThreeWizardTests : IDisposable
             () => installer,
             static _ => Task.FromResult(true))
         {
-            ModelFetcher = (_, _) => Task.FromResult(true),
+            ModelFetcher = (_, _) => Task.FromResult<ModelFetchOutcome>(true),
         };
 
         live.Accepted = true;
