@@ -19,3 +19,5 @@ licenses/**/LICENSE      -text
 licenses/**/LICENSE.*    -text
 licenses/**/COPYING      -text
 licenses/**/NOTICE       -text
+# llvm-mingw の COPYING.<名>.txt も同じ理由でバイト同一に保つ（licenses/README.md §1 の sha256）。
+licenses/**/COPYING.*    -text
