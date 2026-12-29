@@ -157,9 +157,9 @@ $ExpectedAppFiles = 122
 # v2.1.3 (2026-12-25, decisions.md 171): 6,139,576 -> 6,147,897 B. patches\0004 (weights streamed to the GPU)
 # adds lines to inference_runtime.py, and ywk_server.py notes which load path ran.
 # v2.1.4 (2026-12-25, decisions.md 172): 6,147,897 -> 6,169,486 B. ywk_gpu_pressure.py (new) and its wiring in ywk_server.py.
-# v2.2.0 (2026-12-29, docs/design/cpu-fast.md): 6,169,486 -> 6,376,848 B. COMPUTED, not measured: the sizes of
+# v2.2.0 (2026-12-29, docs/design/cpu-fast.md): 6,169,486 -> 6,393,348 B. MEASURED by a real run on 2026-12-29 (the first figure, 6,376,848, was computed before the last edits): the sizes of
 # the working tree laid over the v2.1.4 build/out/app. Confirm it with the first real assemble.
-$ExpectedAppBytes = @([int64]6376848)
+$ExpectedAppBytes = @([int64]6393348)
 
 # Gate A-7. Files named ONE BY ONE, because their absence produces the worst artefact this line can
 # make: a setup that installs, exits 0 and then does not work. Nothing else in gate A sees them --
