@@ -10,15 +10,17 @@
 
 | 檔 | 中身 | 生成 |
 |---|---|---|
-| `python-embed.json` | 埋め込み Python 3.12.10（`python-3.12.10-embed-amd64.zip`） | `make-ledger.ps1`（実ダウンロード＋sha256 再計算） |
-| `runtime-cpu.json` | CPU 変種の site-packages 一式（開発・検分用） | 同上 |
+| `python-embed.json` | 埋め込み Python 3.12.10（`python-3.12.10-embed-amd64.zip`） | `make-ledger.ps1 -All`（実ダウンロード＋sha256 再計算） |
+| `runtime-cpu.json` | CPU 変種の site-packages 一式（開発・検分用） | `make-ledger.ps1 -Variant cpu`（続けて `-Variant cpu-fast`） |
 | `runtime-cpu-fast.json` | 「CPU（高速）」の変種＝torch の無い小さい一式（21 item）。**全件 `runtime-cpu.json` の写し**（§4-7） | `make-ledger.ps1 -Variant cpu-fast` |
-| `runtime-cu130.json` | **既定**（NVIDIA・ドライバ 580 以上） | 同上 |
-| `runtime-cu126.json` | 選択肢（ドライバ 560.76 以上） | 同上 |
+| `runtime-cu130.json` | **既定**（NVIDIA・ドライバ 580 以上） | `make-ledger.ps1 -Variant cu130` |
+| `runtime-cu126.json` | 選択肢（ドライバ 560.76 以上） | `make-ledger.ps1 -Variant cu126` |
 | `runtime-rocm-gfx1151.json` | Radeon 変種（gfx1151・**未保障・別リリース**）。**便 C が 2026-09-05 に実生成**（107 item） | `make-ledger.ps1 -Variant rocm-gfx1151`（§ 9） |
-| `models.json` | HF 3 リポの pin 版と檔ごとのハッシュ | 同上（HF API） |
+| `models.json` | HF 2 リポの pin 版と檔ごとのハッシュ | `make-ledger.ps1 -ModelSet v4`（HF API） |
 | `models-v5.json` | 「CPU（高速）」の変種だけが使うモデル＝HF 1 リポ・1 檔（`.gguf`）。**`models.json` に混ぜない**（§6-1） | `make-ledger.ps1 -ModelSet v5`（HF API） |
-| `vc_redist.json` | `msvcp140.dll` を入れる Microsoft の再頒布パッケージ | 同上（版固定直リンク＋実ダウンロード） |
+| `vc_redist.json` | `msvcp140.dll` を入れる Microsoft の再頒布パッケージ | `make-ledger.ps1 -All`（版固定直リンク＋実ダウンロード） |
+
+**名指しした檔だけが書かれる**（2026-12-29 から）＝`-Variant` は `runtime-*.json` だけ、`-ModelSet` は `models*.json` だけ。何も名指ししないと、何も書かずに止まる（§8）。
 
 生成の逐語ログは **`build/out/ledger-log/`**（git 管理外）＝`requirements.in`・`overrides.txt`・
 `mother-set.txt`・`requirements-<変種>.txt`（`# via` 注釈つき）・`pruned-<変種>.txt`・
@@ -271,7 +273,8 @@ huggingface-hub も入れない**（`docs/design/cpu-fast.md` §8）。新しい
   HTTP の読み取りは `httptools` の代わりに `h11` が受け持つ。
 - **`upstream` の欄は残す**＝この変種の読み上げ側も、上流のサーバの Python をアプリの中から import するので、
   同じ 2 つの pin が前提になる（`runtime-cpu.json` からの写し）。
-- **`runtime-cpu.json` を作り直したら、これも作り直す**（既定の `-Variant` には両方入っている）。
+- **`runtime-cpu.json` を作り直したら、これも作り直す**（`-All` なら両方。どの順に名指ししても、これは最後に作る＝
+  上の 1〜3 で止まっても、GPU の台帳が半分だけ新しい状態にはならない）。
 - **`vc_redist` は要らない**（2026-12-29・組んだ木の全 `.pyd`／`.dll` の import を見て、実行中に読まれた DLL も確認）＝
   要るのは `vcruntime140.dll` と `vcruntime140_1.dll` だけで、どちらも埋め込み Python が持つ。
   `msvcp140` を使うのは numpy だけで、numpy の wheel が自分用の写し（`numpy.libs/msvcp140-<hash>.dll`）を持っている。
@@ -292,7 +295,10 @@ huggingface-hub も入れない**（`docs/design/cpu-fast.md` §8）。新しい
 - 2 リポ・9 檔・**3,500,653,343 B**（2026-09-04 の生成から、2026-12-25 に 3 件目 `sony/silentcipher`＝13 檔・70,328,696 B を外した＝裁定 169。透かしを掛けなくなったので、そのモデルも取らない）。
 - `Aratako/Irodori-TTS-v4.1-Small` は設計書指定の revision `2b28324dc263ed5e6638b3cf3dd94c82ead07b4b` を pin
   （`model.safetensors` 3,064,295,596 B・sha256 は HF API の `lfs.oid`）。
-- 残り 1 本（コーデック）は生成時点の head を pin し、`head_at_generation` にも同じ値を残す。
+- 残り 1 本（コーデック）も、配っている revision `47376ee24834d7a05a48ebabfe3cde29b3c5e214` を pin する
+  （`make-ledger.ps1` の `$ModelRepos`。2026-12-29 までは「生成した日の head」だったので、作り直すだけで pin が動いた）。
+  生成した日の head は `head_at_generation` に残り、pin と違えばログに WARN が出る。**pin を動かすのは `$ModelRepos` の書き換えだけ**で、
+  動かすと、入れてある機体すべてでその行が「変わった」扱いになる。
 - **`runtime-*.json` の `silentcipher` の項（archive）は残してある**。抜くと、ランチャが「実行系の中身が変わった」と見て、入れてある機体すべてに実行系の取り直し（数 GB）をさせる。パッケージは入るが、`patches/0002` で import されなくなる。
 - `hf_cache_dir` は `models--<repo を -- で連結>`＝`HF_HOME/hub/` 直下に出来るディレクトリ名。
 - **注意**＝`ywk_fetch_models.py --check-only` は pin した revision の**全檔**を見るので、
@@ -309,10 +315,9 @@ huggingface-hub も入れない**（`docs/design/cpu-fast.md` §8）。新しい
   **名指しした檔だけ**を載せる。`file_count`・`total_bytes` もその 1 檔の値（リポ全体ではない）。
 - `size`・`sha256` は HF API の値。`$ModelReposV5` の参照値と違えば**止まる**。2026-12-29 に手元の檔からも計算して一致。
 - `license`・`license_source`・`license_texts` は、この檔にだけ在る欄（許諾の原文＝`licenses/irodori-tts-v5-small-pdd/`）。
-- **片方だけ作り直すときは `-ModelSet v5` か `-ModelSet v4` と名指しする**＝`models.json` のコーデックの行は
-  「生成した日の head」を pin する作りなので、うっかり両方作り直すと pin が動き、入れてある機体すべてで
-  コーデックの行が「変わった」扱いになる（2026-12-29 の時点で head は既に `2ad9673b…` へ動いている。
-  カードが変わっただけで、`weights.pth` の sha256 は同じ）。
+- **作り直すのは `-ModelSet v5`**。`models.json` にも `runtime-*.json` にも触らない。
+  コーデックの head は 2026-12-29 の時点で既に `2ad9673b…` へ動いている（カードが変わっただけで、`weights.pth` の
+  sha256 は同じ）が、pin は動かしていない（§6）。
 
 ---
 
@@ -356,13 +361,25 @@ huggingface-hub も入れない**（`docs/design/cpu-fast.md` §8）。新しい
 ## 8. 作り直し方
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -Variant cu130 -SkipModels -SkipVcRedist -SkipPythonEmbed
+# 「CPU（高速）」の 2 檔だけ（ほかの台帳には触らない）
+powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -Variant cpu-fast -ModelSet v5
+# 1 檔だけ
+powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -Variant cu130
+powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -ModelSet v4
+# 2 つ以上を名指しするときは -Command（-File はコンマの並びを 1 つの文字列として渡すので、断られる）
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& build\make-ledger.ps1 -Variant cpu,cpu-fast"
+# Radeon 以外の全部。先に -PlanOnly で、書かれる檔の一覧を見る（何も書かない・ネットにも出ない）
+powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -All -PlanOnly
+powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -All
 ```
 
-- 「CPU（高速）」の 2 檔だけを作り直す＝
-  `build\make-ledger.ps1 -Variant cpu-fast -ModelSet v5 -SkipPythonEmbed -SkipVcRedist`。
-- **上の 1 行目（引数なし）は `models.json` も作り直す**＝コーデックの pin が動く（§6-1）。
+- **引数なしでは何も書かずに終了コード 2 で止まる**（2026-12-29 から。それまでは全部を作り直していた）。
+- `python-embed.json` と `vc_redist.json` を書くのは `-All` のときだけ。片方だけ要るときは、ほかを
+  `-SkipRuntime`・`-SkipModels`・`-SkipPythonEmbed`・`-SkipVcRedist` で外す。
+- **`runtime-cpu`・`cu130`・`cu126` を作り直すと、pin がその日の PyPI の新しい版へ動きうる**（`uv` に日付の縛りを付けていない）。
+  動いた分は、入れてある機体すべてに実行系の取り直しをさせる。版を上げるつもりの時だけ走らせ、`git diff ledger/` を読んでから入れる。
+  モデルの pin は、どの呼び方でも動かない（§6）。
+- 字下げは走らせた PowerShell で変わる（Windows PowerShell 5.1 と 7 で違う）。値は同じ。
 - ネットに出る。uv **0.12.7** 以外では止まる（`decisions.md` 25 の機体前提）。
 - `build/cache/` は再利用する（sha256 が合えば再取得しない）。
 - **cu130 / cu126 は URL と sha256 を引くだけで wheel を落とさない**（HEAD で size を見るだけ）。

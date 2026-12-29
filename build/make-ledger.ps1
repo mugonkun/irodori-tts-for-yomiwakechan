@@ -16,35 +16,52 @@
     The mother set is parsed out of the two upstream pyproject.toml files so that upstream
     drift is visible instead of silently baked in.
 
+    Only the ledgers that are named get written: -Variant names runtime ledgers and nothing else,
+    -ModelSet names model ledgers and nothing else. A ledger that is written again takes whatever
+    the package indexes serve that day, and every installed copy then sees it as changed, so
+    without -Variant, -ModelSet or -All the script stops and writes nothing. -PlanOnly shows what a
+    command line would write.
+
 .PARAMETER Variant
-    Which runtime ledgers to build. Default: cpu, cpu-fast, cu130, cu126.
+    Which runtime ledgers to build. With -All and no -Variant: cpu, cu130, cu126, cpu-fast.
     cpu-fast is the torch-free runtime that drives irodori-cpu (docs/design/cpu-fast.md). It is
-    DERIVED: every item is copied out of ledger/runtime-cpu.json, so the cpu variant has to be
-    generated first, and re-generating cpu means re-generating cpu-fast.
+    DERIVED: every item is copied out of ledger/runtime-cpu.json, so it is always built after the
+    others, and re-generating cpu means re-generating cpu-fast.
     rocm-gfx1151 is the Radeon variant (convoy C); it is never built by default because it
     downloads 1.27 GB -- the AMD index publishes no hash, so the only way to obtain a sha256
     for those files is to fetch them and compute it (see "AMD index" below).
 
 .PARAMETER ModelSet
     Which model ledgers to build: v4 = ledger/models.json (what the torch variants load),
-    v5 = ledger/models-v5.json (the one .gguf the cpu-fast variant loads). -SkipModels skips both.
-    Name the set when only one is wanted: the codec row of models.json is pinned to whatever the
-    head is on the day it is generated, so a careless re-run moves that pin and every
-    installed copy then sees its model ledger as changed.
+    v5 = ledger/models-v5.json (the one .gguf the cpu-fast variant loads). With -All and no
+    -ModelSet: both. The revisions come from $ModelRepos and $ModelReposV5 below; moving one is an
+    edit there, never a side effect of a run.
+
+.PARAMETER All
+    Every ledger except the Radeon ones: the runtimes, both model ledgers, python-embed.json and
+    vc_redist.json (the last two are written by -All only). -Variant, -ModelSet and the -Skip*
+    switches narrow it.
+
+.PARAMETER PlanOnly
+    Print the files this command line would write, one per line, and end.
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -Variant cpu-fast
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -Variant cpu-fast -ModelSet v5 -SkipPythonEmbed -SkipVcRedist
+    powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -ModelSet v5
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -All -PlanOnly
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File build\make-ledger.ps1 -Variant rocm-gfx1151 -SkipPythonEmbed -SkipModels -SkipVcRedist
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('cpu', 'cpu-fast', 'cu130', 'cu126', 'rocm-gfx1151')]
-    [string[]]$Variant = @('cpu', 'cpu-fast', 'cu130', 'cu126'),
+    [string[]]$Variant = @('cpu', 'cu130', 'cu126', 'cpu-fast'),
     [ValidateSet('v4', 'v5')]
     [string[]]$ModelSet = @('v4', 'v5'),
+    [switch]$All,
+    [switch]$PlanOnly,
     [switch]$SkipRuntime,
     [switch]$SkipPythonEmbed,
     [switch]$SkipModels,
@@ -55,6 +72,44 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Common.ps1')
+
+# --------------------------------------------------------------------------- what to write
+
+$namedVariant = $PSBoundParameters.ContainsKey('Variant')
+$namedModels = $PSBoundParameters.ContainsKey('ModelSet')
+if (-not ($All -or $namedVariant -or $namedModels)) {
+    [System.Console]::Error.WriteLine('make-ledger: nothing was written. Name the ledgers to write again:')
+    [System.Console]::Error.WriteLine('  -Variant cpu-fast    ledger/runtime-cpu-fast.json alone (or cpu, cu130, cu126, rocm-gfx1151)')
+    [System.Console]::Error.WriteLine('  -ModelSet v5         ledger/models-v5.json alone (or v4: ledger/models.json)')
+    [System.Console]::Error.WriteLine('  -All                 all of them except the Radeon ones; every runtime pin moves to what the indexes serve today')
+    [System.Console]::Error.WriteLine('Add -PlanOnly to see the files first. See ledger/README.md section 8.')
+    exit 2
+}
+
+# In this order whatever order they were named in: cpu-fast and rocm-gfx1151 are checked against
+# the cpu ledger, and cpu-fast stops the run when its reviewed closure moved, which must not leave
+# the GPU ledgers half done.
+$VariantPlan = @()
+if ((-not $SkipRuntime) -and ($All -or $namedVariant)) {
+    $VariantPlan = @(@('cpu', 'cu130', 'cu126', 'rocm-gfx1151', 'cpu-fast') | Where-Object { $Variant -contains $_ })
+}
+$ModelPlan = @()
+if ((-not $SkipModels) -and ($All -or $namedModels)) {
+    $ModelPlan = @(@('v4', 'v5') | Where-Object { $ModelSet -contains $_ })
+}
+$WriteEmbed = ($All -and (-not $SkipPythonEmbed))
+$WriteVcRedist = ($All -and (-not $SkipVcRedist))
+
+$planned = New-Object System.Collections.Generic.List[string]
+foreach ($v in $VariantPlan) { $planned.Add('ledger/runtime-' + $v + '.json') }
+if ($WriteEmbed) { $planned.Add('ledger/python-embed.json') }
+if ($ModelPlan -contains 'v4') { $planned.Add('ledger/models.json') }
+if ($ModelPlan -contains 'v5') { $planned.Add('ledger/models-v5.json') }
+if ($WriteVcRedist) { $planned.Add('ledger/vc_redist.json') }
+if ($PlanOnly) {
+    foreach ($p in $planned) { Write-Output $p }
+    exit 0
+}
 
 # --------------------------------------------------------------------------- constants
 
@@ -197,10 +252,13 @@ $CpuFastExpectedItems = @(
     'typing-extensions', 'typing-inspection', 'uvicorn'
 )
 
-# Model repositories (models.json).
+# Model repositories (models.json). Both revisions are the ones that ship. The codec's used to be
+# empty, meaning "the head of the day", which made every re-run move the pin of all installed copies
+# (its head had already moved, by a change of the card alone, on 2026-12-29). A newer head is only
+# reported: head_at_generation, and a WARN line in the log.
 $ModelRepos = @(
     @{ repo = 'Aratako/Irodori-TTS-v4.1-Small';        revision = '2b28324dc263ed5e6638b3cf3dd94c82ead07b4b'; role = 'checkpoint' },
-    @{ repo = 'Aratako/Semantic-DACVAE-Japanese-32dim'; revision = ''; role = 'codec' }
+    @{ repo = 'Aratako/Semantic-DACVAE-Japanese-32dim'; revision = '47376ee24834d7a05a48ebabfe3cde29b3c5e214'; role = 'codec' }
 )
 
 # models-v5.json: the cpu-fast variant's model. It is a separate file on purpose -- the launcher
@@ -733,6 +791,10 @@ $generated = (Get-Date).ToString('yyyy-MM-dd')
 $uv = Get-YwkUvPath -RequiredVersion $UvRequired
 Write-YwkLog -Level 'STEP' -Message ('make-ledger: uv=' + $uv.Version)
 Write-YwkLog -Message ('repo root: ' + $RepoRoot)
+Write-YwkLog -Message ('to write: ' + ($planned -join ', '))
+if (($VariantPlan -contains 'cpu') -and ($VariantPlan -notcontains $CpuFastVariant)) {
+    Write-YwkLog -Level 'WARN' -Message 'runtime-cpu-fast.json is a copy of rows of runtime-cpu.json: run -Variant cpu-fast after this'
+}
 
 # --------------------------------------------------------------------------- mother set
 
@@ -1023,8 +1085,8 @@ function New-YwkCpuFastLedger {
 
 $ledgerSummaries = New-Object System.Collections.Generic.List[string]
 
-if (-not $SkipRuntime) {
-    foreach ($v in $Variant) {
+if ($VariantPlan.Count -gt 0) {
+    foreach ($v in $VariantPlan) {
         Write-YwkLog -Level 'STEP' -Message ('=== variant ' + $v + ' ===')
         if ($v -eq $CpuFastVariant) {
             $n = New-YwkCpuFastLedger
@@ -1481,7 +1543,7 @@ if (-not $SkipRuntime) {
 
 # --------------------------------------------------------------------------- python embed
 
-if (-not $SkipPythonEmbed) {
+if ($WriteEmbed) {
     Write-YwkLog -Level 'STEP' -Message '=== python-embed ==='
     $dest = Join-Path $CacheDir ('python-' + $PythonVersion + '-embed-amd64.zip')
     $dl = Invoke-YwkDownload -Url $EmbedUrl -Destination $dest
@@ -1521,10 +1583,8 @@ if (-not $SkipPythonEmbed) {
 
 # --------------------------------------------------------------------------- models
 
-if (-not $SkipModels) {
-  # Always built in this order, whatever order -ModelSet named them in.
-  foreach ($set in @('v4', 'v5')) {
-    if ($ModelSet -notcontains $set) { continue }
+if ($ModelPlan.Count -gt 0) {
+  foreach ($set in $ModelPlan) {
     $setName = 'models'
     $setRepos = $ModelRepos
     $setNotes = @()
@@ -1542,9 +1602,9 @@ if (-not $SkipModels) {
         $meta = Invoke-YwkHttpGetString -Url ('https://huggingface.co/api/models/' + $m.repo) | ConvertFrom-Json
         $headSha = [string]$meta.sha
         if ([string]::IsNullOrEmpty($rev)) {
-            $rev = $headSha
-            Write-YwkLog -Message ($m.repo + ': pinning revision to current head ' + $rev)
-        } elseif ($rev -ne $headSha) {
+            throw ($m.repo + ' has no revision in this script. Its head is ' + $headSha + ': review it and write it down.')
+        }
+        if ($rev -ne $headSha) {
             Write-YwkLog -Level 'WARN' -Message ($m.repo + ': pinned ' + $rev + ' is not head (' + $headSha + ') -- keeping the pin')
         }
         $tree = Invoke-YwkHttpGetString -Url ('https://huggingface.co/api/models/' + $m.repo + '/tree/' + $rev + '?recursive=true') | ConvertFrom-Json
@@ -1631,7 +1691,7 @@ if (-not $SkipModels) {
 
 # --------------------------------------------------------------------------- vc_redist
 
-if (-not $SkipVcRedist) {
+if ($WriteVcRedist) {
     Write-YwkLog -Level 'STEP' -Message '=== vc_redist ==='
     $pinned = Resolve-YwkRedirect -Url $VcRedistAkaMs
     if ($pinned -notmatch '^https://download\.visualstudio\.microsoft\.com/') {

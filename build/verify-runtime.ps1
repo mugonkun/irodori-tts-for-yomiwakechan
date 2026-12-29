@@ -604,10 +604,20 @@ try {
                 # Remember the native child before its parent goes: afterwards nothing ties it
                 # to this run. Matched on parent pid AND image path, so a worker that belongs to
                 # an app the owner is running is never a candidate.
-                $workers = @(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId = ' + $proc.Id) |
-                             Where-Object { $_.ExecutablePath -eq $CpuFastExe } | ForEach-Object { [int]$_.ProcessId })
+                $lookupError = ''
+                try {
+                    $workers = @(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId = ' + $proc.Id) -ErrorAction Stop |
+                                 Where-Object { $_.ExecutablePath -eq $CpuFastExe } | ForEach-Object { [int]$_.ProcessId })
+                } catch {
+                    # Whatever WMI says, the server below has to be killed and the environment put back.
+                    $workers = @()
+                    $lookupError = $_.Exception.Message
+                    Write-YwkLog -Level 'WARN' -Message ('the irodori-cpu child could not be looked up: ' + $lookupError)
+                }
                 if ($WithModel -and $workers.Count -eq 0) {
-                    Add-YwkResult -Name 'an irodori-cpu child was running' -Ok $false -Detail ('no child of pid ' + $proc.Id + ' runs ' + $CpuFastExe)
+                    $why = 'no child of pid ' + $proc.Id + ' runs ' + $CpuFastExe
+                    if ($lookupError.Length -gt 0) { $why = 'not checked, the lookup failed: ' + $lookupError }
+                    Add-YwkResult -Name 'an irodori-cpu child was running' -Ok $false -Detail $why
                 }
             }
             Write-YwkLog -Message ('killing pid ' + $proc.Id)

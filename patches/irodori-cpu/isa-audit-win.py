@@ -19,7 +19,9 @@ that of the CMake target and file it was built in, and everything else, the tool
    FMA, F16C, BMI, AVX-512 and the mask registers), and the opcode maps 0F38 and 0F3A and a few opcodes of 0F hold
    all of SSE3 to SSE4.2, AES, SHA, MOVBE, CRC32, POPCNT and LZCNT. TZCNT is let through: it is REP BSF, which an older
    CPU runs as BSF, and compilers use it only where the two agree.
-2. Code from an avx2 or avx-vnni object has no EVEX, and VNNI and BF16 instructions are only in the sets named for them.
+2. Code from a set's object has only the instructions MNEMONICS lists for the set's features, so none that needs a
+   feature dispatch.cpp does not ask for. An avx2 or avx-vnni object has no EVEX, and VNNI and BF16 instructions are only
+   in the sets named for them, whatever the lists say.
 3. A function kept from a set's object that some other object of the program also defines or calls is only allowed when
    that object's set includes the first one's instructions. This is the leak above, caught at its cause, also where the
    copy happens to hold no such instruction today.
@@ -55,6 +57,46 @@ SETS = {
     "avx512": frozenset({"avx2", "avx512"}),
     "avx512-vnni": frozenset({"avx2", "avx512", "avx512vnni"}),
     "avx512-bf16": frozenset({"avx2", "avx512", "avx512bf16"}),
+}
+
+# The vector instructions each feature has here, by encoding: all those of the reviewed v0.2.1 build. An instruction that
+# is not listed fails, because the encoding alone does not say what it needs: VPERMB is EVEX like VPERMD and wants
+# AVX512_VBMI, which dispatch.cpp never asks the CPU for. Before adding one, look up its CPUID flags in Intel's manual for
+# that encoding and operand size, and compare them with what dispatch.cpp checks: AVX2, FMA and F16C for "avx2", AVX_VNNI
+# for "avxvnni", AVX512F, BW and VL (not DQ, CD, VBMI, IFMA, VPOPCNTDQ or FP16) for "avx512", and the named one for the rest.
+MNEMONICS = {
+    ("avx2", "vex"): frozenset("""
+        vaddpd vaddps vaddsd vaddss vandps vblendvps vbroadcastss vcmpltps vcmpunordps vcvtdq2ps vcvtph2ps
+        vcvtps2dq vcvtps2pd vcvtps2ph vcvtsd2ss vcvtsi2sd vcvtsi2ss vcvtss2sd vdivps vdivsd vdivss vextractf128
+        vextracti128 vextractps vfmadd132ps vfmadd213pd vfmadd213ps vfmadd213sd vfmadd213ss vfmadd231ps
+        vfmadd231sd vfmadd231ss vfmaddsub231ps vfmsub231ps vfnmadd231ps vinsertf128 vinserti128 vinsertps
+        vmaskmovps vmaxps vmaxss vminps vmovapd vmovaps vmovd vmovdqa vmovdqu vmovq vmovsd vmovshdup vmovsldup
+        vmovss vmovupd vmovups vmulps vmulsd vmulss vorps vpabsb vpackssdw vpacksswb vpackusdw vpaddd vpaddq
+        vpand vpandn vpblendd vpblendvb vpblendw vpbroadcastb vpbroadcastd vpbroadcastq vpbroadcastw vpcmpeqd
+        vpcmpgtd vperm2f128 vperm2i128 vpermd vpermq vpinsrd vpinsrw vpmaddubsw vpmaddwd vpminud vpmovsxbd
+        vpmovzxwd vpor vpshufb vpshufd vpsignb vpslld vpsllvd vpsllw vpsrld vpsrlvd vpsubb vpsubd vpsubq
+        vpunpckhbw vpunpckhdq vpunpckhqdq vpunpckhwd vpunpcklbw vpunpckldq vpunpcklqdq vpunpcklwd vpxor vroundps
+        vshufpd vshufps vsqrtss vsubps vsubss vucomiss vunpckhpd vunpckhps vunpcklpd vunpcklps vxorpd vxorps
+        vzeroupper
+    """.split()),
+    ("avxvnni", "vex"): frozenset({"vpdpbusd"}),
+    ("avx512", "vex"): frozenset({"kmovd", "kmovq", "kmovw", "kxnorw"}),
+    ("avx512", "evex"): frozenset("""
+        vaddpd vaddps vaddss vblendmps vbroadcasti64x4 vbroadcastsd vbroadcastss vcmpltps vcmpunordps vcvtdq2ps
+        vcvtph2ps vcvtps2dq vcvtps2pd vcvtps2ph vcvtsi2ss vdivps vdivss vextractf32x4 vextractf64x4
+        vextracti32x4 vextracti64x4 vfmadd132ps vfmadd213pd vfmadd213ps vfmadd213ss vfmadd231ps vfmaddsub231ps
+        vfmsub231ps vfnmadd231ps vgatherqps vinsertf64x4 vinserti64x4 vmaxps vmaxss vminps vmovapd vmovaps vmovd
+        vmovdqa32 vmovdqa64 vmovdqu16 vmovdqu64 vmovdqu8 vmovq vmovshdup vmovsldup vmovss vmovupd vmovups vmulps
+        vmulss vpabsb vpackssdw vpacksswb vpackusdw vpaddd vpaddq vpandd vpandnd vpandq vpblendmb vpbroadcastd
+        vpbroadcastq vpcmpeqd vpcmpgtd vpcmpltd vpcmpltud vpcmpnltuq vpermd vpermt2q vpgatherqd vpmaddubsw
+        vpmaddwd vpmaxsq vpminsq vpmovb2m vpmovdb vpmovdw vpmovsxbd vpmovzxwd vpmuludq vpord vporq vpscatterdq
+        vpscatterqq vpshufd vpslld vpsllq vpsllvd vpsrld vpsrlq vpsrlvd vpsubb vpsubd vpsubq vpternlogd
+        vpternlogq vptestnmd vpunpckhbw vpunpckhdq vpunpckhqdq vpunpckhwd vpunpcklbw vpunpckldq vpunpcklqdq
+        vpunpcklwd vpxord vpxorq vrndscaleps vscalefps vscatterqps vshuff64x2 vshufi64x2 vshufpd vshufps vsubps
+        vucomiss vunpckhpd vunpckhps vunpcklpd vunpcklps
+    """.split()),
+    ("avx512vnni", "evex"): frozenset({"vpdpbusd"}),
+    ("avx512bf16", "evex"): frozenset({"vcvtne2ps2bf16", "vcvtneps2bf16", "vdpbf16ps"}),
 }
 
 # The entries dispatch.cpp hands out once the CPU has been asked.
@@ -104,7 +146,9 @@ def beyond_baseline(b):
     while i < len(b) and (b[i] in NOTHING_BUT_PREFIX or b[i] in (0x66, 0xF2, 0xF3, 0xF0)):
         legacy.add(b[i])
         i += 1
+    wide = False
     if i < len(b) and b[i] & 0xF0 == 0x40:  # REX
+        wide = bool(b[i] & 8)
         i += 1
     if i + 1 >= len(b) or b[i] != 0x0F:
         return None
@@ -123,6 +167,36 @@ def beyond_baseline(b):
         return "sse4a"
     if op == 0x0F:
         return "3dnow"
+    if op in (0xAE, 0xC7) and i + 2 < len(b):
+        register, reg = b[i + 2] >= 0xC0, b[i + 2] >> 3 & 7
+        if op == 0xC7:  # CMPXCHG8B alone is baseline
+            if reg == 1 and not register:
+                return "cmpxchg16b" if wide else None
+            return "rdrand, rdseed, rdpid or xsavec"
+        if legacy & {0x66, 0xF2, 0xF3}:
+            return "fsgsbase, clflushopt, clwb or waitpkg"
+        if reg == 4 or reg in (5, 6) and not register:  # not FXSAVE, LDMXCSR, STMXCSR, CLFLUSH and the fences
+            return "xsave"
+    return None
+
+
+def mnemonic_of(text):
+    """The mnemonic of a disassembled instruction, without the encoding llvm-objdump puts before some: {vex} vpdpbusd."""
+    return next((w for w in text.split() if not w.startswith("{")), "?")
+
+
+def fault_of(s, kind, mnemonic):
+    """What rule 1 or 2 has against an instruction, `kind` being beyond_baseline() of it, in the code of the set `s`."""
+    if not kind:
+        return None
+    if s == "base":
+        return f"rule 1: {kind} ({mnemonic})"
+    if s in ("avx2", "avx-vnni") and kind == "evex":
+        return f"rule 2: EVEX ({mnemonic})"
+    if VNNI.match(mnemonic) and s not in ("avx-vnni", "avx512-vnni") or BF16.match(mnemonic) and s != "avx512-bf16":
+        return f"rule 2: {mnemonic}"
+    if not any(mnemonic in MNEMONICS.get((feature, kind), ()) for feature in SETS[s]):
+        return f"rule 2: {mnemonic} as {kind} is not in MNEMONICS for this set; look up what it needs"
     return None
 
 
@@ -309,7 +383,7 @@ def main():
             continue
         total += 1
         rva, raw = int(m.group(1), 16) - exe.base, bytes.fromhex(m.group(2))
-        mnemonic = (m.group(3).split() or ["?"])[0]
+        mnemonic = mnemonic_of(m.group(3))
         i = bisect.bisect_right(starts, rva) - 1
         inside = i >= 0 and rva < code[i][0] + code[i][1]
         kind = beyond_baseline(raw)
@@ -326,17 +400,10 @@ def main():
         counts[s]["instructions"] += 1
         if kind:
             counts[s][kind] += 1
-        fault = None
-        if s == "base" and kind:
-            if function in REVIEWED_CODE:
-                reviewed[function] += 1
-            else:
-                fault = f"rule 1: {kind} ({mnemonic})"
-        elif s in ("avx2", "avx-vnni") and kind == "evex":
-            fault = f"rule 2: EVEX ({mnemonic})"
-        elif VNNI.match(mnemonic) and s not in ("avx-vnni", "avx512-vnni") or BF16.match(mnemonic) and s != "avx512-bf16":
-            fault = f"rule 2: {mnemonic}"
-        if fault:
+        fault = fault_of(s, kind, mnemonic)
+        if fault and s == "base" and function in REVIEWED_CODE:
+            reviewed[function] += 1
+        elif fault:
             beyond.setdefault((s, obj, function, fault.split(" (")[0]), fault)
     wrong += [f"{fault} in {function}, kept from {obj} ({s})" for (s, obj, function, _), fault in beyond.items()]
     if total < 10000 or strays:

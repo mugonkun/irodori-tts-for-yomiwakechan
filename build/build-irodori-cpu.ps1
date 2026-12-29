@@ -8,19 +8,23 @@
     the exe that ships is made:
 
       1. check the source tarball against a pinned sha256 and the compiler against a pinned
-         version string (llvm-mingw 20261215, clang 23.1.8)
+         version string (llvm-mingw 20261215, clang 23.1.8), and the toolchain's libraries that
+         are linked into the exe against pinned sha256 values
       2. unpack into <OutDir>\src and apply patches/irodori-cpu/*.patch in the order of their names
       3. configure and build with the cmake and ninja that come with Visual Studio
       4. strip a copy, and audit it: isa-audit-win.py proves that no AVX2 / AVX-512 instruction
          sits in code that a CPU without them would run, and that the exe imports only
          KERNEL32 and the Universal C Runtime
       5. run it: smoke-win.py (every kernel set, voices, paths outside the code page)
-      6. only then write <OutDir>\irodori-cpu.exe, .sha256, the unstripped copy and build-info.json
+      6. compare the exe with the reviewed one, $ExpectedExeSha256
+      7. only then write <OutDir>\irodori-cpu.exe, .sha256, the unstripped copy and build-info.json
 
     Nothing is downloaded, and nothing outside <OutDir> is written. PATH is set for the child
     processes alone. Any failed check ends with exit code 1 and leaves an earlier exe in place.
 
-    The same inputs give the same exe to the byte, whatever folder it is built in.
+    The same inputs give the same exe to the byte, whatever folder it is built in. So after a
+    change of a patch or of a tool the run stops at step 6 with every other check passed and prints
+    the new sha256: review the change, write the value into $ExpectedExeSha256, and run it again.
 
 .PARAMETER Model
     The PDD 4-step .gguf the smoke checks speak with. Without a model only the checks that need
@@ -55,8 +59,26 @@ $SourceCommit    = '471bd7b'
 $SourceSha256    = 'af93b50808159df5f622de7189cb32becffecfa1572d3ffc2e734bbbfe019371'
 $ToolchainName   = 'llvm-mingw-20261215-ucrt-x86_64'
 $ClangVersion    = 'clang version 23.1.8 (https://github.com/llvm/llvm-project.git 8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3)'
+# What of the toolchain ends up inside the exe: the version string above says nothing about these.
+# From the package llvm-mingw-20261215-ucrt-x86_64.zip.
+$ToolchainSha256 = [ordered]@{
+    'x86_64-w64-mingw32/lib/crt2.o' = 'be3356a725caab7a8035a58c1a2fae7812661be9c836d4d31fb45d0e5a060b8d'
+    'x86_64-w64-mingw32/lib/crtbegin.o' = 'bf507c3b4d50ad794b11dac71f81eb0acab8ff0b460059e00c748f325484474f'
+    'x86_64-w64-mingw32/lib/crtend.o' = '917a3d48539586a6f1e53660789c1a6be30450d9964e8311ad7125c8b4627513'
+    'x86_64-w64-mingw32/lib/libc++.a' = 'b680c0eb8d2586d69e3483ee902eeaccff5f090ca829bb70130323cee762186d'
+    'x86_64-w64-mingw32/lib/libunwind.a' = 'deac298170a7fd32b0421244143f76f87fc2520c0574510a78c863695ca181d8'
+    'x86_64-w64-mingw32/lib/libmingw32.a' = 'bb81cb1f37adecf89bd27932ba5f032c9a4cb2eb6e81c2aaee7131ed7c53edce'
+    'x86_64-w64-mingw32/lib/libmingwex.a' = '4d94cfb6b6ce4796abf7be6a3a215a7544a0a13f9221025afb2bfa157d8e7c70'
+    'x86_64-w64-mingw32/lib/libmsvcrt.a' = '55e5a0ed31e0664e8e9076466b98255b531d4adcb117ff84bbaae6dfcc6d2e0e'
+    'x86_64-w64-mingw32/lib/libmoldname.a' = '35f15248b40f8be91f262c62055c3d502e636671367d57b0916741c48324d20d'
+    'x86_64-w64-mingw32/lib/libpthread.a' = '1082862c26a069ecfe48d66c9ca5b73dba036e25d7f9ad8d13e37f09faf04e9a'
+    'x86_64-w64-mingw32/lib/libkernel32.a' = '8456dab9d9262b5d50359da732fd7b82c80bf213bada3bc0c6e9d30b04a93d43'
+    'lib/clang/23/lib/windows/libclang_rt.builtins-x86_64.a' = '6e704ccb52db1994fe4d8df72cfb7c6664556002156b6f16c459a9b4a92f2061'
+}
 # What --version prints after the upstream version. Raise it with every change of the patches.
 $BuildTag        = 'ywk.1'
+# The stripped exe that was reviewed and audited. Changes with the patches, $BuildTag and the tools.
+$ExpectedExeSha256 = 'edbd9728ee7ace923483e342759c32406f01b7d7ff5572cd7720c636b94b8db2'
 
 $RepoRoot = Get-YwkRepoRoot
 $PatchDir = Join-Path $RepoRoot 'patches\irodori-cpu'
@@ -144,6 +166,13 @@ try {
     $said = (Invoke-YwkNative -FilePath $clang -Arguments @('--version')).StdOut
     if (($said -split "`r?`n")[0].Trim() -ne $ClangVersion) { throw ('the compiler is not the pinned one: ' + ($said -split "`r?`n")[0]) }
     Write-YwkLog -Message ('compiler: ' + $ClangVersion)
+    foreach ($k in $ToolchainSha256.Keys) {
+        $f = Join-Path $ToolchainDir ($k -replace '/', '\')
+        if (-not (Test-Path -LiteralPath $f)) { throw ('the toolchain is not ' + $ToolchainName + ': it has no ' + $k) }
+        $sha = Get-YwkSha256 -Path $f
+        if ($sha -ne $ToolchainSha256[$k]) { throw ('the toolchain is not ' + $ToolchainName + ': ' + $k + ' has sha256 ' + $sha + ', expected ' + $ToolchainSha256[$k]) }
+    }
+    Write-YwkLog -Message ('toolchain: ' + $ToolchainName + ' (' + $ToolchainSha256.Count + ' linked files, sha256 ok)')
 
     if ([string]::IsNullOrEmpty($CMakeDir)) { $CMakeDir = Find-CMakeDir }
     $cmake = Join-Path $CMakeDir 'CMake\bin\cmake.exe'
@@ -152,7 +181,8 @@ try {
         if (-not (Test-Path -LiteralPath $f)) { throw ('not found: ' + $f) }
     }
     $cmakeSaid = ((Invoke-YwkNative -FilePath $cmake -Arguments @('--version')).StdOut -split "`r?`n")[0].Trim()
-    Write-YwkLog -Message ($cmakeSaid + ' of ' + $CMakeDir)
+    $ninjaSaid = 'ninja ' + (Invoke-YwkNative -FilePath $ninja -Arguments @('--version')).StdOut.Trim()
+    Write-YwkLog -Message ($cmakeSaid + ' and ' + $ninjaSaid + ' of ' + $CMakeDir)
 
     # The model checks are part of the gate, so leaving them out has to be said.
     if (-not $SkipModelChecks) {
@@ -271,12 +301,20 @@ try {
     }
     $null = Invoke-Step -Name 'the smoke checks' -FilePath $Python -Arguments $smoke -Environment $pyEnv
 
-    # ----------------------------------------------------------------------- 6. the outputs
+    # ----------------------------------------------------------------------- 6. the reviewed exe
+
+    $exeSha = Get-YwkSha256 -Path $stripped
+    if ($exeSha -ne $ExpectedExeSha256) {
+        throw ('every check passed, but this is not the reviewed exe: ' + $stripped + ' has sha256 ' + $exeSha + ', expected ' + $ExpectedExeSha256 +
+               '. If a patch, $BuildTag or a tool (' + $cmakeSaid + ', ' + $ninjaSaid + ') was changed on purpose, review it and edit $ExpectedExeSha256.')
+    }
+
+    # ----------------------------------------------------------------------- 7. the outputs
 
     $exe = Join-Path $OutDir 'irodori-cpu.exe'
     Copy-Item -LiteralPath $stripped -Destination $exe -Force
     Copy-Item -LiteralPath $built -Destination (Join-Path $OutDir 'irodori-cpu.unstripped.exe') -Force
-    $exeSha = Get-YwkSha256 -Path $exe
+    if ((Get-YwkSha256 -Path $exe) -ne $exeSha) { throw ('the copy differs from what was checked: ' + $exe) }
     $null = Write-YwkTextFile -Path ($exe + '.sha256') -Text ($exeSha + ' *irodori-cpu.exe' + "`n")
     $auditSaid = Read-YwkJsonFile -Path $auditFile
     $skipped = New-Object System.Collections.Generic.List[string]
@@ -291,7 +329,7 @@ try {
         sha256        = $exeSha
         source        = [ordered]@{ repository = 'https://github.com/nyosegawa/irodori-cpu'; version = $SourceVersion; commit = $SourceCommit; tarball_sha256 = $SourceSha256 }
         patches       = $patchInfo.ToArray()
-        toolchain     = [ordered]@{ name = $ToolchainName; compiler = $ClangVersion; cmake = $cmakeSaid }
+        toolchain     = [ordered]@{ name = $ToolchainName; compiler = $ClangVersion; cmake = $cmakeSaid; ninja = $ninjaSaid; linked_sha256 = $ToolchainSha256 }
         flags         = [ordered]@{ build_type = 'Release'; optimisation = '-O3 -DNDEBUG'; baseline = '-march=x86-64'; link = '-static'; kernel_sets = @('avx512', 'avx512-vnni', 'avx512-skx', 'avx-vnni', 'avx2', 'plain') }
         imports       = @($auditSaid.imports)
         isa_audit     = [ordered]@{ violations = @($auditSaid.violations).Count; sets = $auditSaid.sets }
