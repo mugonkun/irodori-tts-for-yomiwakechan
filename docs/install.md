@@ -31,16 +31,17 @@
 
 - **実行系（torch と依存 wheel）もモデルも初回取得**する。**第三者バイナリ（wheel・exe・dll・
   モデル）を配布物に入れない**（`decisions.md` 8）。Release 資産＝ランチャ＋取得台帳＋自作分で **約 81 MiB**。
-  ※ 唯一の例外は **.NET ランタイム**（MIT・ランチャ exe に焼き込み＝`decisions.md` 51）。
+  ※ 例外は 2 つ＝**.NET ランタイム**（MIT・ランチャ exe に焼き込み＝`decisions.md` 51）と、「CPU（高速）」が使う
+  **irodori-cpu.exe**（Apache-2.0・公開ソースに手を入れて自分たちでビルドした物・約 2 MB・`{app}\cpu-fast\`＝同 173-2・**v2.2.0 から**）。
 - **オフライン導入は用意しない**（同）。
 - **per-user 導入**＝**導入で管理者権限（UAC）を求めない**。実測＝インストーラのログにそのまま
   `User privileges: None` ／ `Administrative install mode: No` ／ `Install mode root key: HKEY_CURRENT_USER`。
   ※ **アンインストールでは UAC が出ることがある**（Inno の仕様＝管理者権限が使える口座では
   アンインストーラが常に「管理者を要する」と印される）。導入で出ないことと混同しない。
 - **リリースは版ごとに 2 本**（`decisions.md` 5・**表示名と導入先は `decisions.md` 109**）。
-  - `irodori-tts-ywk-setup-v<版>-cuda.exe`＝**CUDA 版**（cu130／cu126／CPU を選べる）
+  - `irodori-tts-ywk-setup-v<版>-cuda.exe`＝**CUDA 版**（cu130／cu126／CPU（高速）／CPU を選べる）
     ＝アプリ名は「**irodori-TTS for 読み分けちゃん（CUDA 版）**」
-  - `irodori-tts-ywk-setup-v<版>-radeon.exe`＝**ROCm 版**（rocm-gfx1151／CPU）
+  - `irodori-tts-ywk-setup-v<版>-radeon.exe`＝**ROCm 版**（rocm-gfx1151／CPU（高速）／CPU）
     ＝アプリ名は「**irodori-TTS for 読み分けちゃん（ROCm 版）**」
     ※ 檔名の `radeon` は**内部の識別子**なので変えていない（`decisions.md` 5 以来の名）。
   - 2 本は**導入先も別**（`…\Programs\irodori-tts-ywk-cuda` と `…\Programs\irodori-tts-ywk-radeon`）で、
@@ -83,7 +84,7 @@
 | 1 | インストーラを実行する（中は 3 クリック＝次へ／インストール／完了） | `%LOCALAPPDATA%\Programs\irodori-tts-ywk-cuda\`（ROCm 版は `…-radeon\`）に本体（ランチャ exe・`server/`・`ledger/`・`licenses/`・`voices/`・`docs/`）が入る。**約 106 MiB**。 | 数秒 |
 | 2 | ランチャを起動する | **完了頁の「実行する」チェック（既定 ON）が起こすので、追加の操作は要らない。** | — |
 | 3 | 通知に同意する | 初回セットアップの 1 段目に**ライセンス通知**（初回取得で入る第三者物の一覧＝`licenses/first-run-notices.md`。**手順 1 で一緒に入る**＝`decisions.md` 46）が出る。 | — |
-| 4 | 実行系の種類を選んで「取得を始める」を押す | 検出した GPU を UUID つきで一覧表示。CUDA 版はドライバを見て**勧める種類が先に選ばれる**（580 以上＝cu130・528.33 以上＝cu126・それ未満＝CPU）。選び直す口は開いているが、**そのドライバでは動かない種類を選んでいる間は「この構成で取得を始める」が押せない**（理由が 1 行出る＝`decisions.md` 126。CPU はいつでも選べる）。**前の版で選んだ種類がこの機体のドライバに合わない場合は、次の起動でランチャがサーバを起こさずにこの画面を自動で開く**（理由 1 行つき・勧める種類が選ばれた状態＝`decisions.md` 126 ⑽。§4 の表も見る）。実行系とモデル＝**cu130 で 5.26 GiB**を取得して `%LOCALAPPDATA%\irodori-tts-ywk\` に展開する。`vc_redist.x64.exe`（≈24.4 MiB）もここで通す（**UAC が 1 回出る**）。 | 100 Mbps 級で **≤ 10 分** |
+| 4 | 実行系の種類を選んで「取得を始める」を押す | 検出した GPU を UUID つきで一覧表示。CUDA 版はドライバを見て**勧める種類が先に選ばれる**（580 以上＝cu130・528.33 以上＝cu126・それ未満＝CPU。v2.2.0 から、CPU が AVX2 を持てばそれ未満は「CPU（高速）」）。選び直す口は開いているが、**そのドライバでは動かない種類を選んでいる間は「この構成で取得を始める」が押せない**（理由が 1 行出る＝`decisions.md` 126。CPU はいつでも選べる）。**前の版で選んだ種類がこの機体のドライバに合わない場合は、次の起動でランチャがサーバを起こさずにこの画面を自動で開く**（理由 1 行つき・勧める種類が選ばれた状態＝`decisions.md` 126 ⑽。§4 の表も見る）。実行系とモデル＝**cu130 で 5.26 GiB**を取得して `%LOCALAPPDATA%\irodori-tts-ywk\` に展開する。`vc_redist.x64.exe`（≈24.4 MiB）もここで通す（**UAC が 1 回出る**）。 | 100 Mbps 級で **≤ 10 分** |
 | 5 | 「起動」を押す | `127.0.0.1:18088` で待ち受ける（**アプリの窓を閉じるまで**＝閉じるとサーバも一緒に落ち、GPU のメモリが返る＝`decisions.md` 124）。**ポートは数秒で開き（`/health` 200）、モデルはその裏で載る**（裁定 105）＝状態帯は「起動中」→**「読込中」**→「待機」と進む。合成が撃てるのは「待機」（`runtime.loaded=true`）から。 | `/health` 200 まで **≤ 10 s**（実測 8.9 s＝`decisions.md` 106）・「待機」まで **≤ 120 s**（3090・SSD なら ≤ 60 s） |
 | 6 | 読み分けちゃん2 側で配布版エンジンを有効にする | 本体が `/health` で見つける。 | — |
 
@@ -101,11 +102,12 @@
 | cu130（CUDA 版の既定） | **5.26 GiB** | **11.56 GiB** |
 | cu126 | 5.93 GiB | 14.45 GiB |
 | rocm-gfx1151（ROCm 版） | 4.79 GiB | 9.55 GiB |
+| cpu-fast（CPU（高速）・v2.2.0 から） | **1.67 GiB**（1,788,256,872 B＝うち声のデータ 1,759,757,216 B） | 1.74 GiB（ランチャの見積り） |
 | cpu | 3.62 GiB | 4.53 GiB |
 
 （`ledger/README.md` §7。「要る空き」は展開が済むまで原檔と展開後が同時に在るため。
 インストーラは導入先を選ぶ頁で `%LOCALAPPDATA%` のドライブの空きを見て、11.56 GiB を割っていたら**告知する**
-＝**止めはしない**。CPU 変種なら 4.53 GiB で足りる。）
+＝**止めはしない**。CPU 変種なら 4.53 GiB・cpu-fast なら 1.74 GiB で足りる。）
 
 ---
 
@@ -116,12 +118,14 @@
 | 場所 | 中身 | 誰の物 | 消してよいか |
 |---|---|---|---|
 | `%LOCALAPPDATA%\Programs\irodori-tts-ywk-cuda\`（**アプリ樹**・ROCm 版は `…-radeon\`） | ランチャ exe（69,588,729 B）・`server\`（wrapper＋**パッチ適用済みの上流の写し**＝MIT・数 MB のテキスト）・`ledger\`・`licenses\`・`voices\presets\`（プリセット話者 12 檔・29,526,288 B＝**裁定 118** 時点の実測）・`docs\`・`unins000.exe` | **インストーラの専管**（利用者の檔は 1 つも置かれない） | アンインストーラが消す |
-| `%LOCALAPPDATA%\irodori-tts-ywk\runtime\<variant>\` | 埋め込み Python ＋ site-packages（cu130／cu126／cpu／rocm-gfx1151 のいずれか） | ランチャの専管 | 消せる（次回起動で取り直し） |
+| `%LOCALAPPDATA%\irodori-tts-ywk\runtime\<variant>\` | 埋め込み Python ＋ site-packages（cu130／cu126／cpu／cpu-fast／rocm-gfx1151 のいずれか。cpu-fast は torch が無く 79,550,195 B） | ランチャの専管 | 消せる（次回起動で取り直し） |
 | `%LOCALAPPDATA%\irodori-tts-ywk\models\` | モデル（`HF_HOME`）＝checkpoint 2.86 GiB・コーデック 410 MB・tokenizer 6 MiB（v2.1.2 から透かしのモデル 65 MiB は取らない＝裁定 169。前の版で入った `models--sony--silentcipher` は残るが、使わない） | 同 | 消せる（同上・**3.26 GiB の取り直し**） |
+| `…\models\v5\` | 「CPU（高速）」の声のデータ 1 檔（`Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf`・1.76 GB・v2.2.0 から）。CPU（高速）を選んだ機体だけに在る。逆に、CPU（高速）だけの機体には上の v4.1 のモデルが無い | 同 | 消せる（同上・1.76 GB の取り直し） |
+| `…\voices\v5\` | 「CPU（高速）」が参照 wav から作る声ファイル（`.voice.gguf`） | 同 | 消せる（次に使うときに作り直す） |
 | `%LOCALAPPDATA%\irodori-tts-ywk\cache\` | 取得中の `.part` と検証済みの原檔（cu130 で ≈1.93 GiB） | 同 | 消せる（**消すと修復が遅くなる**＝§5-2） |
 | `%LOCALAPPDATA%\irodori-tts-ywk\voices\` | 利用者の話者（参照 wav・`refs\`）・`latents\`・`voices.json`・`voices.ywk.json` | 同 | **利用者の資産＝既定では消さない** |
 | `%LOCALAPPDATA%\irodori-tts-ywk\logs\`・`miopen\` | ログ・MIOpen db（ROCm 版のみ） | 同 | 消せる |
-| `%LOCALAPPDATA%\irodori-tts-ywk\settings.json` | 設定（GPU の UUID・変種＝`cu130`／`cu126`／`cpu`／`rocm-gfx1151`・精度など） | 同 | 消せる（初期設定に戻る） |
+| `%LOCALAPPDATA%\irodori-tts-ywk\settings.json` | 設定（GPU の UUID・変種＝`cu130`／`cu126`／`cpu`／`cpu-fast`／`rocm-gfx1151`・精度など） | 同 | 消せる（初期設定に戻る） |
 
 ※ 表のアプリ樹の路は**新しく入れた機体の既定**である。**`decisions.md` 109 より前に入れた CUDA 版**は
 `…\Programs\irodori-tts-ywk\`（版なし）のままで、上書き更新でも動かない（§5-1）。
@@ -168,6 +172,8 @@
   `IRODORI_VOICES_DIR=<絶対パス>`・`IRODORI_MODEL_DEVICE`／`IRODORI_CODEC_DEVICE`・
   `PYTHONUTF8=1`・`PYTHONDONTWRITEBYTECODE=1`・`PYTHONUNBUFFERED=1`・`HF_HOME=<models>`・
   `HF_HUB_OFFLINE=1`（初回取得後）。
+- **`cpu-fast`（CPU（高速））のときだけ**、`YWK_CPU_FAST_EXE`・`YWK_CPU_FAST_MODEL`・`YWK_CPU_FAST_THREADS`・`YWK_CPU_FAST_DECODER`
+  を渡し、python（torch 無し）が `irodori-cpu.exe` を子として起こす（`docs/design/cpu-fast.md` §2・§3）。
 - 状態判定は stderr の **3 行**＝`ywk_server <版> upstream=…`／`Uvicorn running on`／
   `runtime loaded in`。**422 の本文 echo はログに流さない**（1 発 5 KB＋絶対パス）。
 - **インストーラは `YWK_LAUNCHER_APP_DIR`／`YWK_LAUNCHER_RUNTIME_DIR`／`YWK_LAUNCHER_DATA_DIR` を 1 本も立てない。**
@@ -175,7 +181,7 @@
 
 ### 3-1 導入で必ず要る 4 条件（実射で確定している）
 
-1. **`msvcp140.dll`**（vc_redist ≈25 MiB）＝埋め込み Python に無く、torch が要求する
+1. **`msvcp140.dll`**（vc_redist ≈25 MiB・**cpu-fast だけは要らない**）＝埋め込み Python に無く、torch が要求する
    （`torch/lib/c10.dll` の PE インポートテーブル直読＝`research/lab/notes/22` 表 3b）。
    埋め込み Python が同梱するのは `vcruntime140.dll`（120,400 B）と `vcruntime140_1.dll`（49,776 B）だけ。
 2. **`IRODORI_VOICES_DIR` を絶対パスで渡す**＝上流の既定は CWD 相対の `Path("voices")` で、
@@ -203,9 +209,10 @@
 | 状態帯が「**読込中**」から進まない／「**モデルの読込に失敗＝…**」と出る | ポート先行（裁定 105）なのでプロセスは死なず、モデルの読込だけが失敗している | 帯に出ている**理由 1 行**がそのまま原因である（checkpoint 不在・GPU が掴めない等）。**起動の途中で失敗したときはランチャが子を落とす**ので、帯の理由だけが残る＝そのままモデルを取り直すか変種を選び直して「サーバ起動」を押し直す。**待機に上がった後で失敗が出たとき**はサーバが生きたままなので、**先に「サーバ停止」で止めてから**やり直す（どちらでも「サーバ停止」は押せる）。※ `/health` は 200 のままなので、**「200 が返る＝使える」ではない**＝合否は `/ywk/status` の `runtime.loaded`／`runtime.error` で見る。**モデルが見つからない類の理由のときは、帯に「取得が未了です。」と「取得へ進む」が出る**（押すと初回取得のウィザードが開く＝`decisions.md` 121） |
 | GPU を選んだのに合成が異常に遅い | GPU が掴めず CPU に落ちている | 配布版はこれを**塞ぐ**設計（`cuda` 指定で `torch.cuda.is_available()` が偽なら起動前に exit 2）。それでも遅いときは `/ywk/status` の `device.actual` を見る |
 | 「CUDA device requested but torch.cuda.is_available() is False.」 | ドライバ不足か CUDA 版の不一致 | ドライバを更新するか、**cu126 版を選び直す**（cu130 は ≥ 580／cu126 は ≥ 528.33。**cu126 は 537.58 で実測済み**＝`decisions.md` 80） |
-| 起動して `/health` が 200 になるのに、最初の合成でランチャが「サーバが落ちました（exit −1073741819）」と出す | cu130 の実行系が GPU を見られない機体で走った | **cu126 か CPU の変種に切り替える**（`decisions.md` 83。cu130 の CPU 転落は配布版が禁じている） |
+| 起動して `/health` が 200 になるのに、最初の合成でランチャが「サーバが落ちました（exit −1073741819）」と出す | cu130 の実行系が GPU を見られない機体で走った | **cu126 か CPU（高速）／CPU に切り替える**（`decisions.md` 83。cu130 の CPU 転落は配布版が禁じている） |
 | 起動すると「このドライバ（537.58）では CUDA 13.0 は動きません（下限 580.00）。CUDA 12.6 に切り替えて取得します。」と出て、**初回取得のウィザードが勝手に開く** | 前の版（v1.0.2 以前）で選んだ実行系の種類が、この機体のドライバの下限に届いていない。設定に残った値は選び直すまで直らない | **そのまま進めてよい**（v1.1.0 以降＝`decisions.md` 126 ⑽）。勧める種類（この例では CUDA 12.6）が最初から選ばれた状態でウィザードが開くので、通知に同意して「この構成で取得を始める」を押すと、その実行系だけを取り寄せて（**モデルは既に在れば飛ばす**）「起動の確認」まで進む。**別の種類を選び直してもよい**（自動では切り替えない）。閉じてしまっても、状態帯の「**取得へ進む**」でいつでも開き直せる。ドライバを新しくする道もある（cu130 は ≥ 580.00） |
 | 合成は通るが 1 発目だけ極端に遅い | 初見形状のカーネル生成（**Radeon のみ**） | `docs/radeon.md` を見る。CUDA 機では該当する罰は観測されていない |
+| 動かし方の一覧に「CPU（高速）」が出ない（v2.2.0 以降） | `ledger\runtime-cpu-fast.json`・`ledger\models-v5.json`・`cpu-fast\irodori-cpu.exe` の 3 つのどれかが無い（ウイルス対策のソフトが exe を隔離したときなど） | 上から入れ直す |
 | 話者一覧に「デフォルト」しか出ない | `voices\` が空 | ランチャで参照 wav を追加する（wav 選択＋名付けの 2 操作） |
 | 更新したのに、新しい版で**増えた同梱の話者**が一覧に出ない | **v1.0.2 より前**の版は、1 度でも話者台帳を作った利用者に後から足したプリセットを配らなかった（`decisions.md` 121） | **v1.0.2 以降は起動のたびに増えた分だけ自動で入る**（消した話者は戻らない。ただし**前の版から上げた最初の 1 回だけ**は、以前に消した同梱の話者が 1 度だけ戻ることがある＝前の版の台帳は「消した」と「まだ差し出していない」を書き分けていないため。2 回目以降の起動では戻らない）。それより前の版では話者画面の「**同梱のプリセットを入れ直す**」を押す |
 | 本体が配布版のランチャを**自動で見つけない** | 導入先が本体の候補と合っていない（**`decisions.md` 109 より前に入れた CUDA 版**は `…\Programs\irodori-tts-ywk\` のままである＝Inno の `UsePreviousAppDir` で上書き更新しても場所は動かない） | 本体が見るのは `…-radeon\` と `…-cuda\` の 2 つだけ。**いったんアンインストールしてから新しい setup を入れ直す**（データ樹は共有なので話者・設定・モデルは残る＝§5-1）か、本体の元栓のパス欄に exe を**手で指す** |

@@ -24,12 +24,14 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 - NVIDIA の GeForce RTX でも、AMD の Radeon でも、同じ 1 つのアプリで動きます（v2.1.0 から）。2 つ入っている
   パソコンでは、使う方を画面で選べます。Radeon で動作を確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S だけで、
   RX 9000／7000／6000 シリーズと RX 5700 は試作（実機で未確認）です＝[`docs/radeon-generations.md`](docs/radeon-generations.md)。
+- **グラフィックスが無いパソコンや、グラフィックスでうまく動かないパソコンでは、「CPU（高速）」で読み上げられます**
+  （v2.2.0 から・AVX2 に対応した CPU が要ります）。声のデータが別の物なので、声の感じや絵文字の効き方は、グラフィックスで動かすときと同じではありません。
 - **はじめて開いたときに、動かすための一式（約 5 GB）をダウンロードします**（10 分ほど）。
   ほかの方が作ったプログラムや音声モデルを勝手に配って回らない方針なので、そのぶんをあなたのパソコンへ入れます。
-  一度すませば、次からはすぐ使えます。
-- **必要なもの**＝Windows 11 / 10（64 ビット）・NVIDIA か AMD のグラフィックス・空き 12 GB ほど・
+  一度すませば、次からはすぐ使えます。「CPU（高速）」で使うときは約 1.8 GB です。
+- **必要なもの**＝Windows 11 / 10（64 ビット）・NVIDIA か AMD のグラフィックス（無ければ、AVX2 に対応した CPU）・空き 12 GB ほど（「CPU（高速）」だけなら 2 GB ほど）・
   はじめの準備のときだけネット接続。入れ終わったあとにこのアプリが使うのは約 8 GB です。
-- この版の案内＝[`docs/release-notes/v2.1.4.md`](docs/release-notes/v2.1.4.md)。
+- この版の案内＝[`docs/release-notes/v2.2.0.md`](docs/release-notes/v2.2.0.md)。
 
 ---
 
@@ -52,7 +54,7 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 
 **注意**
 
-- グラフィックスが無いパソコンでも動きますが、**とても遅い**ので配信には使えません。
+- 動かし方の「CPU」（前からある方）は**とても遅い**ので、配信には使えません。グラフィックスが無いパソコンでは「CPU（高速）」を使ってください。
 - **実在する人の声を、本人の許しなくまねる目的では使えません**（もとになった音声合成の利用条件＝下の §4）。
 - 消すときは、そのアプリが自分の場所に置いていた物（ダウンロードした一式・取り込んだ声・設定・記録）が
   すべて一緒に消えます。**声を追加するときに選んだ、あなたの音声ファイルには触れません。**
@@ -94,7 +96,8 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
    - モデル＝Hugging Face（revision 固定）。
    - `vc_redist.x64.exe`（Microsoft 公式・≈25 MB）＝torch が `msvcp140.dll` を要求するため必須。
 4. **動かし方はアプリが決める**（`decisions.md` 130 Q1＝はじめの準備の道の上に選ぶ段は無い）＝
-   ドライバ 580 以上なら cu130・528.33 以上 580 未満なら cu126・Radeon 版は rocm-gfx1151。
+   ドライバ 580 以上なら cu130・528.33 以上 580 未満なら cu126・Radeon 版は rocm-gfx1151。GPU が無ければ、CPU が AVX2 を
+   持つとき cpu-fast（「CPU（高速）」・`docs/design/cpu-fast.md`・`decisions.md` 173-2）、持たないとき cpu。
    決めた結果は 1 行で告げ、変える口は 設定 › 詳細 › 動かし方 にだけ残す（`decisions.md` 126）。
 5. **起動の釦は無い**（`decisions.md` 130 Q2）＝アプリを開くと帯が「準備しています…」→「発話待機中」と
    進み、`127.0.0.1:18088` で待ち受ける。読み上げの準備完了まで最長 120 秒。
@@ -102,7 +105,8 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 6. 本体（読み分けちゃん2）側は、配布版のエンジンを有効にするだけ。
 
 **オフライン導入は用意しません**（`decisions.md` 8）。第三者バイナリ（wheel・exe・dll・モデル）を
-配布物に入れない方針のためです。
+配布物に入れない方針のためです。例外は 2 つ＝.NET ランタイム（同 51）と、公開ソースに手を入れて自分たちでビルドした
+`irodori-cpu.exe`（Apache-2.0・「CPU（高速）」が使う・同 173-2）。
 
 利用者向けの手引き＝`docs/guide.md`（**配布物に入る**＝`{app}\docs\guide.md`。〔このアプリについて〕の
 〔使い方を見る〕が開くのもこれ）。作る側の確定手順＝`docs/install.md`（**配布物には入らない**＝v2.0 段 F-2）。
@@ -121,7 +125,7 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 | `docs/radeon.md` | Radeon（ROCm）版の注記（gfx1151 で確認済みの事実だけ・**作る側の帳面**＝v2.0 段 F-2 で配布物から外した）。 |
 | `docs/design/` | 便ごとの設計書。 |
 | `upstream/` | 上流 2 本の submodule（**無改変**・`Irodori-TTS` `8224daf`／`Irodori-TTS-Server` `841fb7c`）。 |
-| `patches/` | ビルド時にだけ当てる差分（submodule には当てない）。 |
+| `patches/` | ビルド時にだけ当てる差分（submodule には当てない）。`patches/irodori-cpu/` は irodori-cpu の Windows 用の直しと検査。 |
 | `server/` | wrapper（`ywk_server.py`・`/params`・`/ywk/status`・白名簿・エラー整形）。 |
 | `ledger/` | 取得台帳（URL・sha256・size）。第三者バイナリの代わりに置く唯一の正本。 |
 | `build/` | ビルド台本（PowerShell）。 |
@@ -144,6 +148,11 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 - 重み `Aratako/Irodori-TTS-v4.1-Small`・コーデック `Aratako/Semantic-DACVAE-Japanese-32dim`＝
   モデルカードで **MIT を宣言**しているが、**HF のリポジトリに LICENSE 檔が無い**（実測・404）。
   そのため MIT 全文はこちらで用意し、**宣言の出典（カードの URL・行・確認日）を併記**している。
+- 「CPU（高速）」が使う物（v2.2.0 から）＝**irodori-cpu**（nyosegawa/irodori-cpu・**Apache-2.0**）を Windows 用に手直しして
+  ビルドし、配布物に同梱している（原文と変更の記録＝`licenses/irodori-cpu/`・組み込まれるコンパイラの部品の許諾文＝`licenses/llvm-mingw/`）。
+  声のデータ＝`sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF`（元＝`dena-ai/Irodori-TTS-v5-Small-PDD-4step`・
+  `Aratako/Irodori-TTS-v5-Small`）は、どのカードも **MIT を宣言**している。中に入っている復号器の LICENSE には Apache-2.0 の全文も
+  載っている（`licenses/irodori-tts-v5-small-pdd/`）。声のデータは同梱せず、はじめの準備で Hugging Face から取る。
 - `silentcipher`（sony/silentcipher・**MIT**）と `dacvae`（facebookresearch/dacvae・**Apache-2.0**）＝
   GitHub の原文を取得して置いている（取得 URL と日付は `licenses/README.md`）。
   **dacvae について**＝HF `facebook/dacvae-watermarked` のカード本文 46 行目には
@@ -182,6 +191,9 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 > 3.  **Voice Generation Disclaimer:** When generating speech purely from text or captions without using reference audio, it is possible that the generated voice may coincidentally resemble that of a real person. This is strictly a probabilistic artifact within the latent space. The model was not trained with the intent of reproducing specific individuals.
 > 4.  **Liability Disclaimer:** The developers assume no liability for any misuse of this model. Users are solely responsible for ensuring their use of the generated content complies with applicable laws and regulations in their jurisdiction.
 
+`Aratako/Irodori-TTS-v5-Small`（「CPU（高速）」の声のデータの元）のカードにも、同じ 4 項が同じ文で載っています
+（`licenses/irodori-tts-v5-small-pdd/LICENSE.md` §2）。
+
 **参照ボイスを使う利用者への注意**＝上記 1（No Impersonation）は、**参照ボイス欄に実在人物（声優・
 著名人・公人）の音声を、その人の明示的な同意なく入れる使い方**に効きます。ランチャの参照ボイス欄には
 この趣旨の但し書きを出します（便 D）。
@@ -194,6 +206,8 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 - [Aratako/Irodori-TTS-Server](https://github.com/Aratako/Irodori-TTS-Server)（MIT）
 - [Aratako/Irodori-TTS-v4.1-Small](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small)（重み・MIT 宣言）
 - [Aratako/Semantic-DACVAE-Japanese-32dim](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim)（コーデック・MIT 宣言）
+- [nyosegawa/irodori-cpu](https://github.com/nyosegawa/irodori-cpu)（「CPU（高速）」の計算・Apache-2.0・Windows 用に手直しした物を同梱）
+- [dena-ai/Irodori-TTS-v5-Small-PDD-4step](https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-4step)・[Aratako/Irodori-TTS-v5-Small](https://huggingface.co/Aratako/Irodori-TTS-v5-Small)・[sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF)（「CPU（高速）」の声のデータ・MIT 宣言）
 - [sony/silentcipher](https://github.com/sony/silentcipher)（MIT。v2.1.2 から使っていません。はじめの準備で入るプログラムの一覧には残っています）
 - [facebookresearch/dacvae](https://github.com/facebookresearch/dacvae)（コーデックの由来・Apache-2.0＝**当方の読み**・上の §4 と `licenses/README.md` §4）
 

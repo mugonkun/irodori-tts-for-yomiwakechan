@@ -122,7 +122,7 @@
 | **SHA256** | Release 本文とログの中だけ | 公式ページ・リリース文・アプリの画面には出さない（`decisions.md` 125） |
 
 > **これは「隠す」から「出す」への差し戻しである。**旧版の §1-2 は `bf16 / fp32 / 精度` と
-> `cu130 / cu126 / cpu / rocm-gfx1151` と `CUDA / ROCm` を**隠す側**に置いていた。
+> `cu130 / cu126 / cpu / rocm-gfx1151`（のちに `cpu-fast` も＝裁定 173-2）と `CUDA / ROCm` を**隠す側**に置いていた。
 > 所有者の指示により、**技術語そのものは隠さない**。隠すのは §1-2a の内輪の語と「サーバ配布」の枠組みだけである。
 > ただし `rocm-gfx1151` のような**内部の綴り**（型番つきの識別子）は技術語ではなく識別子なので、画面には出さない。
 
@@ -356,7 +356,7 @@
 |---|---|---|---|
 | 1 | 使っているグラフィックス | `StatusGpuText` | `NVIDIA GeForce RTX 3090`（**UUID の下 6 桁は消す**） |
 | 2 | いま動いている場所 | `StatusDeviceText` | `NVIDIA GeForce RTX 3090`（**`cuda:0` の綴りは出さない**） |
-| 3 | 動かし方 | `StatusVariantText` | `CUDA 13.0`（`cu130`）／`CUDA 12.6`（`cu126`）／`ROCm`／`CPU` |
+| 3 | 動かし方 | `StatusVariantText` | `CUDA 13.0`（`cu130`）／`CUDA 12.6`（`cu126`）／`ROCm`／`CPU（高速）`（`cpu-fast`＝裁定 173-2）／`CPU` |
 | 4 | 準備運転 | `StatusWarmupText` | 済み／走っています（**「暖機」の語は出さない**） |
 | 5 | 声の下ごしらえ | `StatusPrecomputeText` | `9 / 12` |
 | 6 | 声ごとの使用量 | `StatusLatentCacheText` | |
@@ -456,7 +456,7 @@
 | # | 札 | 値・釦 | `AutomationId` |
 |---|---|---|---|
 | 1 | **使うグラフィックス** | `NVIDIA GeForce RTX 3090` ／〔見つけ直す〕（**UUID の行は消す**） | `SettingsGpuCombo`・`SettingsRefreshGpuButton`・`SettingsGpuMessageText`・`SettingsDriverText` |
-| 2 | **動かし方** | `自動（おすすめ）＝CUDA 13.0`／`CUDA 13.0`／`CUDA 12.6`／`ROCm`／`CPU`　※ **変えると、動かすための一式を 5 GB 前後ダウンロードし直します（10 分ほど）。** | `SettingsVariantCombo`・`SettingsVariantNameText`・`SettingsVariantBlockText` |
+| 2 | **動かし方** | `自動（おすすめ）＝CUDA 13.0`／`CUDA 13.0`／`CUDA 12.6`／`ROCm`／`CPU（高速）`／`CPU`　※ **変えると、動かすための一式を 5 GB 前後ダウンロードし直します（10 分ほど）。**〔`CPU（高速）` を選んでいる間は「はじめて選んだときは、動かすための一式と声のデータを 2 GB 前後ダウンロードします。」＝裁定 173-2〕 | `SettingsVariantCombo`・`SettingsVariantNameText`・`SettingsVariantBlockText` |
 | 3 | **音質と速さ** | `bf16`（速い・既定）／`FP32`（重い）＝原語のまま（Radeon（ROCm）では出さない＝現状のまま） | `SettingsPrecisionCombo`・`SettingsPrecisionNoteText` |
 | 4 | **声の下ごしらえ** | 声を追加したときに、下ごしらえしておく（次から少し速くなります） | `SettingsPrecomputeCheck`・`SettingsPrecomputeNoteText` |
 | 5 | **読み上げの動作** | 〔いったん止める〕〔もう一度動かす〕〔はじめの準備をやり直す〕（**id は 1 字も替えない**＝`decisions.md` 130 Q2） | `MainStopButton`・`MainStartButton`・`MainFirstRunButton` |
@@ -568,7 +568,7 @@ GPU キャッシュの解放間隔（`SettingsEmptyCacheBox`・`SettingsEmptyCac
 > **これから約 5.3 GB をダウンロードします。10 分ほどかかります**（回線の速さによります）。
 > 途中でやめても、次に開いたときに続きから再開します。
 >
-> **薄字**　▸ 詳細（上級者向け・動かし方を自分で選ぶ＝CUDA 13.0／CUDA 12.6／ROCm／CPU）
+> **薄字**　▸ 詳細（上級者向け・動かし方を自分で選ぶ＝CUDA 13.0／CUDA 12.6／ROCm／CPU（高速）／CPU）
 >
 > **釦**　`[準備を始める]`（旧「この構成で取得を始める」）　`[戻る]`　`[やめる]`
 
@@ -578,8 +578,11 @@ GPU キャッシュの解放間隔（`SettingsEmptyCacheBox`・`SettingsEmptyCac
   `FirstRunVariantBlockText`・`FirstRunSizeText`（実数の内訳）を**すべて据え置きで**入れる
   （下限未満を選んでいる間は釦が押せない `decisions.md` 126 B の規則も、赤 1 行も、そのまま畳みの中で働く）。
 - 「約 5.3 GB」は `FirstRunSizeText` の値を**丸めた散文**にして本文に出す（§1-3）。実数は詳細の中に `GiB` のまま残す。
-- **CPU は、GPU がある機体では一切見せない**（憲章 §7）。GPU が無い／使えない機体でだけ、本文の 1 行が
+- **従来の CPU（とても遅い）は、GPU がある機体では一切見せない**（憲章 §7）。GPU が無い／使えない機体でだけ、本文の 1 行が
   「この機体には対応する GPU が見つかりませんでした。とても遅い方法（CPU）で試すこともできますが、配信には使えません。」になる。
+- **「CPU（高速）」（`cpu-fast`）は、GPU がある機体の一覧にも出してよい**（裁定 173-2）。GPU が無く、CPU が AVX2 を持つ機体では
+  こちらを勧め、本文は「このパソコンには対応する GPU が見つかりませんでした。CPU（高速）は GPU を使わずに動きます。」・
+  落とす量は「約 1.8 GB・数分」になる（`docs/design/cpu-fast.md` §7）。
 - 下限未満で断られた回（A4）は、本文の 1 行に**ドライバのいまの版と必要な版の数字**を入れ、
   **自動で選ばれた代替**（CUDA 12.6）を名乗る。**利用者は「準備を始める」を押すだけ**でよい。
 
@@ -842,7 +845,7 @@ footer    非公式の断り・音の印
 アプリが開くと、動かすための一式（約 5.3 GB）をダウンロードする画面が出ます。
 内容を読んでチェックを入れ、「準備を始める」を押し、ネットにつないだままお待ちください。
 お使いのグラフィックスに合った動かし方は**アプリが自動で選びます**（選び直したいときは
-設定の「詳細（上級者向け）」で CUDA 13.0 / CUDA 12.6 / ROCm / CPU を変えられます）。
+設定の「詳細（上級者向け）」で CUDA 13.0 / CUDA 12.6 / ROCm / CPU（高速） / CPU を変えられます）。
 途中でやめても、次に開いたときに続きから再開します。
 
 ## 3. しゃべらせてみる
@@ -989,10 +992,10 @@ xUnit の本数・裁定の番号・`upstream` の commit・ポート・§1-1 �
 | インストーラの `AppId`（GUID・2 本ぶん） | 現行のまま | 替えると**上書き更新が別アプリの新規導入**になり、2 本並ぶ |
 | 既定の導入先 | `…\Programs\irodori-tts-ywk-cuda`／`-radeon` | 既存機体の更新路と `install.md` の手順が壊れる |
 | 資産の檔名 | `irodori-tts-ywk-setup-vX.Y.Z-cuda.exe`／`-radeon.exe` | 公式ページの JS が末尾で拾い、`probe/e-install-probe.ps1` の既定と `N:` の受け渡し路も同じ名 |
-| 取得台帳の檔名 | `runtime-cu130.json`／`runtime-cu126.json`／`runtime-cpu.json`／`runtime-rocm-gfx1151.json` | `ReleaseFlavors.Detect` が `runtime-rocm-*` で版を判定する |
+| 取得台帳の檔名 | `runtime-cu130.json`／`runtime-cu126.json`／`runtime-cpu.json`／`runtime-rocm-gfx1151.json`（足した物＝`runtime-cpu-fast.json`・`models-v5.json`＝裁定 173-3） | `ReleaseFlavors.Detect` が `runtime-rocm-*` で版を判定する |
 | `runtime\<variant>\` の路 | `cu130`・`rocm-gfx1151` … | 既に入っている機体の一式がそこに在る |
 | `settings.json` の `variant`／`precision`／`acceptedNoticesSha256` | `cu130` 等／`bf16`・`fp32` | 既存機体の設定が読めなくなる |
-| env `YWK_VARIANT` と `/ywk/status.variant` | `cuda`／`cpu`／`rocm-gfx1151` | **`docs/contract.md` ⑹＝本体（読み分けちゃん2）と共有する契約** |
+| env `YWK_VARIANT` と `/ywk/status.variant` | `cuda`／`cpu`／`rocm-gfx1151`（足した値＝`cpu-fast`＝裁定 173-3） | **`docs/contract.md` ⑹＝本体（読み分けちゃん2）と共有する契約** |
 | `enum ReleaseFlavor` の `Cuda`／`Radeon`・`RuntimeVariants.*` | | 内部の識別子（`decisions.md` 109 の註がそう決めている） |
 | ログ檔・`decisions.md`・設計書の語彙 | | 保守の資産 |
 | `AutomationId` すべて（139 個） | | §7-y |
@@ -1124,6 +1127,8 @@ exe を起こすだけで `/health` が上がる、という現行の姿がそ�
 > **もう問いではない。**以下は答えと、その答えが本檔のどこで具体になっているかの索引である。
 
 **Q1. 動かし方（CUDA 13.0／CUDA 12.6／ROCm／CPU）は、アプリがドライバを見て決める。**
+※ 動かし方には、のちに「**CPU（高速）**」が加わった（裁定 173-2・2026-12-29）。アプリが見て決めるのは同じ。
+
 はじめの準備から「選ぶ段」を**丸ごと消す**。決めた結果は 1 行だけ告げる
 （「NVIDIA の GPU（GeForce RTX 3090）・CUDA 13.0 で動かします」）。
 選び直す口は**設定 › 詳細にだけ**残す。判定は既存の `VariantRecommendation.Recommend` のまま＝**新しい判定は書かない。**

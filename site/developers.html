@@ -105,6 +105,7 @@
       <a href="#endpoints">口の一覧</a>
       <a href="#rules">作法</a>
       <a href="#params">パラメータ</a>
+      <a href="#model">モデルの系統</a>
       <a href="#voices">声</a>
       <a href="#terms">利用条件</a>
     </nav>
@@ -130,7 +131,8 @@
     <li>もとになった <a href="https://github.com/Aratako/Irodori-TTS-Server">Irodori-TTS-Server</a> の OpenAI 互換 API を、そのまま通しています。
       加えて、<strong>間違った指定を黙って通さない</strong>ための検査と、「いま何で動いているか」を返す口を足してあります。</li>
     <li>ブラウザで開いた別のページから直接 <code>fetch</code> することは、いまはできません（CORS のヘッダを返しません）。ネイティブのアプリやスクリプトから呼んでください。</li>
-    <li>RTX（CUDA）版でも Radeon（ROCm）版でも、API はまったく同じです。</li>
+    <li>RTX（CUDA）でも Radeon（ROCm）でも、GPU を使わない<strong>「CPU（高速）」</strong>（v2.2.0 から）でも、<strong>API は同じ</strong>です。
+      ただし「CPU（高速）」は中のモデルが新しい系統（v5）なので、効く項目が少し違います（下の「<a href="#model">モデルの系統</a>」を参照）。</li>
   </ul>
 
   <h2 id="quick">最短の例</h2>
@@ -179,7 +181,7 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
   <table>
     <tr><th>口</th><th>何をするか</th></tr>
     <tr><td><code>GET /health</code></td><td>生きているか。<strong>モデルを読み込む前でも 200</strong> を返します（下の「作法」を参照）。</td></tr>
-    <tr><td><code>GET /ywk/status</code></td><td>このアプリの版・読み込みの状態（<code>runtime.loaded</code>）・実際に動いている GPU（<code>device</code>）・声の数・いま走っている合成の数（<code>requests.in_flight</code>）・GPU メモリ。
+    <tr><td><code>GET /ywk/status</code></td><td>このアプリの版・読み込みの状態（<code>runtime.loaded</code>）・実際に動いている GPU（<code>device</code>。CPU で動いているときは <code>actual</code> が <code>"cpu"</code>）・<strong>モデルの系統</strong>（<code>model.family</code>・v2.2.0 から）・声の数・いま走っている合成の数（<code>requests.in_flight</code>）・GPU メモリ。
       <strong>このアプリかどうかは、この口が 200 を返すかで見分けます</strong>（もとの Irodori-TTS-Server には無い口です）。</td></tr>
     <tr><td><code>GET /params</code></td><td>指定できる全パラメータの一覧＝既定値・範囲・型・説明。<strong>固定表を持たず、これを読んで組んでください。</strong>モデルを読み込む前でも 200 です。</td></tr>
     <tr><td><code>GET /v1/audio/voices</code></td><td>声の一覧（OpenAI 互換の形）。「デフォルト」が必ず先頭にあります。</td></tr>
@@ -199,7 +201,7 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
   <h3>1. 起動を待つ</h3>
   <ul class="plain">
     <li><code>GET /health</code> が 200 でも、モデルはまだ裏で読み込み中のことがあります。<strong><code>GET /ywk/status</code> の <code>runtime.loaded</code> が <code>true</code> になってから</strong>読み上げを送ってください。
-      アプリを開いてから 20〜70 秒ほどかかります（GPU によります）。2 秒おきに見るのがちょうどよいです。</li>
+      アプリを開いてから 20〜70 秒ほどかかります（GPU によります）。「CPU（高速）」はずっと短く、口が開くのとほぼ同時です。2 秒おきに見るのがちょうどよいです。</li>
     <li><code>runtime</code> は <code>{loaded, loading, error}</code> の 3 つで、<code>error</code> に文が入ったら「読み込めなかった」です。理由の 1 行をそのまま利用者に見せてかまいません（パスは入りません）。</li>
     <li>読み込み前に読み上げを送っても、エラーにはならず、読み込みが終わるまで待たされてから 200 が返ります。タイムアウトは長めに（120 秒以上）取ってください。</li>
   </ul>
@@ -215,14 +217,20 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     <li><code>model</code> は <code>"irodori-tts"</code> 固定です。</li>
     <li><code>voice</code> は一覧から<strong>名前で</strong>選びます。省くと「デフォルト」（参照音声なしの、Irodori-TTS 自身の声）になります。</li>
     <li><code>response_format</code> は <strong><code>wav</code> だけ</strong>です（mp3 などにする ffmpeg を同梱していないため）。</li>
-    <li>Irodori-TTS の細かい指定（44 項目）は、<strong>すべて <code>irodori</code> の中に入れます</strong>。優先順は「<code>irodori</code> の中 ＞ トップレベル ＞ アプリの既定」です。
+    <li>Irodori-TTS の細かい指定（<code>/params</code> の <code>irodori</code> にある項目）は、<strong>すべて <code>irodori</code> の中に入れます</strong>。優先順は「<code>irodori</code> の中 ＞ トップレベル ＞ アプリの既定」です。
       <strong>既定に戻したいときは、その項目を送らない</strong>でください（<code>null</code> や空文字も「未指定」と読みます）。</li>
     <li><code>speed</code>（0.25〜4.0）と <code>irodori.duration_scale</code> は<strong>どちらか一方</strong>だけ送ってください（両方送ると掛け合わさります）。</li>
     <li><code>irodori.seconds</code> を指定すると、長い本文の自動分割が切れて、出力がその秒数ちょうどに引き伸ばされます。ふつうは送らないでください。</li>
-    <li>返る wav のヘッダには <code>X-Irodori-Seed</code>（使われた乱数の種）が付きます。同じ音を再現したいときは <code>irodori.seed</code> に入れて送り直してください。</li>
+    <li>返る wav のヘッダには <code>X-Irodori-Seed</code>（使われた乱数の種）が付きます。同じ音を再現したいときは <code>irodori.seed</code> に入れて送り直してください
+      （送った値がそのまま返るとは限りません。「CPU（高速）」ではとても大きい種を小さく直すので、<strong>返ってきた値の方</strong>を控えてください。モデルの系統が違えば、同じ種でも同じ音にはなりません）。</li>
+    <li><strong>キャプションは 2 通りの書き方</strong>ができます（v2.2.0 から）。1 本で書く <code>irodori.caption</code> と、
+      <code>irodori.voice_caption</code>（どんな声か）・<code>irodori.instructions</code>（どう話すか）に分けて書く形です。<strong>両方を同時に送ってかまいません</strong>（下の「<a href="#model">モデルの系統</a>」を参照）。</li>
+    <li>送ったけれど、いまのモデルでは使わなかった項目があると、応答ヘッダ <code>X-Ywk-Ignored</code> にその名前が並びます（例：<code>X-Ywk-Ignored: num_steps,cfg_scale_text</code>・v2.2.0 から）。
+      無ければヘッダごと付きません。読まなくてもかまいません。</li>
     <li><strong>絵文字</strong>＝Irodori-TTS が対応している 45 種（モデルの配布ページの <code>EMOJI_ANNOTATIONS.md</code>）はそのまま効きます（綴りの揺れ＝肌の色や VS16 の有無は正しい形に直します）。
       <strong>それ以外の絵文字は取り除いてから読み上げます</strong>（取り除いた数は応答ヘッダ <code>X-Ywk-Emoji-Removed</code>）。取り除いた結果、読む文字が残らなければ、
-      <strong>400 ではなく 200 の無音の wav</strong>（PCM 16 bit・モノラル・<code>X-Ywk-Silent: 1</code>）が返ります。空白だけの本文は今までどおり 400 です。</li>
+      <strong>400 ではなく 200 の無音の wav</strong>（PCM 16 bit・モノラル・<code>X-Ywk-Silent: 1</code>）が返ります。空白だけの本文は今までどおり 400 です。
+      「CPU（高速）」では、45 種の効き方が少し変わります（下の「<a href="#model">モデルの系統</a>」を参照）。</li>
     <li><strong>辞書</strong>＝このアプリの「辞書」タブに登録した「文字 → 読み」は、絵文字の扱いより前に本文へ掛かります（上から順・すべての一致を置き換え）。
       読み分けちゃん2 のような呼び出し側が自分の辞書を持っていても構いません（呼び出し側の辞書 → このアプリの辞書 → 絵文字の順）。</li>
   </ul>
@@ -244,9 +252,10 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     <tr><td><code>ywk_voice_and_no_ref</code>・<code>ywk_voice_and_reference</code></td><td><code>voice</code> と、参照音声を直接指す項目（<code>no_ref</code>・<code>ref_wav</code> など）を同時に送った</td></tr>
     <tr><td><code>ywk_unsupported_response_format</code></td><td><code>wav</code> 以外を求めた</td></tr>
     <tr><td><code>ywk_unknown_voice</code></td><td>一覧に無い声の名前</td></tr>
+    <tr><td><code>ywk_unsupported_on_model</code></td><td>いまのモデルでは使えない物を送った（v2.2.0 から・「CPU（高速）」のときだけ）＝参照音声を直接指す項目（<code>ref_wav</code> など）・<code>lora_adapter</code>。元の録音が見つからない声を選んだときも、これです</td></tr>
     <tr><td><code>ywk_unknown_model</code>・<code>ywk_empty_input</code></td><td><code>model</code> が違う・本文が空白だけ</td></tr>
     <tr><td><code>ywk_runtime_unavailable</code>（503）</td><td>読み込み中に待ちきれなかった・読み込みに失敗している</td></tr>
-    <tr><td><code>ywk_upstream_error</code>・<code>ywk_server_error</code></td><td>そのほかの失敗（GPU のメモリ不足など）</td></tr>
+    <tr><td><code>ywk_upstream_error</code>・<code>ywk_server_error</code></td><td>そのほかの失敗（GPU のメモリ不足・声の録音が壊れている、など）</td></tr>
   </table>
   </div>
   <p class="aside">エラーの本文に、利用者のパソコンのパスは入りません。<code>message</code> はそのまま記録に残して構いませんが、利用者に見せる文は <code>code</code> から組んでください。</p>
@@ -267,6 +276,7 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
   <table>
     <tr><th>項目（<code>irodori</code> の中）</th><th>意味</th><th>既定</th></tr>
     <tr><td><code>caption</code></td><td>キャプション（演技指示）。「明るく」「落ち着いて」など自由文。空なら未指定。</td><td><code>""</code></td></tr>
+    <tr><td><code>voice_caption</code>・<code>instructions</code></td><td>キャプションを「どんな声か」と「どう話すか」に分けて書く形（v2.2.0 から）。空なら未指定。</td><td><code>""</code></td></tr>
     <tr><td><code>num_steps</code></td><td>品質。少ないほど速く、多いほど丁寧（アプリの「低品質（高速）」は 10・「高品質」は 40）。</td><td>40</td></tr>
     <tr><td><code>cfg_scale_text</code></td><td>本文への追従の強さ（発音・滑舌が弱いときに少し上げる）。</td><td>3.0</td></tr>
     <tr><td><code>cfg_scale_caption</code></td><td>キャプションの効きの強さ。</td><td>3.0</td></tr>
@@ -275,8 +285,59 @@ await File.WriteAllBytesAsync("out.wav", await res.Content.ReadAsByteArrayAsync(
     <tr><td><code>speed</code>（トップレベル）</td><td>速さ 0.25〜4.0。</td><td>1.0</td></tr>
   </table>
   </div>
+  <p>各項目の <code>effective</code>（v2.2.0 から）は、<strong>いまのモデルでその項目が効くか</strong>です。<code>false</code> でも送ってかまいません（型と範囲だけ確かめて、使いません）。
+    この欄が無い版では、すべて効くと読んでください。</p>
   <p class="aside">応答の <code>schema</code>（いまは 1）は、項目を消したり意味を変えたりするときにだけ上げます。項目が増えるだけなら上げません。知らない項目は無視してください。
     このアプリの版は <code>GET /ywk/status</code> の <code>version</code> で分かります。</p>
+
+  <h2 id="model">モデルの系統（v2.2.0 から）</h2>
+  <p>v2.2.0 で、GPU を使わない動かし方<strong>「CPU（高速）」</strong>が加わりました。これは中のモデルが <strong>Irodori-TTS v5</strong> です。
+    GPU を使う動かし方（RTX（CUDA）・Radeon（ROCm））は、今までどおり <strong>v4</strong> です。
+    <strong>v4 のために書いたアプリは、何も変えなくても動きます。</strong></p>
+  <p>いまどちらで動いているかは、<code>GET /ywk/status</code> と <code>GET /params</code> の <code>model</code> で分かります（同じ物が両方に載ります）。</p>
+<pre><code>"model": {"family": "v4", "name": "Aratako/Irodori-TTS-v4.1-Small"}
+"model": {"family": "v5", "name": "dena-ai/Irodori-TTS-v5-Small-PDD-4step"}</code></pre>
+  <ul class="plain">
+    <li><strong><code>model</code> が無ければ v4</strong> です（v2.1.4 までの版）。<strong>知らない値が来たときも v4 と同じに</strong>扱ってください。</li>
+    <li>モデルを読み込む前でも、正しい値が入っています。</li>
+    <li>利用者が動かし方や GPU を替えると変わります。<strong>つながり直したら読み直して</strong>ください。</li>
+  </ul>
+
+  <h3>キャプションの使われ方</h3>
+  <div class="tbl">
+  <table>
+    <tr><th>送った物</th><th>v4</th><th>v5・「デフォルト」の声</th><th>v5・参照音声のある声</th></tr>
+    <tr><td><code>caption</code> だけ</td><td>そのまま使う</td><td>声にも話し方にも使う ※</td><td>話し方に使う</td></tr>
+    <tr><td><code>voice_caption</code> だけ</td><td><code>caption</code> として使う</td><td>声に使う</td><td>使わない（声は参照音声が決めるため）</td></tr>
+    <tr><td><code>instructions</code> だけ</td><td><code>caption</code> として使う</td><td>話し方に使う</td><td>話し方に使う</td></tr>
+    <tr><td><code>voice_caption</code> と <code>instructions</code></td><td>声 → 話し方の順につないで <code>caption</code> にする</td><td>両方使う</td><td><code>instructions</code> だけ使う</td></tr>
+    <tr><td><strong>3 つとも</strong></td><td><code>caption</code> だけ使う</td><td><code>voice_caption</code> と <code>instructions</code> を使う</td><td><code>instructions</code> だけ使う</td></tr>
+  </table>
+  </div>
+  <p>使わなかった項目は、エラーにはならず <code>X-Ywk-Ignored</code> に名前が出ます。系統を気にしたくないときは、<strong>3 つとも送る</strong>のが簡単です。</p>
+<pre><code>{"model": "irodori-tts", "input": "こんにちは。", "voice": "デフォルト", "response_format": "wav",
+ "irodori": {"caption": "落ち着いた低い声の男性が、ゆっくり優しく話す",
+             "voice_caption": "落ち着いた低い声の男性。",
+             "instructions": "ゆっくり、優しく話す。"}}</code></pre>
+  <ul class="plain">
+    <li><strong><code>voice_caption</code> と <code>instructions</code> は、v2.1.4 までの版に送ると 400 になります。</strong>
+      <code>GET /params</code> の <code>rules.captions</code> が<strong>あるときだけ</strong>送ってください。</li>
+    <li>話し方の指示は、必ず <code>instructions</code> に入れてください。<code>caption</code> と <code>voice_caption</code> だけだと、v5 の参照音声のある声では指示なしの読みになります。</li>
+  </ul>
+
+  <h3>v5（CPU（高速））で違うところ</h3>
+  <ul class="plain">
+    <li><strong>効かない項目</strong>＝<code>num_steps</code>・<code>cfg_scale_text</code>・<code>cfg_scale_caption</code>・<code>cfg_scale_speaker</code> などは、受け取りますが使いません。
+      どれが効くかは <code>/params</code> の <code>effective</code> を見てください。<code>num_steps</code> の既定値は 40 と返りますが、v5 では意味を持ちません。</li>
+    <li><strong>使えない項目</strong>＝<code>ref_wav</code>・<code>ref_wavs</code>・<code>ref_latent</code>・<code>ref_latents</code>・<code>ref_embed</code>・<code>lora_adapter</code> は 400（<code>ywk_unsupported_on_model</code>）です。声は <code>voice</code> で選んでください。</li>
+    <li><strong>絵文字</strong>＝v5 は絵文字を知らないので、対応する 45 種は、気持ちや音の指示に置き換えてから読みます。
+      <strong>絵文字だけの本文は、200 の無音</strong>になります（v4 では音が出ます）※。</li>
+    <li><strong>括弧</strong>＝v5 は <code>[ ]</code> と <code>&lt; &gt;</code> を演技の指示として読むので、本文にあるものは無害にしてから読みます ※。<code>[お知らせ]</code> は「（お知らせ）」として読み、<code>&lt;whisper&gt;</code> のような綴りは消します。
+      v5 の指示を本文に直接書くことはできません。</li>
+    <li><strong>声</strong>＝同じ名前の声・同じ <code>seed</code> でも、v4 と v5 では違う声に聞こえます。作った音声をためておくアプリは、系統が変わったら作り直してください。</li>
+    <li><strong>速さ</strong>＝<code>speed</code> を 1.2 より上げると、文の終わりが落ちることがあります。エラーにはなりません。</li>
+  </ul>
+  <p class="aside">※ の付いた所は、いまの仮の決めです。聞き比べて、あとの版で変えることがあります（項目の名前と形は変えません）。</p>
 
   <h2 id="voices">声の扱い</h2>
   <ul class="plain">
@@ -348,6 +409,8 @@ Content-Type: application/json
     <li>操作は <strong>1 度に 1 つ</strong>です。進んでいる間のもう 1 つは 409（<code>ywk_control_busy</code>）で返ります。済んだかどうかは <code>GET /ywk/control</code> の <code>state</code> と <code>last_operation</code> で見てください。</li>
     <li>休止・切り替えの間、読み上げの口は 503 を返すか、つながりません。<strong>壊れたのではなく、止めてあるだけ</strong>かどうかは <code>state</code> で見分けられます。</li>
     <li>アプリの画面で人が休止・切り替えをしたときも、同じ <code>state</code> に出ます（<code>changed_by</code> が <code>launcher_ui</code>）。</li>
+    <li><strong>CPU で動いているとき</strong>は、<code>GET /ywk/control</code> の <code>gpu.current</code> が <code>null</code> です。<code>GET /ywk/gpus</code> は GPU だけの一覧で、CPU は並びません。
+      GPU を選んで切り替えることはできますが（モデルも v4 に変わります）、<strong>CPU へ戻すのはアプリの設定から</strong>です。</li>
     <li>2 つの GPU が入っているパソコンで確かめたのは、Radeon 8060S（内蔵）＋ GeForce RTX 3090（OCuLink の外付け） の 1 台だけです。</li>
   </ul>
   <p>細かい決まり（応答の形・エラーの一覧・待ち時間の目安）は
@@ -369,8 +432,9 @@ Content-Type: application/json
   <p>細かい決まりは、<a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/docs/contract.md">API の仕様書</a>の ⑹ と ⑽ にあります。</p>
 
   <h2 id="terms">利用条件</h2>
-  <p>この読み上げで作った音声は、Aratako 氏の <a href="https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small">Irodori-TTS-v4.1-Small</a> の利用条件に従います。
-    コードとモデルは <strong>MIT ライセンス</strong>で、加えて次の <strong>Ethical Restrictions</strong> があります（原文はモデルカードにあります）。</p>
+  <p>この読み上げで作った音声は、動いているモデルの利用条件に従います。GPU で動かすときは Aratako 氏の <a href="https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small">Irodori-TTS-v4.1-Small</a>、
+    「CPU（高速）」では、Aratako 氏の <a href="https://huggingface.co/Aratako/Irodori-TTS-v5-Small">Irodori-TTS-v5-Small</a> を DeNA が速く動くように作り直した <a href="https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-4step">Irodori-TTS-v5-Small-PDD-4step</a> です。
+    どちらも <strong>MIT ライセンス</strong>で、加えて次の <strong>Ethical Restrictions</strong> があります（原文はそれぞれのモデルカードにあります）。</p>
   <ol class="plain">
     <li><strong>なりすまし禁止</strong>＝実在する人（声優・有名人・公人など）の声を、本人の明示の同意なく複製・模倣しないこと。</li>
     <li><strong>偽情報禁止</strong>＝人をだます目的のディープフェイクや合成音声を作らないこと。</li>
@@ -381,7 +445,9 @@ Content-Type: application/json
     <li>このアプリ自身（このリポジトリで新たに書いた部分）も <strong>MIT ライセンス</strong>です（<a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/licenses/irodori-tts-for-yomiwakechan/LICENSE">LICENSE</a>）。
       同梱する物と、はじめて開いたときに入る物の許諾は <a href="https://github.com/mugonkun/irodori-tts-for-yomiwakechan/blob/main/licenses/README.md">licenses/README.md</a> にまとめてあります。</li>
     <li>配信・商用・生成音声の公開を禁じる条項はありません。上の 4 つを守ってお使いください。</li>
-    <li>このアプリ自身は、ほかの方が作ったプログラムや音声モデルを同梱しません。はじめて開いたときに、利用者のパソコンへ元の配布元からダウンロードします。</li>
+    <li>音声モデルと、GPU で動かすための部品は同梱しません。はじめて開いたときに、利用者のパソコンへ元の配布元からダウンロードします。
+      「CPU（高速）」の読み上げのプログラムだけは別で、<a href="https://github.com/nyosegawa/irodori-cpu">irodori-cpu</a>（Apache License 2.0）を<strong>私たちが Windows 用に直して組んだ物</strong>を同梱しています
+      （元の作者が配っている物ではありません。不具合は元の作者ではなく、下の連絡先へお願いします）。</li>
   </ul>
 
   <h2>もっと詳しく</h2>
