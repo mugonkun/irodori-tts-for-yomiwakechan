@@ -692,7 +692,7 @@ Content-Type: application/json
              "response_format": {"type":"enum","default":"wav","enum":["wav"]}},
  "irodori": [
    {"key":"caption","type":"string","default":"","nullable":true,"exposed_to_ywk":true,"group":"emotion","label":"演技指示（キャプション）","description":"…","max_length":2048,"note":"空文字・空白のみ＝未指定（wrapper が欄ごと畳む）"},
-   {"key":"num_steps","type":"integer","default":40,"min":1,"max":120,"step":1,"nullable":false,"exposed_to_ywk":true,"effective":true,"presets":[10,40],"group":"quality","label":"サンプリング歩数","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:481・minimum=1 maximum=120 step=1）"},
+   {"key":"num_steps","type":"integer","default":40,"min":1,"max":120,"step":1,"nullable":false,"exposed_to_ywk":true,"effective":true,"presets":[10,40],"group":"quality","label":"声の作り込みの回数","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:481・minimum=1 maximum=120 step=1）"},
    {"key":"cfg_scale_text","type":"number","default":3.0,"min":0.0,"max":10.0,"step":0.1,"nullable":false,"exposed_to_ywk":true,"group":"emotion","label":"感情表現の強さ","description":"大きいほど本文どおりに読み、絵文字の表情も強く出ます。上げすぎると不自然に、1 より下げると本文どおりに読みにくくなります。","note":"本文条件（本文の文字列そのもの＝挿した絵文字を含む）への追従の強さ。発音・滑舌が弱いときに少し上げる。0 は本文条件の誘導を切る（実用下限は 1.0 付近）。本体はこの欄を「感情表現の強さ」の表示名で出し、IsEmotion を立てて「感情」の帯に置く（decisions.md 100・表示名は AivisSpeech の intonationScale と同じだが帯は違う＝Aivis は基本帯・目盛りは互換でない＝Aivis 0〜2 中立 1.0／Irodori 0〜10 中立 3.0）。0 は本文 CFG の枝そのものを外す（上流 rf.py:264 has_text_cfg = cfg_scale_text > 0）＝表情が薄くなるのではなく本文への追従が弱る。caption／cfg_scale_caption は演技指示の欄（caption を使うときだけ意味がある）。decisions.md 99","range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:520-526）"},
    {"key":"t_schedule_mode","type":"enum","default":"…","enum":["linear","sway"], …},
    …（`IrodoriOptions` 44 欄を全部載せ、末尾に配布版の 2 欄 `voice_caption`・`instructions` を足す＝46 行。既定は **env 反映後の実効値**＝`settings.default_*` があればそれ、無ければ `SamplingRequest` の dataclass 既定。`cfg_scale_caption` は Server 実効値 3.0 を採り、gradio 4.0 は `note` に残す。`speaker_kv_min_t` は「`speaker_kv_scale` 指定時のみ 0.9 に解決」を `note` に書く）
@@ -739,6 +739,11 @@ Content-Type: application/json
   何が変わるか・どちらに動かすとどうなるかを 1〜2 文で書く。ほかの設定は `label` の名で呼び、欄名・檔名・行番号・状態コードは
   `note` に置く（v2.2.1 から。それより前の版の `description` には実装の説明が混じる）。`exposed_to_ywk: false` の行の
   `description` は開発者向けのまま。
+  **`label` も、何が変わるかが名前から分かる日本語にする**（v2.2.1・本体の初見の検分で「何の歩数か分からない」「予約の設定に見える」と出た為）＝
+  `num_steps`「声の作り込みの回数」・`t_schedule_mode`「作り込みの進め方」・`sway_coeff`「sway の配分の強さ」・`cfg_scale_caption`「演技指示の効きの強さ」・
+  `cfg_scale_speaker`「声の似せ方の強さ」・`seed`「読み方を決める番号（シード）」。**鍵（`key`）は変えていない。**
+  v5 で効かない欄（`effective: false`）の `description` は、「GPU で動かすときの、…です。」と何の設定かを先に言い、続けて
+  「「CPU（高速）」では使わない設定です。動かしても声は変わりません。」と書く。
   ただし本体の Number の帯は現状 `Note`／`NoteToolTip` を出さない（出るのは Text だけ＝`TextParamViewModel.cs:82-83`）＝出したいなら本体側の 1 手が要る。
 - **`exposed_to_ywk: true` の欄に `default: null` は 0 件**（「既定が決まっていない」を返さない）。
   `caption`・`seed` のように「未指定」が意味を持つ欄は `default: ""`＋`nullable: true` で表す

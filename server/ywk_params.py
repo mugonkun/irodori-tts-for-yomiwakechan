@@ -280,6 +280,9 @@ INERT_ON_V5 = frozenset(
 #: What the 本体 shows on v5 for an exposed row that is ``effective: false``.  It
 #: names the mode the user picked, so it cannot be read as a fact about v4.
 NOT_USED_ON_V5 = "「CPU（高速）」では使わない設定です。動かしても声は変わりません。"
+#: A first reader could tell from the sentence above that the setting may be
+#: left alone, but not what it is (the 本体's reviewer, 2026-12-30).  So a row can
+#: say in ``unused_v5_lead`` what it does where it does work; it goes in front.
 
 
 def is_effective(key: str, family: str) -> bool:
@@ -533,11 +536,12 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "key": "num_steps",
         "type": "integer",
         "group": _G_QUALITY,
-        "label": "サンプリング歩数",
+        "label": "声の作り込みの回数",
         "description": (
-            "声を作るときの計算の回数です。多いほど安定しますが、時間がかかります。"
+            "声を作るときに、計算を何回くり返すかです。多いほど丁寧で安定しますが、時間がかかります。"
             "速さ優先なら 10、音質優先なら 40 が目安です。"
         ),
+        "unused_v5_lead": "GPU で動かすときの、声の作り込みの回数です。",
         "min": 1,
         "max": 120,
         "step": 1,
@@ -556,11 +560,12 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "type": "enum",
         "enum": ("linear", "sway"),
         "group": _G_QUALITY,
-        "label": "時刻スケジュール",
+        "label": "作り込みの進め方",
         "description": (
-            "計算の進め方です。ふつうは linear のままで使います。"
-            "sway は、サンプリング歩数を減らして速くしたいときに試します。"
+            "声を作る計算の配分です。linear は均等に進めます。ふつうは linear のままで使います。"
+            "sway は、「声の作り込みの回数」を減らして速くしたいときに試します。"
         ),
+        "unused_v5_lead": "GPU で動かすときの、声を作る計算の配分です。",
         "default_source": "settings",
         "settings_key": "default_t_schedule_mode",
         "note": (
@@ -572,11 +577,12 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "key": "sway_coeff",
         "type": "number",
         "group": _G_QUALITY,
-        "label": "Sway 係数",
+        "label": "sway の配分の強さ",
         "description": (
-            "時刻スケジュールが sway のときだけ効きます。"
-            "小さい値ほど、声を作り始める段階を細かく計算します。ふつうは -1.0 のままで使います。"
+            "「作り込みの進め方」が sway のときだけ効きます。"
+            "小さい値ほど、声を作り始める段階に計算を多く回します。ふつうは -1.0 のままで使います。"
         ),
+        "unused_v5_lead": "GPU で動かすときの、計算の配分の細かい調整です。",
         "note": (
             "Sway Sampling の係数。負の値ほど雑音側に、正の値ほどデータ側に刻みを寄せる。"
             "0 は linear と同じ刻み。t_schedule_mode=sway のときだけ効く"
@@ -617,6 +623,7 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "type": "number",
         "group": _G_EMOTION,
         "label": "感情表現の強さ",
+        "unused_v5_lead": "GPU で動かすときの、感情表現の強さです。",
         "description": (
             "大きいほど本文どおりに読み、絵文字の表情も強く出ます。"
             "上げすぎると不自然に、1 より下げると本文どおりに読みにくくなります。"
@@ -640,7 +647,8 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "key": "cfg_scale_caption",
         "type": "number",
         "group": _G_EMOTION,
-        "label": "CFG 強度（演技指示）",
+        "label": "演技指示の効きの強さ",
+        "unused_v5_lead": "GPU で動かすときの、演技指示の効きの強さです。",
         "description": (
             "演技指示にどれだけ強く従うかです。大きいほど指示がはっきり出ますが、"
             "上げすぎると不自然になります。演技指示が空なら効きません。"
@@ -662,7 +670,8 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "key": "cfg_scale_speaker",
         "type": "number",
         "group": _G_SPEAKER,
-        "label": "CFG 強度（話者）",
+        "label": "声の似せ方の強さ",
+        "unused_v5_lead": "GPU で動かすときの、選んだ声への似せ方の強さです。",
         "description": (
             "選んだ声にどれだけ似せるかです。大きいほど似ますが、上げすぎると不自然になります。"
             "「デフォルト」の声では効きません。"
@@ -820,7 +829,7 @@ IRODORI_PARAMS: tuple[dict[str, Any], ...] = (
         "key": "seed",
         "type": "integer",
         "group": _G_QUALITY,
-        "label": "乱数の種",
+        "label": "読み方を決める番号（シード）",
         "description": (
             "読み方のゆらぎを決める番号です。本文と設定が同じなら、同じ番号で同じ音になります。"
             "空欄なら毎回変わります。"
@@ -1148,7 +1157,7 @@ def _public(spec: dict[str, Any], family: str = FAMILY_V4) -> dict[str, Any]:
     if family == FAMILY_V5 and "description_v5" in spec:
         out["description"] = spec["description_v5"]
     if spec["key"] in EXPOSED_TO_YWK and not is_effective(spec["key"], family):
-        out["description"] = NOT_USED_ON_V5
+        out["description"] = spec.get("unused_v5_lead", "") + NOT_USED_ON_V5
     return out
 
 

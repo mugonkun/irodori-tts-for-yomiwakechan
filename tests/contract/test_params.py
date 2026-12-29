@@ -285,8 +285,10 @@ def test_exposed_descriptions_agree_with_effective(client, monkeypatch):
     for variant in ("cuda", "cpu-fast"):
         monkeypatch.setenv("YWK_VARIANT", variant)
         for key, row in exposed_rows(client.get("/params").json()).items():
-            unused = row["description"] == ywk_params.NOT_USED_ON_V5
+            unused = row["description"].endswith(ywk_params.NOT_USED_ON_V5)
             assert unused is not row.get("effective", True), (variant, key)
+            if unused:  # ... and says first what the setting is, where it does work
+                assert row["description"] != ywk_params.NOT_USED_ON_V5, (variant, key)
 
 
 def test_the_developer_detail_of_the_exposed_rows_is_in_the_note(params):

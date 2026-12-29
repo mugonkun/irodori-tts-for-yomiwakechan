@@ -233,7 +233,7 @@ range_source, note, required, default, default_source, nullable, exposed_to_ywk}
 
 ```json
 {"key":"num_steps","type":"integer","default":40,"min":1,"max":120,"step":1,"nullable":false,
- "exposed_to_ywk":true,"presets":[10,40],"group":"quality","label":"サンプリング歩数",
+ "exposed_to_ywk":true,"presets":[10,40],"group":"quality","label":"声の作り込みの回数",
  "range_source":"上流 gradio_app.py のスライダ（UI の範囲であって検査ではない）（:481・minimum=1 maximum=120 step=1）"}
 ```
 
