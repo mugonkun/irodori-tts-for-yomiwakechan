@@ -7,6 +7,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using IrodoriTtsYwk.Launcher.Contracts;
+using IrodoriTtsYwk.Launcher.Services.Control;
+using IrodoriTtsYwk.Launcher.Services.Gpu;
 using IrodoriTtsYwk.Launcher.Services.Ledger;
 using IrodoriTtsYwk.Launcher.Services.Models;
 using IrodoriTtsYwk.Launcher.Services.Server;
@@ -35,7 +37,10 @@ public sealed class CpuFastModelTests : IDisposable
     {
         _paths = new AppPaths(
             Path.Combine(_root, "install"), Path.Combine(_root, "app"), Path.Combine(_root, "data", "runtime"),
-            Path.Combine(_root, "data"), developerMode: true);
+            Path.Combine(_root, "data"), developerMode: true)
+        {
+            HasAvx2 = true,
+        };
         Directory.CreateDirectory(_paths.LedgerDir);
         Directory.CreateDirectory(_paths.DataDir);
     }
@@ -394,18 +399,20 @@ public sealed class CpuFastModelTests : IDisposable
     }
 
     [Fact]
-    public void 従来の動かし方の量の字は動かない()
+    public void 従来の動かし方の空きの字は動かず_アプリに入っている物の1文はCPU高速にだけ付く()
     {
         foreach (var variant in new[] { "cu130", "cpu", null })
         {
-            Assert.Equal(FirstRunViewModel.PlanLine, FirstRunViewModel.PlanLineFor(variant));
-            Assert.Equal(FirstRunViewModel.NoticesSummary, FirstRunViewModel.NoticesSummaryFor(variant));
+            Assert.Contains("10 分ほど", FirstRunViewModel.PlanLineFor(variant), StringComparison.Ordinal);
+            Assert.DoesNotContain("irodori-cpu", FirstRunViewModel.NoticesSummaryFor(variant), StringComparison.Ordinal);
             Assert.Equal(FirstRunViewModel.FreeSpaceLine, FirstRunViewModel.FreeSpaceLineFor(variant));
         }
 
-        Assert.Equal(
-            FirstRunViewModel.NoticesSummaryCpuFast,
-            FirstRunViewModel.NoticesSummary.Replace("約 5.3 GB・10 分ほど", "約 1.8 GB・数分", StringComparison.Ordinal));
+        // CPU（高速）は、量と時間が変わり、アプリに入っているプログラムの 1 文が後ろに付くだけ。
+        Assert.StartsWith(
+            FirstRunViewModel.NoticesSummaryFor("cu130").Replace("約 5.6 GB・10 分ほど", "約 1.8 GB・数分", StringComparison.Ordinal),
+            FirstRunViewModel.NoticesSummaryFor(Fast), StringComparison.Ordinal);
+        Assert.Contains("irodori-cpu", FirstRunViewModel.NoticesSummaryFor(Fast), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -478,7 +485,7 @@ public sealed class CpuFastModelTests : IDisposable
             Path.GetDirectoryName(_paths.CpuFastModelPath), wizard.WarmupRoots()[1].Path);
         wizard.Variant = "cpu";
         Assert.Equal(Path.Combine(_paths.HfHomeDir, "hub"), wizard.WarmupRoots()[1].Path);
-        Assert.Contains("約 5.3 GB", wizard.NoticesSummaryText, StringComparison.Ordinal);
+        Assert.Contains("約 3.8 GB", wizard.NoticesSummaryText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -597,8 +604,8 @@ public sealed class CpuFastModelTests : IDisposable
     }
 
     [Theory]
-    [InlineData("起動前の検査で止まった（設定を見直してください）。 irodori-cpu: [WinError 4551] アプリケーション制御ポリシーによってこのファイルがブロックされました。")]
-    [InlineData("モデルの読込に失敗＝OSError: [WinError 4551] Eine Richtlinie hat diese Datei blockiert")]
+    [InlineData("起動前の検査で止まった（設定を見直してください）。 RuntimeError: irodori-cpu could not be started: [WinError 4551] アプリケーション制御ポリシーによってこのファイルがブロックされました。")]
+    [InlineData("モデルの読込に失敗＝RuntimeError: irodori-cpu could not be started: [WinError 4551] Eine Richtlinie hat diese Datei blockiert")]
     public void 子の実行ファイルが止められた回は既存の知らせに載る(string reason)
     {
         var band = BandText.For(ServerState.Failed, reason, new BandContext(Variant: Fast));
@@ -614,6 +621,88 @@ public sealed class CpuFastModelTests : IDisposable
         Assert.Equal(
             SmartAppControlNotice.Message(),
             BandText.For(ServerState.Failed, reason, new BandContext(Variant: "cu130")).Reason);
+    }
+
+    [Fact]
+    public async Task AVX2の無いCPUに残った設定は起こさず別の動かし方へ導く()
+    {
+        WriteV5Ledger([1, 2, 3]);
+        PlaceModel([1, 2, 3]);
+        PlaceRuntime();
+        PlaceExe();
+        var paths = new AppPaths(
+            _paths.InstallDir, _paths.AppDir, _paths.RuntimeRoot, _paths.DataDir, developerMode: true)
+        {
+            HasAvx2 = false,
+        };
+        var server = new FakeServer { Ok = true };
+        AppServices.Server = server;
+        AppServices.GpuEnumerator = null;
+        var main = new MainViewModel(
+            paths, new LauncherSettings { Variant = Fast, FirstRunCompleted = true },
+            new JsonSettingsStore(paths.SettingsPath), new CorrectionThreeTree.SilentPlayer());
+
+        Assert.False(await main.StartServerAsync());
+        Assert.Null(server.Request);
+        Assert.Contains("AVX2", main.Status.BandReasonText, StringComparison.Ordinal);
+        Assert.Equal(BandActionKind.OpenSettings, main.Status.BandAction);
+        Assert.False(main.Status.AcquisitionNeeded);
+    }
+
+    /// <summary>断られた動かし方が cpu-fast へ言い替わり、検分の後もそのまま（どちらが版を読めた回でも）。</summary>
+    [Theory]
+    [InlineData("474.11", null)]
+    [InlineData(null, "474.11")]
+    public async Task ドライバの古いRTXの機体では_はじめの準備がCPU高速を選んでおく(string? probed, string? board)
+    {
+        MakeWizardTree();
+        foreach (var name in new[] { "runtime-cu130", "runtime-cu126", "runtime-cpu" })
+        {
+            File.WriteAllText(_paths.LedgerPath(name), "{}");
+        }
+
+        var main = NewMain(new LauncherSettings(), new FakeServer { Ok = true });
+        var wizard = main.CreateFirstRun();
+        Assert.Contains("cu130", wizard.VariantChoices);
+        wizard.DriverProbeAsync = _ => Task.FromResult(new DriverProbe(probed, 1, true));
+        wizard.GpuEntriesAsync = _ => Task.FromResult<IReadOnlyList<GpuEntry>>(
+        [
+            new GpuEntry(
+                "gpu-a", "NVIDIA GeForce GTX 1060", "nvidia", "cuda", 6L << 30, SharedMemory: false, Usable: false,
+                Verified: false, Reason: null, ReasonCode: ControlContract.GpuRuntimeNotInstalled, Current: false,
+                Selected: false, DriverVersion: board, Arch: null),
+        ]);
+        await wizard.RefreshDriverAsync();
+
+        // AVX2 の有無はこの機体の CPU で決まる（一覧の側は試験が真を差している）。
+        Assert.Equal(VariantRecommendation.BestCpu(wizard.VariantChoices, CpuFeatures.HasAvx2), wizard.Variant);
+        Assert.False(wizard.VariantBlocked);
+        Assert.False(wizard.FirstGpuVisible);
+    }
+
+    [Fact]
+    public void 発話テストの品質はv5の声のデータの回だけ押せなくなる()
+    {
+        var main = NewMain(new LauncherSettings(), new FakeServer { Ok = true });
+        static StatusResponse Status(string json) =>
+            System.Text.Json.JsonSerializer.Deserialize<StatusResponse>(json, JsonSettingsStore.JsonOptions)!;
+
+        Assert.True(main.Try.QualityEnabled);
+        Assert.False(main.Try.QualityNoteVisible);
+
+        var raised = new List<string?>();
+        main.Try.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        main.ApplyStatusSample(Status("""{ "model": { "family": "v5" } }"""));
+        Assert.False(main.Try.QualityEnabled);
+        Assert.True(main.Try.QualityNoteVisible);
+        Assert.Contains(nameof(TryViewModel.QualityEnabled), raised);
+        Assert.Contains(nameof(TryViewModel.QualityNoteVisible), raised);
+
+        main.ApplyStatusSample(null);
+        Assert.False(main.Try.QualityEnabled);
+
+        main.ApplyStatusSample(Status("{}"));
+        Assert.True(main.Try.QualityEnabled);
     }
 
     /// <summary>注文を覚えるだけの繋ぎ（何も起こさない）。</summary>

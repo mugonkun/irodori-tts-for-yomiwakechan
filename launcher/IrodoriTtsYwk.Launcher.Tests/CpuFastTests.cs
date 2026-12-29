@@ -43,9 +43,12 @@ public sealed class CpuFastTests : IDisposable
         }
     }
 
-    private AppPaths Paths() => new(
+    private AppPaths Paths(bool avx2 = true) => new(
         Path.Combine(_root, "app"), Path.Combine(_root, "app"), Path.Combine(_root, "data", "runtime"),
-        Path.Combine(_root, "data"), developerMode: false);
+        Path.Combine(_root, "data"), developerMode: false)
+    {
+        HasAvx2 = avx2,
+    };
 
     /// <summary>3 つとも揃った樹（欠かしたい物は後で消す）。</summary>
     private AppPaths FullTree()
@@ -141,6 +144,18 @@ public sealed class CpuFastTests : IDisposable
         {
             Assert.False(paths.CanOfferCpuFast(path => path != one && File.Exists(path)));
         }
+    }
+
+    [Fact]
+    public void AVX2の無いCPUでは揃っていても選ばせない()
+    {
+        FullTree();
+        var paths = Paths(avx2: false);
+        Assert.False(paths.CanOfferCpuFast());
+        Assert.DoesNotContain(Fast, VariantGate.DetectInstalled(paths.LedgerDir, paths.CanOfferCpuFast()));
+
+        // 既定は実際の CPU。
+        Assert.Equal(CpuFeatures.HasAvx2, AppPaths.Resolve(@"C:\app", @"C:\local", static _ => null).HasAvx2);
     }
 
     // ---- 環境変数 ------------------------------------------------------------
@@ -465,7 +480,9 @@ public sealed class CpuFastTests : IDisposable
         Assert.Contains("とても遅い", FirstRunViewModel.NoGpuDecisionLine, StringComparison.Ordinal);
         Assert.Equal(
             VariantRecommendation.NoGpuNote, VariantRecommendation.ProbeNote(new DriverProbe(null, 0, true), "cpu"));
-        Assert.Equal(FirstRunViewModel.PlanLine, FirstRunViewModel.PlanLineFor("cpu"));
+        Assert.Equal(
+            "これから約 3.8 GB をダウンロードします。10 分ほどかかります（回線の速さによります）。",
+            FirstRunViewModel.PlanLineFor("cpu"));
     }
 
     [Theory]
@@ -603,6 +620,204 @@ public sealed class CpuFastTests : IDisposable
         vm.ApplyControl(ControlContract.StateReady, null, null, null, runsOnCpu: true);
         Assert.Equal(UiStrings.GpuPickerOnCpu, vm.CurrentText);
         Assert.True(vm.CanSwitch);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task 板が1枚でもCPUの回は切り替える欄を出す()
+    {
+        IReadOnlyList<GpuEntry> boards = [Board("nvidia", "cu130")];
+        var vm = new GpuPickerViewModel();
+        vm.Attach(
+            (_, _) => System.Threading.Tasks.Task.FromResult(boards),
+            _ => System.Threading.Tasks.Task.FromResult<string?>(null));
+        await vm.RefreshAsync();
+        vm.ApplyControl(ControlContract.StateReady, "gpu-a", "gpu-a");
+        Assert.False(vm.HasList);
+        Assert.False(vm.HasChoice);
+
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        vm.ApplyControl(ControlContract.StateReady, null, null, null, runsOnCpu: true);
+        Assert.True(vm.HasList);
+        Assert.True(vm.HasChoice);
+        Assert.True(vm.CanSwitch);
+        Assert.Contains(nameof(vm.HasList), raised);
+        Assert.Contains(nameof(vm.HasChoice), raised);
+
+        // 戻ったら、1 枚だけの人には名前だけ。
+        vm.ApplyControl(ControlContract.StateReady, "gpu-a", "gpu-a");
+        Assert.False(vm.HasList);
+
+        // 選べない板しか無いなら、CPU の回でも出さない。
+        boards = [Board("nvidia", "cu130") with { Usable = false, ReasonCode = "gpu_not_supported" }];
+        await vm.RefreshAsync();
+        vm.ApplyControl(ControlContract.StateReady, null, null, null, runsOnCpu: true);
+        Assert.False(vm.HasList);
+    }
+
+    private static GpuEntry Board(string vendor, string? variant) => new(
+        "gpu-a", "板", vendor, vendor == "amd" ? "rocm" : "cuda", 24L << 30, SharedMemory: false, Usable: true,
+        Verified: true, Reason: null, ReasonCode: null, Current: false, Selected: false, DriverVersion: null,
+        Arch: null)
+    {
+        Uuid = "GPU-1",
+        Variant = variant,
+    };
+
+    [Fact]
+    public void ドライバの古い板へは切り替える前に断る()
+    {
+        string[] cuda = ["cu130", "cu126"];
+        var line = GpuPickerViewModel.DriverTooOldLine(cuda, "474.11");
+        Assert.Contains("474.11", line!, StringComparison.Ordinal);
+        Assert.Contains(DriverRequirement.Minimum("cu126")!, line!, StringComparison.Ordinal);
+        Assert.Null(GpuPickerViewModel.DriverTooOldLine(cuda, "537.58"));
+        Assert.Null(GpuPickerViewModel.DriverTooOldLine(cuda, null));
+    }
+
+    [Fact]
+    public void CPUへ替えてから板を選び直すとその動かし方の既定も戻る()
+    {
+        var settings = new LauncherSettings { Variant = "rocm-gfx1151", WarmupOnStart = true };
+        SettingsDefaults.ApplyVariant(settings, Fast);
+        Assert.False(settings.WarmupOnStart);
+
+        WindowControlHost.ApplySelection(settings, Board("amd", "rocm-gfx1151"), static _ => true);
+        Assert.Equal("rocm-gfx1151", settings.Variant);
+        Assert.True(settings.WarmupOnStart);
+        Assert.Equal("GPU-1", settings.GpuUuid);
+        Assert.Equal("板", settings.GpuName);
+    }
+
+    [Fact]
+    public void 同じ一式の中の選び直しと_一式の無い板では動かし方も既定も動かさない()
+    {
+        var settings = new LauncherSettings { Variant = "cu126", WarmupOnStart = true, Precision = "FP32" };
+        WindowControlHost.ApplySelection(settings, Board("nvidia", "cu130"), static _ => true);
+        Assert.Equal("cu126", settings.Variant);
+        Assert.True(settings.WarmupOnStart);
+        Assert.Equal("FP32", settings.Precision);
+
+        WindowControlHost.ApplySelection(settings, Board("amd", "rocm-gfx1151"), static _ => false);
+        Assert.Equal("cu126", settings.Variant);
+        Assert.True(settings.WarmupOnStart);
+    }
+
+    // ---- 起こせない実行ファイル ------------------------------------------------
+
+    [Theory]
+    [InlineData("RuntimeError: irodori-cpu could not be started: アクセスが拒否されました。")]
+    [InlineData("RuntimeError: irodori-cpu could not be started: [WinError 225] The system cannot find the file")]
+    public void 実行ファイルを起こせない回は声のデータのせいにしない(string error)
+    {
+        var reason = ServerStateMachine.RuntimeLoadFailedReason(error);
+        var band = BandText.For(ServerState.Failed, reason, new BandContext(Variant: Fast));
+        Assert.Equal(BandActionKind.OpenSettings, band.Action);
+        Assert.Contains("irodori-cpu.exe", band.Reason!, StringComparison.Ordinal);
+        Assert.Contains("入れ直す", band.Reason!, StringComparison.Ordinal);
+        Assert.DoesNotContain("声のデータ", band.Reason!, StringComparison.Ordinal);
+        Assert.False(StatusViewModel.IsAcquisitionFailure(
+            ServerState.Failed, reason + " OSError: No such file"));
+    }
+
+    // ---- 止められた実行ファイル（WinError 4551）が帯に届くまで ------------------------
+
+    // OS の文は、標識の綴りに当たらない言語にする＝番号だけで見分けられることを固定する。
+    private const string Blocked =
+        "RuntimeError: irodori-cpu could not be started: [WinError 4551] Eine Richtlinie hat diese Datei blockiert";
+
+    /// <summary>
+    /// 読み上げ側が綴る字と、こちらの標識が同じか（読み上げ側のソースを読む）。
+    /// どちらか一方だけを直すと、止められた回が「起動に失敗しました」に戻ってしまう。
+    /// </summary>
+    [Fact]
+    public void 止められた1行の綴りは読み上げ側と同じ()
+    {
+        if (RepoLedger.RepoRoot() is not { } repo)
+        {
+            return;
+        }
+
+        var source = File.ReadAllText(Path.Combine(repo, "server", "ywk_cpu_backend.py"));
+        Assert.Equal(
+            2,
+            source.Split("RuntimeError(f\"" + BandText.CpuFastExeStartFailedMarker + ": {_os_reason(exc)}\")").Length - 1);
+        Assert.Contains("f\"[WinError {winerror}] {exc.strerror}\"", source, StringComparison.Ordinal);
+        Assert.Contains("WinError 4551", SmartAppControlNotice.Markers);
+    }
+
+    private static void AssertBlockedBand(string? reason)
+    {
+        var band = BandText.For(ServerState.Failed, reason, new BandContext(Variant: Fast));
+        Assert.Equal(BandActionKind.OpenSmartAppControl, band.Action);
+        Assert.Equal(SmartAppControlNotice.Message(Fast), band.Reason);
+    }
+
+    [Fact]
+    public void 止められた1行は準備運転の失敗から帯へ届く()
+    {
+        var status = Parse("""
+            {
+              "variant": "cpu-fast", "runtime": { "loaded": true, "loading": false, "error": null },
+              "warmup": { "state": "failed", "error": "TEXT" }
+            }
+            """.Replace("TEXT", Blocked, StringComparison.Ordinal));
+        var vm = new StatusViewModel(NoOp, NoOp);
+        vm.BeginRun(new LauncherSettings { Variant = Fast });
+        vm.ApplyState(ServerState.Ready, null);
+        vm.ApplyStatus(status);
+
+        Assert.Equal(BandActionKind.OpenSmartAppControl, vm.BandAction);
+        Assert.Contains("irodori-cpu.exe", vm.BandReasonText, StringComparison.Ordinal);
+        Assert.DoesNotContain("4551", vm.WarmupText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 止められた1行は読み込みの失敗から帯へ届く()
+    {
+        var machine = Starting();
+        machine.ApplyReadiness(reachable: true, loaded: false, warmupRunning: false, runtimeError: Blocked);
+        Assert.Equal(ServerState.Failed, machine.State);
+        AssertBlockedBand(machine.FailureReason);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(1)]
+    public void 止められた1行は起動のstderrから_後ろに行が続いても帯へ届く(int exitCode)
+    {
+        var machine = Starting();
+        machine.ApplyLogLine("ywk_server: runtime load failed: " + Blocked, isStandardError: true, 18190);
+        machine.ApplyLogLine("ERROR:    Application startup failed. Exiting.", isStandardError: true, 18190);
+        machine.ApplyExit(exitCode);
+        AssertBlockedBand(machine.FailureReason);
+
+        // 次の起動には持ち越さない。
+        machine.Reset();
+        machine.ApplyLogLine("ほかの理由", isStandardError: true, 18190);
+        machine.ApplyExit(exitCode);
+        Assert.EndsWith("ほかの理由", machine.FailureReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 声が載った後の終わりを_起動のときに止められた1行のせいにしない()
+    {
+        var machine = Starting();
+        machine.ApplyLogLine(Blocked, isStandardError: true, 18190);
+        machine.ApplyLogLine("runtime loaded in 0.4s", isStandardError: true, 18190);
+        Assert.True(machine.RuntimeLoadedSeen);
+        machine.ApplyLogLine("MemoryError", isStandardError: true, 18190);
+        machine.ApplyExit(1);
+        Assert.EndsWith("MemoryError", machine.FailureReason, StringComparison.Ordinal);
+    }
+
+    private static ServerStateMachine Starting()
+    {
+        var machine = new ServerStateMachine();
+        machine.Reset();
+        machine.ApplyStarted();
+        return machine;
     }
 
     [Fact]

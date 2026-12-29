@@ -380,7 +380,7 @@ public sealed class AutomationIdsTests
     }
 
     /// <summary>
-    /// 動かし方「CPU（高速）」（<c>docs/design/cpu-fast.md</c> §7）で足した 4 つ。退役・改名は無い。
+    /// 動かし方「CPU（高速）」（<c>docs/design/cpu-fast.md</c> §7）で足した 5 つ。退役・改名は無い。
     /// 設定の 2 つは音質と速さ・GPU メモリの上限ほかと<b>入れ替わりに</b>出る＝詳細の行は 12 を超えない。
     /// </summary>
     [Fact]
@@ -390,6 +390,7 @@ public sealed class AutomationIdsTests
         string[] added =
         [
             "SettingsCpuFastQualityCombo", "SettingsCpuFastThreadsCombo", "SettingsGpuNotUsedText", "StatusModelText",
+            "TryQualityNoteText",
         ];
 
         var missing = added.Where(id => !found.Contains(id)).ToArray();

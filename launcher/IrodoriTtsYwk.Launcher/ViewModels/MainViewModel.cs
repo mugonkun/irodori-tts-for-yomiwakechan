@@ -607,6 +607,14 @@ public sealed class MainViewModel : ObservableObject
         // 呼ばれた回は、あちらが出所を書き換えない）。使う GPU は解決した後でもう 1 度渡す。
         AppServices.Control?.Tracker.NoteLocalStart(null);
 
+        // AVX2 の無い CPU＝一覧には出さないが、設定に残っている事が在る（別の機体の設定・手で書いた檔）。
+        // 起こすと実時間より遅く読むので、落とさせる前に断って別の動かし方へ導く。
+        if (RuntimeVariants.IsCpuFast(_settings.Variant) && !_paths.HasAvx2)
+        {
+            FailBeforeStart(BandText.CpuFastNeedsAvx2Reason);
+            return false;
+        }
+
         // CPU（高速）の実行ファイルは**アプリに同梱**＝無ければ、はじめの準備では戻せない。1.8 GB を
         // 落とさせてから断らないよう、一式と声のデータの検査より先に見る。
         if (RuntimeVariants.IsCpuFast(_settings.Variant) && !System.IO.File.Exists(_paths.CpuFastExePath))
@@ -1055,6 +1063,12 @@ public sealed class MainViewModel : ObservableObject
         // 休止へ向かう間・切り替えの間は譲りの札を立てない（その 1 件は待ってから止める物＝
         // 黄色の「いま…使われています」が休止の失敗に見える・Astra の初見検分）。
         Try.HostBusy = status?.HostBusy == true && !Status.IsControlBusy;
+
+        // 声のデータの系統（v5 では品質の 2 択が効かない）。標本の無い回は、前の名乗りのまま。
+        if (status is not null)
+        {
+            Try.ModelFamily = status.ModelFamily;
+        }
 
         // 帯の連携の 1 行も**同じ標本**から組む（§2-1c・是正・段 G・medium 2／9）。
         // **濾したあとの値を渡す**＝`Try.HostBusy` の setter が自分の射を引いてから返すので、

@@ -136,7 +136,7 @@ public static class FirstRunProgress
     // 1 巡目はここに `Gb(long)`（1024 進を `GB` と綴る）を置き、「いま何をしているか」の 1 行へ
     // 「（3.2 GB / 5.3 GB・残り 4 分）」を添えていた。それは §1-3 が名指しで禁じた形＝
     // 「表示用の別入口を足すと**その欠陥に戻る**」であり、利用者向けの面に出してよい数は
-    // ⑴ 割合 ⑵ 丸めた残り ⑶ 散文の総量（約 5.3 GB＝`FirstRunViewModel.PlanLine` の定数）の 3 つだけ。
+    // ⑴ 割合 ⑵ 丸めた残り ⑶ 散文の総量（「約 5.6 GB」など＝`FirstRunViewModel.DownloadSizeFor` の定数）の 3 つだけ。
     // 実測の内訳は `UiText.Bytes`（`GiB`）のまま、置き場は詳細の中に限る。
 
     private static double Clamp(double value) => Math.Clamp(value, 0, 1);

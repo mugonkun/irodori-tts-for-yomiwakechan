@@ -329,6 +329,13 @@ public sealed class FirstRunViewModel : ObservableObject
             }
         }
 
+        // 検分が版を読めず、板が名乗っている回は、その版を以後の判断ぜんぶに使う＝板の動かし方を断った版と、
+        // 下の勧め・錠が見る版を食い違わせない。
+        if (_defaultGpu is not null)
+        {
+            _probe = WithBoardDriver(_probe, _defaultGpu);
+        }
+
         var belowMinimum = VariantRecommendation.IsBelowMinimum(_variant, _probe.DriverVersion);
         if (!_variantChosen || belowMinimum)
         {
@@ -387,7 +394,8 @@ public sealed class FirstRunViewModel : ObservableObject
 
     /// <summary>
     /// その板を動かす動かし方（<b>純関数</b>）。板が無い・一覧に合う物が無い回は null（＝今までの勧めへ）。
-    /// NVIDIA の板＝ドライバの版で cu130／cu126 を選ぶ。AMD の板＝Radeon 用。
+    /// NVIDIA の板＝ドライバの版で cu130／cu126 を選ぶ（<b>どちらの下限にも届かない回は null</b>＝動かない物を
+    /// 選んでおかず、一覧ぜんぶからの勧めに任せる）。AMD の板＝Radeon 用。
     /// </summary>
     public static string? VariantForGpu(
         Services.Control.GpuEntry? gpu, IReadOnlyList<string> choices, DriverProbe probe)
@@ -419,12 +427,18 @@ public sealed class FirstRunViewModel : ObservableObject
             return null;
         }
 
-        // ドライバの版が読めていない回は、板が名乗る版（NVIDIA の道具が読んだ物）を足す。
-        var withDriver = string.IsNullOrWhiteSpace(probe.DriverVersion) && !string.IsNullOrWhiteSpace(gpu.DriverVersion)
+        var withDriver = WithBoardDriver(probe, gpu);
+        var chosen = VariantRecommendation.Recommend(cuda, withDriver);
+        return VariantRecommendation.IsBelowMinimum(chosen, withDriver.DriverVersion) ? null : chosen;
+    }
+
+    /// <summary>ドライバの版が読めていない回は、NVIDIA の板が名乗る版（NVIDIA の道具が読んだ物）を足す。</summary>
+    private static DriverProbe WithBoardDriver(DriverProbe probe, Services.Control.GpuEntry gpu) =>
+        gpu.Vendor == "nvidia"
+        && string.IsNullOrWhiteSpace(probe.DriverVersion)
+        && !string.IsNullOrWhiteSpace(gpu.DriverVersion)
             ? probe with { DriverVersion = gpu.DriverVersion }
             : probe;
-        return VariantRecommendation.Recommend(cuda, withDriver);
-    }
 
     /// <summary>
     /// 決まりで選ばれた板が、いま選んである動かし方の板か（＝その板を設定に覚えてよいか）。
@@ -1039,22 +1053,37 @@ public sealed class FirstRunViewModel : ObservableObject
     public bool VariantFromSettings => _variantFromSettings;
 
     /// <summary>
-    /// これから落とす量と時間の 1 行（`v2-copy.md` §2 段 2）。
+    /// はじめの準備で落とす量の合計（動かし方ごと・<b>純関数</b>）。
     /// <b>丸めた散文の定数</b>である（`v2-spec.md` §1-3＝実数は詳細の中に <c>GiB</c> のまま残す）。
-    /// 数は憲章 §4 の「数字の 1 枚表」だけを引く。
+    /// 綴りは「全文を見る」で開く一覧（`licenses/first-run-notices.md` §D の表）と同じにし、
+    /// 取得の一覧（`ledger/*.json`）の合計との一致は試験（<c>FirstRunSizeTests</c>）が見張る。
     /// </summary>
-    public const string PlanLine =
-        "これから約 5.3 GB をダウンロードします。10 分ほどかかります（回線の速さによります）。";
+    public static string DownloadSizeFor(string? variant)
+    {
+        if (RuntimeVariants.IsCpuFast(variant))
+        {
+            return "約 1.8 GB";
+        }
 
-    /// <summary>
-    /// 同・CPU（高速）を選んでいる回（小さい一式 約 30 MB ＋ v5 の声のデータ 1.76 GB ＋ Microsoft の部品）。
-    /// </summary>
-    public const string PlanLineCpuFast =
-        "これから約 1.8 GB をダウンロードします。数分かかります（回線の速さによります）。";
+        if (RuntimeVariants.IsRocm(variant))
+        {
+            // GPU の世代で変わる（ほかは 1 つに決まる）。
+            return "約 4.8〜5.3 GB";
+        }
 
-    /// <summary>これから落とす量の 1 行を選ぶ（<b>純関数</b>）。</summary>
+        return variant?.Trim() switch
+        {
+            RuntimeVariants.Cpu => "約 3.8 GB",
+            RuntimeVariants.Cu126 => "約 6.3 GB",
+            _ => "約 5.6 GB",
+        };
+    }
+
+    /// <summary>これから落とす量と時間の 1 行（`v2-copy.md` §2 段 2・<b>純関数</b>）。</summary>
     public static string PlanLineFor(string? variant) =>
-        RuntimeVariants.IsCpuFast(variant) ? PlanLineCpuFast : PlanLine;
+        "これから" + DownloadSizeFor(variant) + " をダウンロードします。"
+        + (RuntimeVariants.IsCpuFast(variant) ? "数分" : "10 分ほど")
+        + "かかります（回線の速さによります）。";
 
     /// <summary>
     /// <b>なぜ落とすのか</b>の 1 行（`v2-copy.md` §2 段 1 の 3 行目と<b>同じ 1 文</b>）。
@@ -1069,29 +1098,35 @@ public sealed class FirstRunViewModel : ObservableObject
 
     /// <summary>
     /// お知らせの要約の前半（動かし方で変わるのは、間に入る量と時間だけ）。
+    /// <b>「入っていない」と言い切らない</b>＝読み上げのプログラムの写しと <c>irodori-cpu.exe</c> は
+    /// アプリに入っている（`licenses/first-run-notices.md` の冒頭）。
     /// </summary>
     private const string NoticesSummaryHead =
         "このアプリは、ほかの方が作ったプログラムと音声モデルを使って動きます。\n"
-        + "それらはこのアプリには入っていないので、これからこのパソコンへダウンロードします";
+        + "その大部分はこのアプリには入っていないので、これからこのパソコンへダウンロードします";
 
     private const string NoticesSummaryTail =
         "\nほかの方が作った物を勝手に配って回らない方針だからです。\n"
         + "それぞれに作者と利用条件があり、その全文はダウンロードのあと、このパソコンにも残ります。";
 
+    /// <summary>CPU（高速）の回だけ足す 1 文＝計算に使うプログラムは、はじめからアプリに入っている。</summary>
+    private const string NoticesSummaryCpuFastTail =
+        "\n計算に使う irodori-cpu は、公開されている元のプログラムに手を入れた物を、"
+        + "許諾文を添えてこのアプリに入れてあります。";
+
     /// <summary>途中でやめられることを告げる 1 行（`v2-copy.md` §2 段 2）。</summary>
     public const string ResumeLine = "途中でやめられます。次に開いたときは、続きから始めます。";
 
-    /// <summary>お知らせの段の要約（`v2-copy.md` §2 段 1＝全文は〔全文を見る〕で開く）。</summary>
-    public const string NoticesSummary =
-        NoticesSummaryHead + "（約 5.3 GB・10 分ほど）。" + NoticesSummaryTail;
-
-    /// <summary>同・CPU（高速）で準備する回。</summary>
-    public const string NoticesSummaryCpuFast =
-        NoticesSummaryHead + "（約 1.8 GB・数分）。" + NoticesSummaryTail;
-
-    /// <summary>お知らせの要約を選ぶ（<b>純関数</b>）。この段でも、勧めが決まれば量は判っている。</summary>
-    public static string NoticesSummaryFor(string? variant) =>
-        RuntimeVariants.IsCpuFast(variant) ? NoticesSummaryCpuFast : NoticesSummary;
+    /// <summary>
+    /// お知らせの段の要約（`v2-copy.md` §2 段 1＝全文は〔全文を見る〕で開く・<b>純関数</b>）。
+    /// この段でも、勧めが決まれば量は判っている。
+    /// </summary>
+    public static string NoticesSummaryFor(string? variant)
+    {
+        var fast = RuntimeVariants.IsCpuFast(variant);
+        return NoticesSummaryHead + "（" + DownloadSizeFor(variant) + "・" + (fast ? "数分" : "10 分ほど") + "）。"
+            + NoticesSummaryTail + (fast ? NoticesSummaryCpuFastTail : string.Empty);
+    }
 
     /// <summary>準備中に常設で出す 1 行（`v2-copy.md` §2 段 3）。</summary>
     public const string WaitLine =
@@ -1552,7 +1587,7 @@ public sealed class FirstRunViewModel : ObservableObject
     /// 「いま何をしているか」の 1 行を組む（<b>純関数</b>・`v2-copy.md` §2 段 3＝<b>5 文のどれか 1 つ</b>）。
     /// <para>
     /// <b>数を添えない</b>（是正・検分＝`v2-spec.md` §1-3）＝利用者向けの面に出す数は
-    /// ⑴ 割合（<c>42 %</c>）⑵ 丸めた残り（<c>あと 6 分ほど</c>）⑶ 散文の総量（<c>約 5.3 GB</c>）の
+    /// ⑴ 割合（<c>42 %</c>）⑵ 丸めた残り（<c>あと 6 分ほど</c>）⑶ 散文の総量（<see cref="DownloadSizeFor"/>）の
     /// 3 つだけで、<b>この 3 つ以外の数を利用者向けの面に書かない</b>。実測の内訳は
     /// <see cref="ProgressDetailText"/>／<see cref="SizeText"/>（＝詳細の中）に <c>GiB</c> のまま残る。
     /// </para>

@@ -68,7 +68,7 @@ public static class SmartAppControlNotice
         "Smart App Control",
 
         // CPU（高速）＝止められるのは拡張ではなく子の実行ファイル（python の Popen）。その失敗は
-        // 「[WinError 4551] 〈OS の文〉」の形で来るので、番号で見れば機体の表示言語に依らない。
+        // 「irodori-cpu could not be started: [WinError 4551] 〈OS の文〉」の形で来るので、番号で見れば機体の表示言語に依らない。
         "WinError 4551",
     ];
 

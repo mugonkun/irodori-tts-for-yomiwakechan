@@ -62,7 +62,8 @@
 
         <!-- 品質の 2 択＝既存の 10／40 の釦をそのまま読み替える（id は 1 字も替えない）。 -->
         <TextBlock Text="{x:Static vm:UiStrings.TryQualityLabel}" FontWeight="Bold" />
-        <StackPanel Orientation="Horizontal" Margin="0,2,0,10">
+        <StackPanel Orientation="Horizontal" Margin="0,2,0,0"
+                    IsEnabled="{Binding QualityEnabled, Mode=OneWay}">
           <Button Content="{x:Static vm:UiStrings.TryQualityFast}" MinWidth="72" Padding="10,3" Margin="0,0,6,0"
                   AutomationProperties.AutomationId="TryStepsPreset10"
                   Click="OnSteps10Click" />
@@ -70,8 +71,13 @@
                   AutomationProperties.AutomationId="TryStepsPreset40"
                   Click="OnSteps40Click" />
         </StackPanel>
+        <!-- v5 の声のデータ＝2 択は効かない。押せない理由を 1 行で言う。 -->
+        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Foreground="#666666"
+                   AutomationProperties.AutomationId="TryQualityNoteText"
+                   Visibility="{Binding QualityNoteVisible, Converter={StaticResource BoolToVis}}"
+                   Text="{x:Static vm:UiStrings.TryQualityNotUsed}" />
 
-        <TextBlock Text="{x:Static vm:UiStrings.TryCaptionLabel}" FontWeight="Bold" TextWrapping="Wrap" />
+        <TextBlock Margin="0,10,0,0" Text="{x:Static vm:UiStrings.TryCaptionLabel}" FontWeight="Bold" TextWrapping="Wrap" />
         <TextBox Margin="0,2,0,10" Height="60" AcceptsReturn="True" TextWrapping="Wrap"
                  VerticalScrollBarVisibility="Auto"
                  AutomationProperties.AutomationId="TryCaptionBox"
@@ -89,6 +95,7 @@
             <TextBlock Text="{x:Static vm:UiStrings.TryStepsLabel}" />
             <TextBox Margin="0,2,0,8"
                      AutomationProperties.AutomationId="TryStepsBox"
+                     IsEnabled="{Binding QualityEnabled, Mode=OneWay}"
                      Text="{Binding NumStepsInput, UpdateSourceTrigger=LostFocus}" />
 
             <TextBlock Text="{x:Static vm:UiStrings.TryCfgTextLabel}" />

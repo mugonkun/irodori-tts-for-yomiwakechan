@@ -140,12 +140,13 @@ $T = [ordered]@{
     AskVoices    = New-JpText 0x8A71,0x8005,0x3068,0x8A2D,0x5B9A
     # ^ both markers are kept ONLY so stage 7 and 8 can prove the two questions are GONE (decisions
     #   132/133 removed them from CurUninstallStepChanged). Nothing answers them any more.
-    # .iss [Messages] ja.ReadyLabel2a/2b: the 'about' of 'about 96 MB' (U+7D04). The full phrase the
-    # ready page must carry is built from this plus ASCII: '<U+7D04> 96 MB'.
-    # Stage G (2026-09-11) re-based both halves of this sentence: the {app} figure moved 106 MiB ->
-    # 96 MB (v2.0.0 ships a 61,779,808 B exe and a 34,088,381 B tree, so [Files] + the unins000 pair
-    # comes to 100,185,593 B / 100,118,243 B = 95.5 MiB), and the units on this page are now the
-    # decimal ones the charter 6-1 demands of a user-read screen ('GB', not 'GiB').
+    # .iss [Messages] ja.ReadyLabel2a/2b: the 'about' of 'about 80 MB' (U+7D04). The full phrase the
+    # ready page must carry is built from this plus ASCII: '<U+7D04> 80 MB'.
+    # v2.2.0 (2026-12-29) re-based the {app} figure 96 MB -> 80 MB (96 dated from v2.0.0; the preset
+    # voices and the exe have shrunk since; the sum is in the comment above [Messages] in the .iss).
+    # The download on the same line is now 'about 2-6 GB', because it depends on the way of running.
+    # The units on this page are the decimal ones the charter 6-1 demands of a user-read screen
+    # ('GB', not 'GiB').
     ReadySize    = New-JpText 0x7D04
     # launcher FirstRunViewModel.Title(Notices) marker: 'the third party notices'
     NoticeTitle  = New-JpText 0x7B2C,0x4E09,0x8005,0x7269,0x306E,0x901A,0x77E5
@@ -1255,7 +1256,7 @@ function Invoke-Stage2 {
         # Stage G: the page now rounds to GB (charter 6-1: the screen says GB, the ledger keeps GiB),
         # so this gate looks for 'GB' and REFUSES a 'GiB' anywhere on the page -- that way the gate
         # catches a relapse instead of locking the stale 1024-based spelling in (medium 18 / 26).
-        $wantSize = $T.ReadySize + ' 96 MB'
+        $wantSize = $T.ReadySize + ' 80 MB'
         $sizeOk = ($readyText -like ('*' + $wantSize + '*')) -and
                   ($readyText -like '*GB*') -and -not ($readyText -like '*GiB*')
         Add-Step 'stage 2: the ready page carries the size sentence from [Messages]' $sizeOk (

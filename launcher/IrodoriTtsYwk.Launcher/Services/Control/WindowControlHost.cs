@@ -106,21 +106,36 @@ public sealed class WindowControlHost : IControlHost
         return _dispatcher.InvokeAsync(() =>
         {
             var settings = AppServices.Settings;
-            settings.GpuUuid = gpu.Uuid;
-            settings.GpuName = gpu.Name;
-
-            // RTX ⇔ Radeon をまたぐ回は実行系も替える（その実行系が取得済みのときだけ）。
-            if (!string.IsNullOrWhiteSpace(gpu.Variant)
-                && !SameRuntime(gpu.Variant, settings.Variant)
-                && _paths.ResolvePythonExe(gpu.Variant) is not null)
-            {
-                settings.Variant = gpu.Variant;
-            }
-
+            ApplySelection(settings, gpu, variant => _paths.ResolvePythonExe(variant) is not null);
             AppServices.SaveSettings();
             _model.ReapplySettings();
             _model.AppendLog("読み分けちゃん2 からの指定で、使う GPU を「" + gpu.Name + "」にしました。");
         }).Task;
+    }
+
+    /// <summary>
+    /// 選んだ板を設定に書く（<b>窓も檔も触らない</b>）。RTX ⇔ Radeon、CPU → GPU をまたぐ回は実行系も替える
+    /// （その実行系が取得済みのときだけ）。
+    /// <para>
+    /// 実行系を替える回は、設定の画面と同じく<b>その動かし方の既定も敷く</b>＝綴りだけを書き換えていたころは、
+    /// Radeon → CPU → Radeon と戻った利用者の起動時の準備運転が、切れたまま残った。
+    /// </para>
+    /// </summary>
+    public static void ApplySelection(LauncherSettings settings, GpuEntry gpu, Func<string, bool> installed)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(gpu);
+        ArgumentNullException.ThrowIfNull(installed);
+
+        if (!string.IsNullOrWhiteSpace(gpu.Variant)
+            && !SameRuntime(gpu.Variant, settings.Variant)
+            && installed(gpu.Variant))
+        {
+            Settings.SettingsDefaults.ApplyVariant(settings, gpu.Variant);
+        }
+
+        settings.GpuUuid = gpu.Uuid;
+        settings.GpuName = gpu.Name;
     }
 
     public async Task QuiesceAsync(CancellationToken cancellationToken)

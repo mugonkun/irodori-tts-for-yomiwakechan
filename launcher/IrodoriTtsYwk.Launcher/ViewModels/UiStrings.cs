@@ -167,6 +167,10 @@ public static class UiStrings
     /// <summary>部品を取得すれば使える板の添え書き。</summary>
     public const string GpuPickerNeedsAcquisitionSuffix = "　— はじめに、動かすための一式の取得が要ります";
 
+    public const string GpuPickerDriverTooOldFormat =
+        "グラフィックスドライバが古いため、この GPU には切り替えられません"
+        + "（いまの版 {0}・{1} 以上が必要です）。ドライバを更新してからお試しください。";
+
     public const string GpuPickerUnusable = "この GPU は使えません。";
 
     public const string GpuPickerListFailed = "GPU を調べられませんでした。";
@@ -365,6 +369,11 @@ public static class UiStrings
 
     /// <summary>品質＝高品質（旧「きれい」←旧 釦「40」）。</summary>
     public const string TryQualityFine = "高品質";
+
+    /// <summary>品質の 2 択が効かない回（v5 の声のデータ）の註。</summary>
+    public const string TryQualityNotUsed =
+        "いまの声のデータでは、品質の切り替えは効きません（いつも同じ品質で読みます）。"
+        + "音質と速さは「設定」の「詳細」で変えられます。";
 
     /// <summary>キャプション（演技指示）（旧「話し方の指示」←旧「演技指示（caption・空＝既定）」）。</summary>
     public const string TryCaptionLabel = "キャプション（演技指示・任意・例：明るく／落ち着いて）";
@@ -747,7 +756,7 @@ public static class UiStrings
 
     /// <summary>末尾の註（旧「実行系・モデル・vc_redist は配布物に入っていません。…」）。</summary>
     public const string AboutLicensesNote =
-        "動かすための一式と声のデータは、このアプリには入っていません。"
+        "動かすための一式の大部分と声のデータは、このアプリには入っていません。"
         + "はじめの準備のときに、公式の配布元からこのパソコンへダウンロードします。"
         + "それぞれのライセンス文も一緒に入ります。";
 

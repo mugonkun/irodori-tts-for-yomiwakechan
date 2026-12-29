@@ -292,8 +292,10 @@ public sealed class StatusViewModel : ObservableObject
         var text = reason.Trim();
 
         // スマート アプリ コントロールに止められた回は、取り直しても直らない（CPU（高速）の子の失敗は
-        // 「OSError: [WinError 4551] …」と綴られ、下の標識の OSError に当たってしまう）。
-        if (SmartAppControlNotice.Blocked(text))
+        // 「irodori-cpu could not be started: [WinError 4551] …」と綴られ、後ろに続く OS の文は下の標識に当たる事が在る）。
+        // ほかの理由で実行ファイルを起こせなかった回も同じ（OS の文が下の標識に当たる事が在る）。
+        if (SmartAppControlNotice.Blocked(text)
+            || text.Contains(BandText.CpuFastExeStartFailedMarker, StringComparison.Ordinal))
         {
             return false;
         }

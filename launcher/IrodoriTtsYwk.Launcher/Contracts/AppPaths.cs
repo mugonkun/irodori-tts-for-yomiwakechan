@@ -212,14 +212,21 @@ public sealed class AppPaths
         CpuFastExeOverride ?? Path.Combine(AppDir, CpuFastDirName, CpuFastExeName);
 
     /// <summary>
-    /// CPU（高速）を<b>選ばせてよいか</b>＝一式の台帳・v5 のモデルの台帳・実行ファイルの 3 つが揃っているか
-    /// （<c>docs/design/cpu-fast.md</c> §7）。一覧・門・勧めは、みなこの 1 つを見る。
+    /// この機体の CPU が AVX2 を持つか（既定＝実際に見る。試験は値を差す）。無い機体では CPU（高速）の
+    /// 読み上げ器が実時間より遅い（実測）ので、選ばせない。
+    /// </summary>
+    public bool HasAvx2 { get; init; } = Services.Gpu.CpuFeatures.HasAvx2;
+
+    /// <summary>
+    /// CPU（高速）を<b>選ばせてよいか</b>＝CPU が AVX2 を持ち、一式の台帳・v5 のモデルの台帳・実行ファイルの
+    /// 3 つが揃っているか（<c>docs/design/cpu-fast.md</c> §7）。一覧・門・勧めは、みなこの 1 つを見る。
     /// </summary>
     /// <param name="fileExists">檔の在否（既定＝実際の檔検査。試験は述語を差す）。</param>
     public bool CanOfferCpuFast(Func<string, bool>? fileExists = null)
     {
         fileExists ??= File.Exists;
-        return fileExists(LedgerPath(RuntimeVariants.LedgerName(RuntimeVariants.CpuFast)))
+        return HasAvx2
+               && fileExists(LedgerPath(RuntimeVariants.LedgerName(RuntimeVariants.CpuFast)))
                && fileExists(LedgerPath(Services.Ledger.LedgerFileNames.ModelsV5))
                && fileExists(CpuFastExePath);
     }

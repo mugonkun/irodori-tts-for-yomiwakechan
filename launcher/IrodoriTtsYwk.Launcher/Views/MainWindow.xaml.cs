@@ -460,6 +460,11 @@ public partial class MainWindow : Window
                 return UiStrings.GpuPickerUnusable;
             }
 
+            if (GpuPickerViewModel.DriverTooOldLine(cuda, driverVersion) is { } tooOld)
+            {
+                return tooOld;
+            }
+
             variant = Services.Gpu.VariantRecommendation.Recommend(
                 cuda, new Services.Gpu.DriverProbe(driverVersion, 1, Probed: true));
         }

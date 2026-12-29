@@ -121,7 +121,14 @@ public sealed class GpuPickerViewModel : ObservableObject
     }
 
     /// <summary>選ぶ欄を出すか＝選べる板が 2 枚以上（1 枚だけの人には名前だけ）。</summary>
-    public bool HasChoice => Rows.Count(static r => r.Selectable) >= 2 || SelectedBoardMissing;
+    public bool HasChoice =>
+        Rows.Count(static r => r.Selectable) >= 2 || SelectedBoardMissing || CanLeaveCpu;
+
+    /// <summary>
+    /// CPU で動かしていて、選べる板が在る＝1 枚だけでも、その板へ戻る釦を出す
+    /// （無いと、戻る路が 設定 › 詳細 の「動かし方」しか残らない）。
+    /// </summary>
+    private bool CanLeaveCpu => _runsOnCpu && Rows.Any(static r => r.Selectable);
 
     /// <summary>
     /// 選んである板が一覧に居ない（外した・差し替えた）＝選べる板が 1 枚でも、選ぶ欄と釦を出す
@@ -133,7 +140,7 @@ public sealed class GpuPickerViewModel : ObservableObject
         && Rows.All(r => r.Id != _selectedIdFromControl);
 
     /// <summary>一覧に在る（選べない物も含む）板の数が 2 枚以上か＝使えない板の理由を見せる値打ちが在る。</summary>
-    public bool HasList => Rows.Count >= 2 || SelectedBoardMissing;
+    public bool HasList => Rows.Count >= 2 || SelectedBoardMissing || CanLeaveCpu;
 
     /// <summary>〔切り替える〕を押せるか＝選べる行を選んでいて、いまの板と違い、ほかの操作が進んでいない。</summary>
     public bool CanSwitch =>
@@ -211,6 +218,25 @@ public sealed class GpuPickerViewModel : ObservableObject
     /// <summary>部品を取得すれば使える板か（<b>純関数</b>）。</summary>
     public static bool NeedsAcquisition(GpuEntry entry) =>
         !entry.Usable && entry.ReasonCode == ControlContract.GpuRuntimeNotInstalled;
+
+    /// <summary>
+    /// ドライバが古くて、選べる RTX 用のどれも動かない回の 1 行（<b>純関数</b>・動く物が在る・版が判らない回は null）。
+    /// 読み上げを止めて取得を開く前に断る＝動かない動かし方を設定に残さない。
+    /// </summary>
+    public static string? DriverTooOldLine(IReadOnlyList<string> cudaVariants, string? driverVersion)
+    {
+        ArgumentNullException.ThrowIfNull(cudaVariants);
+        if (cudaVariants.Count == 0
+            || cudaVariants.Any(v => !Services.Gpu.VariantRecommendation.IsBelowMinimum(v, driverVersion)))
+        {
+            return null;
+        }
+
+        // 並びは新しい順＝最後の物の下限が、いちばん低い。
+        return string.Format(
+            System.Globalization.CultureInfo.InvariantCulture, UiStrings.GpuPickerDriverTooOldFormat,
+            driverVersion!.Trim(), Contracts.DriverRequirement.Minimum(cudaVariants[^1]));
+    }
 
     /// <summary>1 行の字を組む（<b>純関数</b>）。</summary>
     public static string LabelFor(GpuEntry entry)
@@ -292,7 +318,13 @@ public sealed class GpuPickerViewModel : ObservableObject
     public void ApplyControl(
         string? controlState, string? currentId, string? selectedId, string? targetId = null, bool runsOnCpu = false)
     {
-        _runsOnCpu = runsOnCpu;
+        if (_runsOnCpu != runsOnCpu)
+        {
+            _runsOnCpu = runsOnCpu;
+            RaisePropertyChanged(nameof(HasChoice));
+            RaisePropertyChanged(nameof(HasList));
+        }
+
         if (_selectedIdFromControl != selectedId)
         {
             _selectedIdFromControl = selectedId;

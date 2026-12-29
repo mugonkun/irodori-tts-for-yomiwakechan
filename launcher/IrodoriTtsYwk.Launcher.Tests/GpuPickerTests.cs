@@ -253,6 +253,18 @@ public sealed class GpuPickerTests
     }
 
     [Fact]
+    public void 決まりの板のドライバがどの下限にも届かない回は決めずに一覧からの勧めへ渡す()
+    {
+        string[] choices = ["cu130", "cu126", "cpu-fast", "cpu"];
+        var old = new DriverProbe("474.11", 1, true);
+        var gtx = Board("NVIDIA GeForce GTX 1060", 6 * GiB);
+        Assert.Null(FirstRunViewModel.VariantForGpu(gtx, choices, old));
+        Assert.Null(FirstRunViewModel.VariantForGpu(gtx with { DriverVersion = "474.11" }, choices, DriverProbe.Unknown));
+        Assert.Equal("cpu-fast", VariantRecommendation.Recommend(choices, old, hasAvx2: true));
+        Assert.Equal("cpu", VariantRecommendation.Recommend(choices, old, hasAvx2: false));
+    }
+
+    [Fact]
     public void 決まりの板がRadeonならRadeon用を選ぶ()
     {
         string[] choices = ["cu130", "cu126", "rocm-gfx1151", "cpu"];

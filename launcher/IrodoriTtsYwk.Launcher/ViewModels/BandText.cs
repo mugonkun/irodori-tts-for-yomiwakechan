@@ -348,6 +348,16 @@ public static class BandText
     public const string CpuFastExeMissingReason =
         "CPU（高速）の実行ファイル（irodori-cpu.exe）が見つかりません。アプリを入れ直してください。";
 
+    /// <summary>CPU が AVX2 を持たないので起こさなかった回の内部の 1 行（綴るのも見分けるのも同上）。</summary>
+    public const string CpuFastNeedsAvx2Reason =
+        "このパソコンの CPU は AVX2 に対応していないので、CPU（高速）は使えません。";
+
+    /// <summary>
+    /// 実行ファイルは在るのに起こせなかった回に、読み上げ側が綴る句（<c>server/ywk_cpu_backend.py</c>）。
+    /// <c>runtime.error</c> で届くので「モデルの読込に失敗」の頭が付くが、声のデータの問題ではない。
+    /// </summary>
+    public const string CpuFastExeStartFailedMarker = "irodori-cpu could not be started";
+
     private const string GpuNotFoundMarker = " が見つかりません。設定で GPU を選び直してください。";
     private const string DriverRefusalMarker = "このドライバ（";
     private const string DriverRefusalNoAlternative = UiStrings.SwitchInFirstRun + "。";
@@ -582,6 +592,30 @@ public static class BandText
                 "読み上げに必要なファイルが見つかりません。",
                 "CPU（高速）で使うファイル（irodori-cpu.exe）がありません"
                     + "（ウイルス対策ソフトが取り除いたときなどに起きます）。"
+                    + "アプリを入れ直すか、設定の「詳細」で別の動かし方を選んでください。",
+                "設定の詳細を開く",
+                BandActionKind.OpenSettings);
+        }
+
+        // AVX2 の無い CPU＝入れ直しても直らない。別の動かし方へ。
+        if (string.Equals(reason, CpuFastNeedsAvx2Reason, StringComparison.Ordinal))
+        {
+            return Fail(
+                "この動かし方は、このパソコンでは使えません。",
+                "CPU（高速）は、AVX2 に対応した CPU でだけ動きます。"
+                    + "設定の「詳細」で別の動かし方を選んでください。",
+                "設定の詳細を開く",
+                BandActionKind.OpenSettings);
+        }
+
+        // 実行ファイルは在るのに起こせない（ウイルス対策ソフトが止めた・檔が壊れた）＝これも、はじめの準備では
+        // 直らない。下の「モデルの読込に失敗」の枝より先に見る。
+        if (reason.Contains(CpuFastExeStartFailedMarker, StringComparison.Ordinal))
+        {
+            return Fail(
+                "読み上げに必要なファイルを動かせませんでした。",
+                "CPU（高速）で使うファイル（irodori-cpu.exe）が動きません"
+                    + "（ウイルス対策ソフトが止めたときや、ファイルが壊れたときなどに起きます）。"
                     + "アプリを入れ直すか、設定の「詳細」で別の動かし方を選んでください。",
                 "設定の詳細を開く",
                 BandActionKind.OpenSettings);
