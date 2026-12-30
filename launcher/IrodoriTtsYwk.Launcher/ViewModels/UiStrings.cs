@@ -127,6 +127,14 @@ public static class UiStrings
     public const string GpuPickerMissingNote =
         "選んであった GPU が見つかりません。使う GPU を選んで〔切り替える〕を押してください。";
 
+    /// <summary>
+    /// 確かめた世代（gfx1102）の、確かめていない板（RX 7600 XT など）の断り＝はじめの準備の 1 行の続きと、
+    /// 「使う GPU」で選んでいる間の註（司令官の指示 2026-12-30）。
+    /// </summary>
+    public const string UnverifiedBoardNote =
+        "この GPU では、まだ動作を確認できていません（同じ世代の Radeon RX 7600 では確認済みです）。"
+        + "動いた場合も、動かなかった場合も、結果をお知らせいただけると助かります。";
+
     /// <summary>旧世代の試作の板の添え書き（RX 6000／RX 5700）。</summary>
     public const string GpuPickerLegacySuffix = "（試作・動作未確認・旧世代）";
 
@@ -139,7 +147,7 @@ public static class UiStrings
 
     /// <summary>コピーした後の 1 行。</summary>
     public const string GpuReportCopied =
-        "短いまとめ（GPU の名前・ドライバ・結果・かかった秒数）をコピーしました。"
+        "短いまとめ（GPU の名前・ドライバ・動かし方・結果・不具合の数・かかった秒数）をコピーしました。"
         + "X の @yomiwakechan 宛てに、貼り付けて送ってください（このアプリが自動で送ることはありません）。"
         + "くわしい記録が要るときは、〔このアプリについて〕の〔報告用のログを保存〕でできるファイルを DM で送ってください。";
 
@@ -631,6 +639,15 @@ public static class UiStrings
         "「人物像」の言葉だけで作る声を、はじめに 1 度作って使い続けます。文ごとに別の人の声になったり、"
         + "こもったりしにくくなります。声ごとに、最初の 1 回だけ、数秒から十数秒長くかかります。"
         + "入れると、今までとは別の声になります。音声ファイルから作った声は変わりません。";
+
+    /// <summary>gfx1151 以外の Radeon だけ＝v2.2.1 までの遅い形に戻す（司令官の指示 2026-12-30）。</summary>
+    public const string SettingsRadeonSafeModeCheck = "安全な動かし方にする（遅くなります）";
+
+    /// <summary>その註。〔適用〕だけでは起こし直さないので、いつ効くかを末尾で言う。</summary>
+    public const string SettingsRadeonSafeModeNote =
+        "Radeon RX 9000／7000／6000 シリーズと RX 5700／5600 XT は、速い動かし方が既定です（v2.2.2 から）。"
+        + "画面が暗くなる・読み上げが失敗する・起動できないなどの不具合が出たときに✓を入れて、〔適用〕を押してください。"
+        + "読み上げは数倍遅くなります。（アプリを開き直すと効きます）";
 
     /// <summary>詳細 3 行目＝音質と速さ（旧「精度（上級者）」）。</summary>
     public const string SettingsPrecisionLabel = "音質と速さ";

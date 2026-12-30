@@ -111,21 +111,21 @@ public sealed class GpuPickerViewModel : ObservableObject
     {
         SwitchCommand = new AsyncRelayCommand(SwitchAsync, () => CanSwitch);
         RefreshCommand = new AsyncRelayCommand(() => RefreshAsync(refresh: true));
-        ReportCommand = new RelayCommand(Report, () => ReportAction is not null);
+        ReportCommand = new AsyncRelayCommand(ReportAsync, () => ReportAction is not null);
     }
 
     /// <summary>
     /// 知らせるのに要る中身をコピーする手（主窓が差す）。返り＝画面に出す 1 行。
     /// </summary>
-    public Func<string?>? ReportAction { get; set; }
+    public Func<Task<string?>>? ReportAction { get; set; }
 
-    public RelayCommand ReportCommand { get; }
+    public AsyncRelayCommand ReportCommand { get; }
 
-    private void Report()
+    private async Task ReportAsync()
     {
         if (ReportAction is { } action)
         {
-            Message = action() ?? string.Empty;
+            Message = await action().ConfigureAwait(true) ?? string.Empty;
         }
     }
 
@@ -235,8 +235,10 @@ public sealed class GpuPickerViewModel : ObservableObject
     /// <summary>試作の板（使えるが、実機で確かめていない世代）を選んでいるか。</summary>
     public bool SelectedIsExperimental => _selected is { Entry: { } e } && IsExperimental(e);
 
-    /// <summary>〔結果の知らせ方〕を出すか＝試作の板を選んでいる間と、切り替えられなかった後。</summary>
-    public bool ReportVisible => ReportAction is not null && (SelectedIsExperimental || _switchFailed);
+    /// <summary>〔結果の知らせ方〕を出すか＝試作の板か、速い動かし方が既定の板を選んでいる間と、切り替えられなかった後。</summary>
+    public bool ReportVisible =>
+        ReportAction is not null
+        && (SelectedIsExperimental || _switchFailed || _selected is { Entry: { } e } && IsFastPath(e));
 
     /// <summary>
     /// 選んである板について、押す前に知らせる字（2 行ぶんの欄に出る）。
@@ -272,6 +274,11 @@ public sealed class GpuPickerViewModel : ObservableObject
                 }
             }
 
+            if (row.Entry is { } board && IsUnverifiedFastBoard(board))
+            {
+                lines.Add(UiStrings.UnverifiedBoardNote);
+            }
+
             if (row.NeedsAcquisition)
             {
                 lines.Add(UiStrings.GpuPickerAcquireNote);
@@ -286,6 +293,21 @@ public sealed class GpuPickerViewModel : ObservableObject
         !entry.Verified && (entry.Usable || NeedsAcquisition(entry)) && entry.Vendor == "amd"
         // 確かめた世代の、確かめていない板（Radeon 8050S）は試作ではない＝「動作は未確認」の添え書きだけ。
         && Contracts.RadeonGenerations.ForArch(entry.Arch) is not { Verified: true };
+
+    /// <summary>
+    /// 速い動かし方が既定の板か（<b>純関数</b>）＝gfx1151 以外の Radeon。確かめた板（RX 7600）でも、
+    /// 不具合を知らせる口は残す（司令官の指示 2026-12-30）。
+    /// </summary>
+    public static bool IsFastPath(GpuEntry entry) =>
+        entry.Vendor == "amd" && (entry.Usable || NeedsAcquisition(entry))
+        && Contracts.RadeonGenerations.ForArch(entry.Arch) is { FastPath: true };
+
+    /// <summary>
+    /// 確かめた世代の、確かめていない板か（<b>純関数</b>）＝RX 7600 XT など。<b>取得の前から</b>そう言う＝1〜3 GB を
+    /// 落としてから知る形にしない。8050S（gfx1151）は含めない＝字を変えない。
+    /// </summary>
+    public static bool IsUnverifiedFastBoard(GpuEntry entry) =>
+        IsFastPath(entry) && !IsExperimental(entry) && !entry.Verified;
 
     /// <summary>旧世代の試作の板か（<b>純関数</b>）＝RX 6000／RX 5700。</summary>
     public static bool IsLegacy(GpuEntry entry) =>
@@ -335,7 +357,7 @@ public sealed class GpuPickerViewModel : ObservableObject
                 ? UiStrings.GpuPickerLegacySuffix
                 : UiStrings.GpuPickerExperimentalSuffix;
         }
-        else if (entry.Usable && !entry.Verified)
+        else if ((entry.Usable && !entry.Verified) || IsUnverifiedFastBoard(entry))
         {
             label += UiStrings.GpuPickerUnverifiedSuffix;
         }

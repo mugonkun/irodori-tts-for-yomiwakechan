@@ -148,7 +148,7 @@ public sealed class SleepWakeScreenTests
     }
 
     [Fact]
-    public void Radeon用は選んだ板だけを子に見せ試作の世代は復号をCPUに置く()
+    public void Radeon用は選んだ板だけを子に見せ復号もGPUに置く()
     {
         var paths = new AppPaths(@"C:\app", @"C:\app", @"C:\data\runtime", @"C:\data", developerMode: false);
 
@@ -164,13 +164,14 @@ public sealed class SleepWakeScreenTests
         Assert.Equal("cuda:0", env[ServerEnvironment.ModelDevice]);
         Assert.Equal("1", env[ServerEnvironment.HipVisibleDevices]);
 
-        // 試作の世代（RX 7900）＝復号は CPU。精度は載せない（子が、置き場に合わせて決める）。
+        // RX 7900＝復号も GPU（司令官の指示 2026-12-30）。精度は載せない（子が、置き場に合わせて決める）。
         var experimental = new LauncherSettings { Variant = "rocm-gfx1100" };
         env = ServerEnvironment.Build(experimental, paths, gpuIndex: 0);
         Assert.Equal("cuda:0", env[ServerEnvironment.ModelDevice]);
-        Assert.Equal("cpu", env[ServerEnvironment.CodecDevice]);
+        Assert.Equal("cuda:0", env[ServerEnvironment.CodecDevice]);
         Assert.False(env.ContainsKey(ServerEnvironment.CodecPrecision));
-        Assert.True(ServerEnvironment.CodecOnCpu("rocm-gfx1201"));
+        Assert.False(ServerEnvironment.CodecOnCpu("rocm-gfx1201"));
+        Assert.True(ServerEnvironment.CodecOnCpu("rocm-gfx1201", safeMode: true));
         Assert.False(ServerEnvironment.CodecOnCpu("rocm-gfx1151"));
         Assert.False(ServerEnvironment.CodecOnCpu("cu130"));
 

@@ -59,9 +59,39 @@ public static class ServerEnvironment
     public const string HipVisibleDevices = "HIP_VISIBLE_DEVICES";
 
     /// <summary>
-    /// 音声の復号（コーデック）を CPU に置く動かし方か（<b>純関数</b>）＝試作の世代の Radeon。
+    /// 音声の復号（コーデック）を CPU に置く動かし方か（<b>純関数</b>）＝「安全な動かし方」
+    /// （<see cref="LauncherSettings.RadeonSafeMode"/>）を選んだ、gfx1151 以外の Radeon。
     /// </summary>
-    public static bool CodecOnCpu(string? variant) => RadeonGenerations.IsExperimental(variant);
+    public static bool CodecOnCpu(string? variant, bool safeMode = false) =>
+        RadeonGenerations.ForVariant(variant) is { } generation
+        && (generation.FastPath ? safeMode : !generation.Verified);
+
+    /// <summary>
+    /// 注意機構の速い道（AOTriton の mem-efficient attention）を開ける合図。torch 2.13 は RX 7000／9000 の
+    /// 一部で「experimental」として切っていて、使うにはこの環境変数が要る（RX 7600 の実測 2026-12-30＝
+    /// 同じ 31 件の合計 74.0 秒 → 44.8 秒・失敗 0・無音 0）。
+    /// </summary>
+    public const string AotritonExperimental = "TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL";
+
+    /// <summary><c>1</c>＝開ける。</summary>
+    public const string AotritonExperimentalOn = "1";
+
+    /// <summary>
+    /// 速い動かし方（復号も GPU・注意機構の速い道）で起こすか＝起こす時と、報告に「速い／安全」と書く時の両方がここを見る。
+    /// 開発の確かめ用の env が立っている回は偽（その回は本当に安全な形で動く）。
+    /// </summary>
+    public static bool FastPathOn(string? variant, bool safeMode) =>
+        RadeonGenerations.IsFastPath(variant) && !safeMode && !CodecCpuTrial(variant) && !LegacyTrial(variant);
+
+    /// <summary>開発の確かめ用＝復号だけ CPU に置く（<c>YWK_LAUNCHER_CODEC_CPU=1</c>）。</summary>
+    private static bool CodecCpuTrial(string? variant) =>
+        RuntimeVariants.UsesGpu(variant)
+        && System.Environment.GetEnvironmentVariable("YWK_LAUNCHER_CODEC_CPU") == "1";
+
+    /// <summary>開発の確かめ用＝旧世代の安全な形（モデル fp32・復号 CPU）で起こす（<c>YWK_LAUNCHER_LEGACY_RADEON=1</c>）。</summary>
+    private static bool LegacyTrial(string? variant) =>
+        RuntimeVariants.IsRocm(variant)
+        && System.Environment.GetEnvironmentVariable("YWK_LAUNCHER_LEGACY_RADEON") == "1";
 
     /// <summary>
     /// wrapper への合図＝Radeon 用でも、モデルだけ fp32 を許す（復号が CPU の回に限る）。
@@ -69,15 +99,18 @@ public static class ServerEnvironment
     public const string RocmFp32Model = "YWK_ROCM_FP32_MODEL";
 
     /// <summary>
-    /// モデルを fp32 で動かす世代か（<b>純関数</b>）＝旧世代の試作（RX 6000／RX 5700）。
+    /// モデルを fp32 で動かすか（<b>純関数</b>）＝旧世代の試作（RX 6000／RX 5700）の、「安全な動かし方」の回だけ。
     /// <para>
     /// Radeon 用は bf16 に固定してきた（8060S で fp32 が 11 倍遅かった＝遅さの元は GPU での復号）。
     /// 旧世代は、bf16 が「使える」と答えるのに落ちた、という他の方の報告が複数在る。
-    /// 試作の世代は復号を CPU に置くので、fp32 の遅さの元（GPU での復号）は通らない。
-    /// どちらも旧世代の実機では確かめていない。
+    /// v2.2.1 まではそれを理由に、いつも fp32＋復号 CPU で起こしていたが、遅くて実用に耐えないので、既定は
+    /// ほかの世代と同じ bf16 にした（司令官の指示 2026-12-30）。落ちる機体は「安全な動かし方」で前の形に戻せる＝
+    /// その形では復号が CPU なので、fp32 の遅さの元（GPU での復号）は通らない。
+    /// どちらの形も旧世代の実機では確かめていない。
     /// </para>
     /// </summary>
-    public static bool ModelInFp32(string? variant) => RadeonGenerations.IsLegacy(variant);
+    public static bool ModelInFp32(string? variant, bool safeMode = false) =>
+        safeMode && RadeonGenerations.IsLegacy(variant);
 
     /// <summary>契約 ⑽＝ランチャが実際に開いた制御の口の番号（開けなかった回は載せない）。</summary>
     public const string ControlPort = "YWK_CONTROL_PORT";
@@ -240,19 +273,16 @@ public static class ServerEnvironment
         var hideOthers = RuntimeVariants.IsRocm(variant) && gpuIndex is int;
         var device = hideOthers ? DeviceString(variant, 0) : DeviceString(variant, gpuIndex);
 
-        // **試作の世代（RX 7000／9000）は、音声の復号を CPU に置く**（司令塔の判断 2026-12-24）＝
-        // GPU に置いて、画面が数秒おきに真っ暗になった・ドライバが時間切れになった、という報告が在る。
-        // 配信中に起きると事故になるので、確かめるまでは安全側に置く。確かめた世代（8060S）と RTX は今のまま。
-        // 開発の確かめ用＝env `YWK_LAUNCHER_CODEC_CPU=1` で、確かめた世代でも同じ置き方を試せる
-        // （試作の世代の板が手元に無いので、「復号だけ CPU」の組み合わせそのものは 8060S で確かめる）。
-        // 開発の確かめ用＝env `YWK_LAUNCHER_LEGACY_RADEON=1` で、確かめた世代でも旧世代と同じ動かし方
-        // （モデル fp32・復号 CPU）を試せる。
-        var legacyTrial = RuntimeVariants.IsRocm(variant)
-                          && System.Environment.GetEnvironmentVariable("YWK_LAUNCHER_LEGACY_RADEON") == "1";
-        var fp32Model = ModelInFp32(variant) || legacyTrial;
-        var codecDevice = CodecOnCpu(variant) || legacyTrial
-                          || (RuntimeVariants.UsesGpu(variant)
-                              && System.Environment.GetEnvironmentVariable("YWK_LAUNCHER_CODEC_CPU") == "1")
+        // **gfx1151 以外の Radeon も、音声の復号を GPU に置く**（司令官の指示 2026-12-30＝「安全側に倒した箇所を速度に
+        // 寄せる」）。v2.2.1 までは、画面が数秒おきに真っ暗になった・ドライバが時間切れになった、という他の方の
+        // 報告を理由に CPU に置いていた（司令塔の判断 2026-12-24）。RX 7600 の実機では復号が 4〜10 秒 →
+        // 0.1〜0.5 秒になり、暗転も時間切れも出なかった。問題が出た機体は、設定の「安全な動かし方」
+        // （`RadeonSafeMode`）で v2.2.1 と同じ形へ戻せる。旧世代（RX 6000／5700）も同じ（戻した形はモデルも fp32）。
+        // 開発の確かめ用＝env `YWK_LAUNCHER_CODEC_CPU=1` で、どの世代でも「復号だけ CPU」（＝v2.2.1 の形）を、
+        // env `YWK_LAUNCHER_LEGACY_RADEON=1` で旧世代の安全な形（モデル fp32・復号 CPU）を試せる。
+        var legacyTrial = LegacyTrial(variant);
+        var fp32Model = ModelInFp32(variant, settings.RadeonSafeMode) || legacyTrial;
+        var codecDevice = CodecOnCpu(variant, settings.RadeonSafeMode) || legacyTrial || CodecCpuTrial(variant)
             ? "cpu"
             : device;
 
@@ -292,7 +322,7 @@ public static class ServerEnvironment
 
         // 子の確保（コミット）＝numpy と scipy の行列計算の作業スレッドを起こさせない（裁定 171）。
         // モデルも復号も GPU に載る形だけ＝そこでは、この行列計算を使っていない事を確かめてある。
-        // 復号を CPU に置く形（試作の世代・旧世代の Radeon）と CPU 変種は、確かめていないので今のまま。
+        // 復号を CPU に置く形（「安全な動かし方」の Radeon）と CPU 変種は、確かめていないので今のまま。
         // CPU（高速）は載せる＝計算するのは C++ の子で、python の側の numpy は波形の並べ替えにしか使わない。
         // 親の環境に同じ名が在れば、そちらを通す（試す時に値を変えられるように）。
         if (((RuntimeVariants.UsesGpu(variant) && codecDevice != "cpu") || RuntimeVariants.IsCpuFast(variant))
@@ -319,6 +349,15 @@ public static class ServerEnvironment
         if (RuntimeVariants.IsRocm(variant))
         {
             env[MiopenFindMode] = MiopenFindModeFast;
+        }
+
+        // gfx1151 以外の Radeon＝注意機構の速い道を開ける（司令官の指示 2026-12-30）。「安全な動かし方」の回と、
+        // 確かめ用の env で復号を CPU に置く回は載せない＝v2.2.1 と同じ形になる。gfx1151 にも載せない。
+        // 親の環境に同じ名が在れば、そちらを通す（試す時に値を変えられるように）。
+        if (FastPathOn(variant, settings.RadeonSafeMode)
+            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(AotritonExperimental)))
+        {
+            env[AotritonExperimental] = AotritonExperimentalOn;
         }
 
         // torch の caching allocator の設定（裁定 160・司令官の指示 2026-09-24・検分の是正）。
@@ -365,7 +404,7 @@ public static class ServerEnvironment
             env[CodecPrecision] = precision;
         }
 
-        // 旧世代の試作（RX 6000／RX 5700）＝モデルだけ fp32。復号は CPU（上）なので精度は載せない。
+        // 旧世代（RX 6000／RX 5700）の安全な形＝モデルだけ fp32。復号は CPU（上）なので精度は載せない。
         if (fp32Model)
         {
             env[ModelPrecision] = "fp32";

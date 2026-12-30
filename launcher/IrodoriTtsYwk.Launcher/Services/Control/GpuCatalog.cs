@@ -32,8 +32,9 @@ public static class GpuCatalog
     /// <summary>これ未満の専用メモリの板は載らない（bf16 の常駐が 3.1〜3.2 GiB＝<c>docs/acceptance.md</c>）。</summary>
     public const long MinimumVramBytes = 3_500L * 1024 * 1024;
 
-    /// <summary>配布版が実機で確かめた Radeon の世代（契約 ⑹＝確認済みは gfx1151 だけ）。</summary>
-    public static readonly string[] VerifiedRocmArchs = ["gfx1151"];
+    /// <summary>配布版が実機で確かめた Radeon の世代（<see cref="RadeonGenerations"/> の表のとおり）。</summary>
+    public static readonly string[] VerifiedRocmArchs =
+        RadeonGenerations.All.Where(static g => g.Verified).Select(static g => g.Arch).ToArray();
 
     /// <summary>
     /// その板を「実機で確かめた」と言ってよいか（<b>純関数</b>）。
@@ -41,6 +42,7 @@ public static class GpuCatalog
     /// 確かめた世代（gfx1151）でも、実機で動かしたのは <b>Radeon 8060S</b> だけである。同じ世代の 8050S は
     /// 同じ部品で動く見込みが高いが、報告が無い（司令官の裁定 2026-12-24＝「対応の見込みが高いが報告無し」）。
     /// ＝使える板として出すが、「確かめた」とは言わない（試作の札は付けない）。
+    /// gfx1102 も同じ＝動かしたのは <b>無印の RX 7600</b> だけ（2026-12-30）で、7600 XT などは未確認と書く。
     /// </para>
     /// </summary>
     public static bool IsVerifiedBoard(string? arch, string? name)
@@ -51,8 +53,19 @@ public static class GpuCatalog
             return false;
         }
 
-        return name is not null && name.Contains("8060S", StringComparison.OrdinalIgnoreCase);
+        return name is not null
+               && (head.Equals("gfx1102", StringComparison.OrdinalIgnoreCase)
+                   ? IsPlainRx7600(name)
+                   : name.Contains("8060S", StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>無印の RX 7600 か（<b>純関数</b>）＝7600 XT・7600S・7600M・7600M XT・PRO W7600 は偽。</summary>
+    public static bool IsPlainRx7600(string? name) =>
+        name is not null
+        && System.Text.RegularExpressions.Regex.IsMatch(
+            name, @"\bRX\s*7600\b(?!\s*(?:XT|M|S)\b)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>統合メモリの世代（内蔵 GPU）＝「VRAM」は共有の割り当て分であって板の VRAM ではない。</summary>
     public static readonly string[] SharedMemoryArchs =

@@ -231,6 +231,7 @@ public sealed class SettingsViewModel : ObservableObject
             RaisePropertyChanged(nameof(ReadyTimeoutNote));
 
             RaiseCpuFast();
+            RaisePropertyChanged(nameof(IsRadeonFastPath));
 
             // CPU で動かす回はおすすめを出さない（上限そのものが env に載らない）＝裁定 160。
             RaiseGpuMemoryLimitAdvice();
@@ -361,6 +362,28 @@ public sealed class SettingsViewModel : ObservableObject
             }
 
             _draft.CpuFastFixCaptionVoice = value;
+            RaisePropertyChanged();
+            Touch();
+        }
+    }
+
+    // ---- gfx1151 以外の Radeon だけの欄 ------------------------------------------------
+
+    /// <summary>編集中の動かし方が、速い動かし方が既定の世代（gfx1151 以外の Radeon）か＝真の間だけ、戻す欄を出す。</summary>
+    public bool IsRadeonFastPath => RadeonGenerations.IsFastPath(_draft.Variant);
+
+    /// <summary>安全な動かし方（復号は CPU・注意機構の速い道なし）で起こすか（既定は切）。</summary>
+    public bool RadeonSafeMode
+    {
+        get => _draft.RadeonSafeMode;
+        set
+        {
+            if (_draft.RadeonSafeMode == value)
+            {
+                return;
+            }
+
+            _draft.RadeonSafeMode = value;
             RaisePropertyChanged();
             Touch();
         }
@@ -1011,6 +1034,8 @@ public sealed class SettingsViewModel : ObservableObject
         RaisePropertyChanged(nameof(GpuMemoryLimitNote));
         RaiseGpuMemoryLimitAdvice();
         RaiseCpuFast();
+        RaisePropertyChanged(nameof(IsRadeonFastPath));
+        RaisePropertyChanged(nameof(RadeonSafeMode));
         RaisePropertyChanged(nameof(ShowMemoryPanel));
         RaisePropertyChanged(nameof(AutoStartServer));
         RaisePropertyChanged(nameof(DifferentialUpdate));
@@ -1060,6 +1085,7 @@ public sealed class SettingsViewModel : ObservableObject
         to.PrecomputeOnStart = from.PrecomputeOnStart;
         to.EmptyCacheInterval = from.EmptyCacheInterval;
         to.GpuMemoryLimitGiB = from.GpuMemoryLimitGiB;
+        to.RadeonSafeMode = from.RadeonSafeMode;
         to.CpuFastThreads = from.CpuFastThreads;
         to.CpuFastDecoder = from.CpuFastDecoder;
         to.CpuFastFixCaptionVoice = from.CpuFastFixCaptionVoice;

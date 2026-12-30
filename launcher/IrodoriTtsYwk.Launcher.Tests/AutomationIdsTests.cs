@@ -397,6 +397,21 @@ public sealed class AutomationIdsTests
         Assert.True(missing.Length == 0, "新設できていない AutomationId：" + string.Join("・", missing));
     }
 
+    /// <summary>司令官の指示 2026-12-30（v2.2.2）で足した 4 つ。退役・改名は無い。</summary>
+    [Fact]
+    public void 速い動かし方と安全な動かし方で新設したidが揃っている()
+    {
+        var found = AllIds();
+        string[] added =
+        [
+            "SettingsRadeonSafeModeCheck", "SettingsRadeonSafeModeNoteText",
+            "MainBandDisplayDriverText", "MainBandDisplayDriverReasonText",
+        ];
+
+        var missing = added.Where(id => !found.Contains(id)).ToArray();
+        Assert.True(missing.Length == 0, "新設できていない AutomationId：" + string.Join("・", missing));
+    }
+
     /// <summary>司令官の指示 2026-12-29（v2.2.1）で足した 5 つ。退役・改名は無い（<c>TryCaptionBox</c> は人物像の欄が引き継ぐ）。</summary>
     [Fact]
     public void 画面の注文3つで新設したidが揃っている()

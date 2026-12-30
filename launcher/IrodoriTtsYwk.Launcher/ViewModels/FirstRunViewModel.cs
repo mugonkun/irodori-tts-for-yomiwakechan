@@ -1214,8 +1214,13 @@ public sealed class FirstRunViewModel : ObservableObject
     /// ⑵ グラフィックスを検められなかった回（<see cref="UnknownDecisionLine"/>・是正・検分）＝
     /// どちらも設定より重い事実で、消すと画面が知らない事を言い切ることになる。
     /// </param>
+    /// <param name="boardName">
+    /// 使う板の名（一覧から決まった回だけ・null＝<paramref name="gpuName"/> で見る）。<b>名乗りには使わない</b>＝
+    /// 確かめていない板の断りを付けるかを決めるだけ。
+    /// </param>
     public static string DecisionLineFor(
-        string? variant, string? gpuName, DriverProbe? probe = null, bool chosenInSettings = false)
+        string? variant, string? gpuName, DriverProbe? probe = null, bool chosenInSettings = false,
+        string? boardName = null)
     {
         var name = string.IsNullOrWhiteSpace(gpuName) ? null : "（" + gpuName.Trim() + "）";
         var chosen = variant?.Trim();
@@ -1268,11 +1273,12 @@ public sealed class FirstRunViewModel : ObservableObject
             // **「AMD の Radeon」の後ろに NVIDIA の製品名を置かない**（是正・段 G・high 8）＝
             // 上の E-06b が拾いきれない回（両社の板が同居していて、名前だけが NVIDIA だった回）
             // でも、名乗る名前と会社が食い違わないようにする。
-            RuntimeVariants.RocmGfx1151 =>
+            var verified when RadeonGenerations.ForVariant(verified) is { Verified: true } =>
                 DecisionLead + "AMD の Radeon"
-                + (Services.Gpu.GpuVendors.IsNvidia(gpuName) ? null : name) + "・ROCm で動かします。",
+                + (Services.Gpu.GpuVendors.IsNvidia(gpuName) ? null : name) + "・ROCm で動かします。"
+                + (IsUnverifiedFastBoard(verified, boardName ?? gpuName) ? UiStrings.UnverifiedBoardNote : null),
 
-            // **試作の世代（RX 7000／9000）**＝選ぶ前に、確かめていない事と頼みを読めるようにする
+            // **試作の世代**＝選ぶ前に、確かめていない事と頼みを読めるようにする
             // （司令官の裁定 2026-12-24・司令塔の頼み 1）。
             var experimental when RadeonGenerations.IsExperimental(experimental) =>
                 DecisionLead + "AMD の Radeon"
@@ -1287,6 +1293,16 @@ public sealed class FirstRunViewModel : ObservableObject
             _ => DecisionLead + BandText.VariantName(chosen) + " で動かします。",
         };
     }
+
+    /// <summary>
+    /// 確かめた世代の、確かめていない板か（<b>純関数</b>）。板の名が読めない・ほかの会社の板の名しか無い回は偽＝
+    /// 判らない物を「確かめていない」と言い切らない。8050S（gfx1151）も偽＝字を変えない。
+    /// </summary>
+    private static bool IsUnverifiedFastBoard(string? variant, string? boardName) =>
+        RadeonGenerations.ForVariant(variant) is { Verified: true, FastPath: true } generation
+        && !string.IsNullOrWhiteSpace(boardName)
+        && !Services.Gpu.GpuVendors.IsNvidia(boardName)
+        && !Services.Control.GpuCatalog.IsVerifiedBoard(generation.Arch, boardName);
 
     /// <summary>
     /// 段 2 の本文の<b>頭の 1 文</b>（`v2-copy.md` §2 段 2 の逐語）＝
@@ -1426,7 +1442,8 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </summary>
     public string DecisionLine => _checking
         ? UiStrings.WizardCheckingRuntime
-        : DecisionLineFor(_variant, _probe.GpuName ?? _settings.GpuName, _probe, _variantFromSettings);
+        : DecisionLineFor(_variant, _probe.GpuName ?? _settings.GpuName, _probe, _variantFromSettings,
+            DefaultGpuMatchesVariant() ? _defaultGpu!.Name : null);
 
     /// <summary>
     /// いまの動かし方が<b>設定で選ばれた物</b>か（決裁 135 ⑵・試験と窓が読む）。

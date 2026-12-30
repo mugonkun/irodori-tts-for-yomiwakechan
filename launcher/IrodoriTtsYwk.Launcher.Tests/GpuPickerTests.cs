@@ -183,7 +183,7 @@ public sealed class GpuPickerTests
     [Fact]
     public void Radeonの世代の表()
     {
-        // 実機で確かめたのは Radeon 8060S だけ。RX 7000／9000 は試作。
+        // 実機で確かめたのは Radeon 8060S と RX 7600（2026-12-30）の世代。ほかの RX 7000／9000 は試作。
         Assert.Equal("rocm-gfx1151", RadeonGenerations.ForDevice(0x1586)!.Variant);
         Assert.True(RadeonGenerations.ForDevice(0x1586)!.Verified);
 
@@ -195,7 +195,7 @@ public sealed class GpuPickerTests
         Assert.Null(RadeonGenerations.ForDevice(0x743F));                    // RX 6500 XT
         Assert.Null(RadeonGenerations.ForDevice(0x150E));                    // Radeon 890M（表に無い）
 
-        Assert.All(RadeonGenerations.All.Where(static g => g.Arch != "gfx1151"), static g => Assert.False(g.Verified));
+        Assert.All(RadeonGenerations.All.Where(static g => g.Arch is not ("gfx1151" or "gfx1102")), static g => Assert.False(g.Verified));
         // 同じ番号が 2 つの世代に載っていない。
         var ids = RadeonGenerations.All.SelectMany(static g => g.DeviceIds).ToList();
         Assert.Equal(ids.Count, ids.Distinct().Count());
@@ -203,6 +203,7 @@ public sealed class GpuPickerTests
         Assert.Equal("gfx1151", RadeonGenerations.ForArch("gfx1151:xnack-")!.Arch);
         Assert.True(RadeonGenerations.IsExperimental("rocm-gfx1100"));
         Assert.False(RadeonGenerations.IsExperimental("rocm-gfx1151"));
+        Assert.False(RadeonGenerations.IsExperimental("rocm-gfx1102"));
         Assert.False(RadeonGenerations.IsExperimental("cu130"));
         Assert.Contains("試作", RuntimeVariants.DisplayName("rocm-gfx1201"), StringComparison.Ordinal);
     }
@@ -358,7 +359,7 @@ public sealed class GpuPickerTests
     public async Task 切り替えられなかった回は何も載っていないと言う()
     {
         var vm = Picker([Board("A", 8 * GiB, current: true), Board("B", 12 * GiB)], []);
-        vm.ReportAction = static () => "コピーしました";
+        vm.ReportAction = static () => Task.FromResult<string?>("コピーしました");
         await vm.RefreshAsync();
 
         vm.ApplyControl(ControlContract.StateSwitching, null, "id-B", "id-B");
@@ -382,7 +383,7 @@ public sealed class GpuPickerTests
             Board("RX 7900 XT", 20 * GiB, vendor: "amd", usable: false, reasonCode: ControlContract.GpuRuntimeNotInstalled, verified: false),
             Board("RTX 3090", 24 * GiB, usable: false, reasonCode: ControlContract.GpuRuntimeNotInstalled),
         ], []);
-        vm.ReportAction = static () => "コピーしました";
+        vm.ReportAction = static () => Task.FromResult<string?>("コピーしました");
         await vm.RefreshAsync();
 
         Assert.Equal(UiStrings.GpuPickerNote, vm.SelectedNote);
@@ -770,7 +771,7 @@ public sealed class GpuPickerTests
     }
 
     [Fact]
-    public void 旧世代のRadeonは試作で_モデルはfp32_復号はCPU()
+    public void 旧世代のRadeonは試作で_安全な動かし方ではモデルがfp32_復号はCPU()
     {
         Assert.Equal("gfx1030", RadeonGenerations.ForDevice(0x73BF)!.Arch); // RX 6800 / 6900 XT
         Assert.Equal("gfx1031", RadeonGenerations.ForDevice(0x73DF)!.Arch); // RX 6700 XT
@@ -782,14 +783,19 @@ public sealed class GpuPickerTests
         {
             Assert.True(RadeonGenerations.IsExperimental(variant));
             Assert.True(RadeonGenerations.IsLegacy(variant));
-            Assert.True(ServerEnvironment.CodecOnCpu(variant));
-            Assert.True(ServerEnvironment.ModelInFp32(variant));
+            Assert.True(ServerEnvironment.CodecOnCpu(variant, safeMode: true));
+            Assert.True(ServerEnvironment.ModelInFp32(variant, safeMode: true));
+
+            // 既定は、ほかの世代と同じ速い形（司令官の指示 2026-12-30）。
+            Assert.False(ServerEnvironment.CodecOnCpu(variant));
+            Assert.False(ServerEnvironment.ModelInFp32(variant));
         }
 
         Assert.False(RadeonGenerations.IsLegacy("rocm-gfx1151"));
         Assert.False(RadeonGenerations.IsLegacy("rocm-gfx1201"));
-        Assert.False(ServerEnvironment.ModelInFp32("rocm-gfx1201"));
-        Assert.False(ServerEnvironment.ModelInFp32("cu130"));
+        Assert.False(ServerEnvironment.ModelInFp32("rocm-gfx1201", safeMode: true));
+        Assert.False(ServerEnvironment.ModelInFp32("rocm-gfx1151", safeMode: true));
+        Assert.False(ServerEnvironment.ModelInFp32("cu130", safeMode: true));
     }
 
     [Fact]

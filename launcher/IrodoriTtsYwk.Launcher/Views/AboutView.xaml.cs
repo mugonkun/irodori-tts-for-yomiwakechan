@@ -54,7 +54,7 @@ public partial class AboutView : UserControl
     /// 1 巡目は両方が当日の記録を選択して開くだけで、名の違う 2 つの釦が同じことをしていた。
     /// </para>
     /// </summary>
-    public event System.EventHandler<ReportLogEventArgs>? SaveLogRequested;
+    public System.Func<System.Threading.Tasks.Task<string?>>? SaveLogAsync { get; set; }
 
     /// <summary>
     /// 〔フォルダを開く〕（まとめた檔の在り処）。押せるのは 1 度まとめた後だけ。
@@ -64,15 +64,29 @@ public partial class AboutView : UserControl
     private void OnGuideClick(object sender, RoutedEventArgs e) =>
         GuideRequested?.Invoke(this, System.EventArgs.Empty);
 
-    private void OnSaveLogClick(object sender, RoutedEventArgs e)
+    private async void OnSaveLogClick(object sender, RoutedEventArgs e)
     {
-        var args = new ReportLogEventArgs();
-        SaveLogRequested?.Invoke(this, args);
+        // まとめる前に Windows の記録を読み直す（2 秒まで）＝その間に 2 度押させない。
+        var button = (Button)sender;
+        button.IsEnabled = false;
+        string? path = null;
+        try
+        {
+            path = SaveLogAsync is { } save ? await save().ConfigureAwait(true) : null;
+        }
+        catch (System.Exception ex) when (ex is not System.OutOfMemoryException)
+        {
+            // async void から漏らすとアプリごと落ちる＝下で「まとめられませんでした」と言う
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
 
-        _savedReportPath = args.Path;
-        SavedReportText.Text = args.Path is null
+        _savedReportPath = path;
+        SavedReportText.Text = path is null
             ? UiStrings.AboutReportSaveFailed
-            : UiStrings.AboutReportSaved + args.Path;
+            : UiStrings.AboutReportSaved + path;
         SavedReportPanel.Visibility = Visibility.Visible;
     }
 

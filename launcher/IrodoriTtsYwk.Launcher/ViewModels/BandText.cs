@@ -126,6 +126,7 @@ public enum BandActionKind
 /// 「<c>DLL load failed</c>」を含む 1 行も畳む（<see cref="SmartAppControlNotice.Blocked"/>）。
 /// </param>
 /// <param name="SwitchingWithCpu">進んでいる切り替えの元か行き先が CPU か（「GPU を切り替えています」と言わない）。</param>
+/// <param name="OfferRadeonSafeMode">速い動かし方で起こす形で、「安全な動かし方」へ戻す手がまだ残っているか。</param>
 public sealed record BandContext(
     bool RuntimeLoaded = false,
     bool UserStopped = false,
@@ -145,7 +146,8 @@ public sealed record BandContext(
     string? ControlState = null,
     bool Resuming = false,
     bool AudioBroken = false,
-    bool SwitchingWithCpu = false);
+    bool SwitchingWithCpu = false,
+    bool OfferRadeonSafeMode = false);
 
 /// <summary>帯の 1 行（丸・ひとこと・理由 1 行・1 手）。</summary>
 /// <param name="Severity">丸の色。</param>
@@ -273,6 +275,12 @@ public static class BandText
         "準備のための読み上げで出た音が、無音か、こわれていました。この下の「使う GPU」で別の GPU に切り替えるか、"
         + "〔結果の知らせ方〕で知らせてください。";
 
+    /// <summary>
+    /// 同・速い動かし方の回に続ける 1 文。直るとは言い切らない（無音が速い動かし方のせいかは、確かめていない）。
+    /// </summary>
+    public const string AudioBrokenSafeMode =
+        "「設定」→「詳細（上級者向け）」の「安全な動かし方にする」に✓を入れて〔適用〕を押し、アプリを開き直して試す事もできます。";
+
     /// <summary>同・CPU で動かしている回の名乗り（別の GPU を勧めても直らない）。</summary>
     public const string AudioBrokenHeadlineCpu = "声を正しく作れていません。";
 
@@ -282,6 +290,37 @@ public static class BandText
 
     /// <summary>その 1 手（CPU の回。GPU の回は <see cref="GpuReselectButton"/>）。</summary>
     public const string AudioBrokenAction = "設定を開く";
+
+    // ---- 画面のドライバが止まった記録（司令官の指示 2026-12-30・Services/DisplayDriverWatch） ----
+
+    /// <summary>黄色の知らせの名乗り。</summary>
+    public const string DisplayDriverHeadline = "画面のドライバが一時止まった記録があります。";
+
+    /// <summary>その理由と、次にする事（{0}＝回数・{1}＝最後の時刻）。</summary>
+    private const string DisplayDriverWhyFormat =
+        "Windows の記録に、画面のドライバが止まって復旧した跡が {0} 回あります（最後は {1}）。"
+        + "この GPU での読み上げが元かもしれません。まず〔結果の知らせ方〕を押して、知らせてください。"
+        + "画面が暗くなる事が続くときは、そのあとで「設定」→「詳細（上級者向け）」の「安全な動かし方にする」を試してください。";
+
+    /// <summary>記録に残す 1 行（同上）。</summary>
+    private const string DisplayDriverLogFormat = "画面のドライバが一時止まった記録があります（{0} 回・最後 {1}）。";
+
+    /// <summary>知らせの理由の字（<b>純関数</b>・<paramref name="now"/>＝いまの時刻）。</summary>
+    public static string DisplayDriverWhy(int count, DateTimeOffset last, DateTimeOffset now) =>
+        FormatStops(DisplayDriverWhyFormat, count, last, now);
+
+    /// <summary>記録に残す 1 行（<b>純関数</b>）。</summary>
+    public static string DisplayDriverLogLine(int count, DateTimeOffset last, DateTimeOffset now) =>
+        FormatStops(DisplayDriverLogFormat, count, last, now);
+
+    /// <summary>数と時刻を差す。<b>今日でない時刻には月日を添える</b>＝開いたまま日をまたぐと、いつの事か判らない。</summary>
+    private static string FormatStops(string format, int count, DateTimeOffset last, DateTimeOffset now)
+    {
+        var at = last.ToLocalTime();
+        return string.Format(
+            CultureInfo.InvariantCulture, format, count,
+            at.ToString(at.Date == now.ToLocalTime().Date ? "HH:mm" : "M/d HH:mm", CultureInfo.InvariantCulture));
+    }
 
     /// <summary>名乗りに経過の秒を添える（<c>休止の処理中…（経過 3 秒）</c>）。秒が無ければそのまま。</summary>
     public static string WithSeconds(string headline, int? seconds) =>
@@ -324,6 +363,22 @@ public static class BandText
     public const string HeldAfterFailureHint =
         "前回、この GPU（試作）では読み上げの用意ができませんでした。自動では始めません。"
         + "もう一度試すか、この下の「使う GPU」で別の GPU を選んでください。";
+
+    /// <summary>同・確かめた世代の、確かめていない板（RX 7600 XT など）の回＝「試作」とは言わない。</summary>
+    public const string HeldAfterFailureHintUnverified =
+        "前回、この GPU では読み上げの用意ができませんでした。自動では始めません。"
+        + "もう一度試すか、この下の「使う GPU」で別の GPU を選んでください。";
+
+    /// <summary>同・速い動かし方の回に続ける 1 文（GPU が 1 枚の人にも、次の手が在るように）。</summary>
+    public const string HeldAfterFailureSafeMode =
+        "「設定」→「詳細（上級者向け）」の「安全な動かし方にする」に✓を入れて〔適用〕を押してから、もう一度試す事もできます。";
+
+    /// <summary>前回起こせなかった回の 1 行を組む（<b>純関数</b>）。</summary>
+    public static string HeldAfterFailureLine(string? variant, bool offerSafeMode) =>
+        (RadeonGenerations.ForVariant(variant) is { Verified: true }
+            ? HeldAfterFailureHintUnverified
+            : HeldAfterFailureHint)
+        + (offerSafeMode ? HeldAfterFailureSafeMode : null);
 
     /// <summary>選んである板が居ない回の釦（「使う GPU」の一覧を開く）。</summary>
     public const string GpuReselectButton = "使う GPU を選び直す";
@@ -481,7 +536,8 @@ public static class BandText
         {
             return new BandLine(
                 BandSeverity.Bad, onCpu ? AudioBrokenHeadlineCpu : AudioBrokenHeadline,
-                onCpu ? AudioBrokenWhyCpu : AudioBrokenWhy,
+                onCpu ? AudioBrokenWhyCpu
+                    : facts.OfferRadeonSafeMode ? AudioBrokenWhy + AudioBrokenSafeMode : AudioBrokenWhy,
                 onCpu ? AudioBrokenAction : GpuReselectButton,
                 onCpu ? BandActionKind.OpenSettings : BandActionKind.PickGpu);
         }
@@ -527,7 +583,7 @@ public static class BandText
             ServerState.Stopped when facts.HeldAfterFailure && !facts.UserStopped => new BandLine(
                 BandSeverity.Neutral,
                 StoppedByUser,
-                HeldAfterFailureHint,
+                HeldAfterFailureLine(facts.Variant, facts.OfferRadeonSafeMode),
                 UiStrings.BandTryAgainButton,
                 BandActionKind.Start),
             ServerState.Stopped when facts.UserStopped || facts.AutoStartDisabled => new BandLine(

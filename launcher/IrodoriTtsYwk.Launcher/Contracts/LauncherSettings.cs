@@ -104,6 +104,14 @@ public sealed class LauncherSettings
     public const int MinGpuMemoryLimitGiB = 5;
 
     /// <summary>
+    /// gfx1151 以外の Radeon を「安全な動かし方」で起こすか（既定 偽）＝世代ごとに v2.2.1 と同じ形
+    /// （復号は CPU・注意機構の速い道なし。旧世代はモデルも fp32）。
+    /// ほかの動かし方では読まれない＝切り替えても値は残す。
+    /// </summary>
+    [JsonPropertyName("radeonSafeMode")]
+    public bool RadeonSafeMode { get; set; }
+
+    /// <summary>
     /// CPU（高速）が使うスレッド数（<b>0＝自動</b>＝wrapper の決め方に任せる）。
     /// ほかの動かし方では読まれない＝切り替えても値は残す。
     /// </summary>
@@ -312,6 +320,7 @@ public sealed class LauncherSettings
     /// 試作の世代（実機で確かめていない Radeon）は、起こすたびに落ちる・画面が乱れる事が在り得る。
     /// 同じ板で落ちた次の回は、アプリを開いても自動では起こさず、利用者が押すのを待つ
     /// （開くたびに同じ事故を繰り返さない）。確かめた板には使わない＝1 度の事故で止めたままにしない。
+    /// 守る板の決まりは <see cref="HoldsAfterFailure"/>。
     /// </para>
     /// </summary>
     [JsonPropertyName("failedGpuVariant")]
@@ -321,9 +330,26 @@ public sealed class LauncherSettings
     [JsonPropertyName("failedGpuName")]
     public string? FailedGpuName { get; set; }
 
-    /// <summary>いま選んである板が、前回起こせなかった試作の板か（<b>純関数</b>）。</summary>
+    /// <summary>
+    /// 起こせなかった次の回に、自動では起こさない板か（<b>純関数</b>）＝試作の世代と、速い動かし方が既定の世代の
+    /// <b>確かめていない板</b>（RX 7600 XT など）。板の名が判らない回は守る側に置く。
+    /// 確かめた板（8060S・無印の RX 7600）と、gfx1151 の 8050S は守らない（前からの扱い）。
+    /// </summary>
+    public static bool HoldsAfterFailure(string? variant, string? gpuName) =>
+        RadeonGenerations.ForVariant(variant) is { } generation
+        && (!generation.Verified
+            || (generation.FastPath && !Services.Control.GpuCatalog.IsVerifiedBoard(generation.Arch, gpuName)));
+
+    /// <summary>
+    /// 速い動かし方で起きた事の覚え（<see cref="RadeonFastTrouble"/>・無ければ null）。
+    /// 書くのは <c>MainViewModel</c> だけ＝設定の画面は触らない。
+    /// </summary>
+    [JsonPropertyName("radeonFastTrouble")]
+    public RadeonFastTrouble? RadeonFastTrouble { get; set; }
+
+    /// <summary>いま選んである板が、前回起こせなかった板か（<b>純関数</b>）。</summary>
     public bool HeldAfterFailure() =>
-        RadeonGenerations.IsExperimental(Variant)
+        HoldsAfterFailure(Variant, GpuName)
         && string.Equals(FailedGpuVariant, Variant, StringComparison.OrdinalIgnoreCase)
         && string.Equals(FailedGpuName ?? string.Empty, GpuName ?? string.Empty, StringComparison.Ordinal);
 
@@ -450,6 +476,8 @@ public sealed class LauncherSettings
         PrecomputeOnStart = PrecomputeOnStart,
         EmptyCacheInterval = EmptyCacheInterval,
         GpuMemoryLimitGiB = GpuMemoryLimitGiB,
+        RadeonSafeMode = RadeonSafeMode,
+        RadeonFastTrouble = RadeonFastTrouble,
         CpuFastThreads = CpuFastThreads,
         CpuFastDecoder = CpuFastDecoder,
         CpuFastFixCaptionVoice = CpuFastFixCaptionVoice,
