@@ -516,6 +516,16 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>報告に名乗る板＝選んである板、無ければ いま使っている板（「CPU（高速）」の回は無し）。</summary>
+    private Services.Control.GpuEntry? ReportEntry()
+    {
+        var picker = _model.GpuPicker;
+        return picker.Selected is { RunsOnCpuFast: true }
+            ? null
+            : picker.Selected?.Entry
+              ?? picker.Rows.Select(static r => r.Entry).FirstOrDefault(static e => e is { Current: true });
+    }
+
     /// <summary>
     /// 〔結果の知らせ方〕＝知らせるのに要る中身を 1 か所で取れるようにする（司令塔の頼み 3）。
     /// 板の名前・世代・ドライバの版・動かし方・状態と理由・記録の終わりの数行を、クリップボードへ写す。
@@ -524,11 +534,18 @@ public partial class MainWindow : Window
     private async System.Threading.Tasks.Task<string?> CopyGpuReport()
     {
         var facts = await _model.ReportFactsAsync().ConfigureAwait(true);
-        var picker = _model.GpuPicker;
-        var entry = picker.Selected is { RunsOnCpuFast: true }
-            ? null
-            : picker.Selected?.Entry
-                    ?? picker.Rows.Select(static r => r.Entry).FirstOrDefault(static e => e is { Current: true });
+        var entry = ReportEntry();
+
+        // Radeon のドライバの版は板の一覧に入っていない（nvidia-smi の道でしか埋まらない）ので、Windows の控えから足す。
+        if (entry is { DriverVersion: null, Vendor: "amd" })
+        {
+            entry = entry with
+            {
+                DriverVersion = Services.Gpu.DisplayDriverRegistry.ShortVersion(
+                    Services.Gpu.DisplayDriverRegistry.Read(), entry.Name),
+            };
+        }
+
         var snapshot = AppServices.Control?.Snapshot();
         var text = Services.Control.GpuReport.Short(
             AppVersion.Display, entry, AppServices.Settings.Variant, snapshot, _model.Status.FullLogLines,
@@ -1178,6 +1195,15 @@ public partial class MainWindow : Window
             using (var writer = new StreamWriter(target, append: false, new UTF8Encoding(false)))
             {
                 writer.WriteLine("# " + AboutViewModel.VersionText(_flavor));
+                if (ReportEntry() is { Vendor: "amd" } board)
+                {
+                    // 画面の暗転やドライバの時間切れは、ドライバの版で切り分ける。板の名と 2 つの版を頭に置く。
+                    writer.WriteLine(
+                        "GPU: " + board.Name + "／ドライバ: "
+                        + (Services.Gpu.DisplayDriverRegistry.FullVersion(
+                               Services.Gpu.DisplayDriverRegistry.Read(), board.Name) ?? "-"));
+                }
+
                 foreach (var line in Services.Control.GpuReport.FileHeader(
                              AppServices.Settings.Variant, AppServices.Control?.Snapshot(), facts))
                 {
