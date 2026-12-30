@@ -139,7 +139,9 @@ public static class RuntimeVariants
         Cpu => "CPU（とても遅い・配信には向きません）",
         RocmGfx1151 => "ROCm（Radeon 向け・bf16 固定）",
 
-        // 試作の世代（RX 7000／9000・実機で未確認）＝板の呼び名で言う。
+        // ほかの世代＝板の呼び名で言う。実機で確かめた世代（RX 7600）には「試作」を付けない。
+        _ when RadeonGenerations.ForVariant(variant) is { Verified: true } generation =>
+            "ROCm（" + generation.Cards + " 向け）",
         _ when RadeonGenerations.ForVariant(variant) is { } generation =>
             "ROCm（" + generation.Cards + " 向け・試作・動作未確認）",
         _ => variant,

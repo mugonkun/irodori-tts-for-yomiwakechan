@@ -142,6 +142,19 @@ public sealed class MainViewModel : ObservableObject
 
         Status.ApplySettings(settings);
 
+        // 画面のドライバが止まった回が増えた＝記録に 1 行・知らせの字を新しい数に。
+        DisplayDriver.Increased += (_, _) =>
+        {
+            if (DisplayDriver.Stops is { Count: > 0 } stops)
+            {
+                Status.AppendLog(BandText.DisplayDriverLogLine(stops.Count, stops[^1].At, Status.Clock()));
+                Status.ApplyDisplayDriverStops(stops);
+                RememberFastTrouble(stops[^1].At, stops: stops.Count - _countedStops);
+                _countedStops = stops.Count;
+            }
+        };
+        _appliedSafeMode = settings.RadeonSafeMode;
+
         Voices = new VoicesViewModel(
             AppServices.VoiceStore,
             AppServices.VoicesJsonWriter,
@@ -209,6 +222,7 @@ public sealed class MainViewModel : ObservableObject
         // 変種で出た帯が、入っている変種へ替えて「適用」しても消えない（逆も出ない）。
         Settings.Applied += (_, _) =>
         {
+            NoteSafeModeApplied();
             Status.ApplySettings(settings);
             CheckRuntimeStamp();
             RefreshAcquisition();
@@ -251,6 +265,11 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public StatusViewModel Status { get; }
+
+    /// <summary>
+    /// Radeon で読み上げている間に、画面のドライバが止まった回の見張り（記録の読み手は主窓が差す）。
+    /// </summary>
+    public Services.DisplayDriverWatch DisplayDriver { get; } = new();
 
     /// <summary>状態帯の 1 行を落とす檔（裁定 126 の C（1））。路は <c>AppPaths.LogDir</c> の下。</summary>
     public LauncherLogFile LogFile { get; }
@@ -629,13 +648,175 @@ public sealed class MainViewModel : ObservableObject
         return result;
     }
 
+    // ---- 不具合の数と、その覚え（司令官の指示 2026-12-30） ----------------------
+
+    /// <summary>不具合の数＝数えた回の動かし方と組で持つ。</summary>
+    public Services.TroubleTally Troubles { get; } = new();
+
+    /// <summary>覚え（<see cref="LauncherSettings.RadeonFastTrouble"/>）へもう足した停止の数。</summary>
+    private int _countedStops;
+
+    /// <summary>使えるようになってから、まだ止まっても落ちてもいないか。</summary>
+    private bool _wasUp;
+
+    /// <summary>読み上げ側のプロセスは起きたが、まだ使えるようになっていないか（起こす前に断った回は偽のまま）。</summary>
+    private bool _launching;
+
+    /// <summary>前に〔適用〕した「安全な動かし方」の値。</summary>
+    private bool _appliedSafeMode;
+
+    /// <summary>これから起こす回を、数える組にする（起こす直前・<see cref="StatusViewModel.BeginRun"/> の後）。</summary>
+    private void BeginCounting(string variant, string? gpuName)
+    {
+        // 動かし方か板が替わった＝前の覚えは、もう当てはまらない（板の名が判らない回は、板では決めない）。
+        if (_settings.RadeonFastTrouble is { } before
+            && !before.Matches(variant, gpuName ?? before.GpuName))
+        {
+            _settings.RadeonFastTrouble = null;
+            SaveQuietly();
+        }
+
+        Troubles.Begin(variant, Status.FastPathFor(variant), gpuName);
+
+        // 画面のドライバを見るのは Radeon の回だけ。
+        DisplayDriver.Begin(RuntimeVariants.IsRocm(variant) ? Troubles.Key : null, DateTimeOffset.Now);
+        _countedStops = DisplayDriver.Stops?.Count ?? 0;
+        Status.ApplyDisplayDriverStops(DisplayDriver.Stops);
+    }
+
+    private void AddFailure()
+    {
+        Troubles.AddFailure();
+        RememberFastTrouble(DateTimeOffset.Now, failures: 1);
+    }
+
+    /// <summary>速い動かし方で起きた事を設定に書き残す（安全な動かし方へ替えて開き直した後の報告に添える）。</summary>
+    private void RememberFastTrouble(DateTimeOffset at, int stops = 0, int failures = 0, int startFailures = 0)
+    {
+        if (Troubles.FastPath != true)
+        {
+            return;
+        }
+
+        var before = _settings.RadeonFastTrouble is { } known && known.Matches(Troubles.Variant, Troubles.GpuName)
+            ? known
+            : new RadeonFastTrouble(Troubles.Variant, Troubles.GpuName, 0, 0, at);
+        _settings.RadeonFastTrouble = before with
+        {
+            DisplayStops = before.DisplayStops + stops,
+            Failures = before.Failures + failures,
+            StartFailures = before.StartFailures + startFailures,
+            LastAt = at > before.LastAt ? at : before.LastAt,
+        };
+        SaveQuietly();
+    }
+
+    /// <summary>覚えを書く。書けなくても、読み上げも見張りも止めない。</summary>
+    private void SaveQuietly()
+    {
+        try
+        {
+            _store.Save(_settings);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            Status.AppendLog("設定を書けませんでした：" + AsyncRelayCommand.Describe(ex));
+        }
+    }
+
     /// <summary>
-    /// 試作の板で起こせなかった事を覚え、使えるようになったら忘れる（<see cref="LauncherSettings.HeldAfterFailure"/>）。
+    /// 「安全な動かし方」を変えて〔適用〕した＝<b>前の形で起こせなかった覚えは忘れる</b>（註の「アプリを開き直すと
+    /// 効きます」のとおり、次に開いた時は自動で起こす）。いま止まっている帯の〔もう一度試す〕は残す。
+    /// </summary>
+    private void NoteSafeModeApplied()
+    {
+        if (_appliedSafeMode == _settings.RadeonSafeMode)
+        {
+            return;
+        }
+
+        _appliedSafeMode = _settings.RadeonSafeMode;
+
+        // 暗転を見てすぐ設定へ来た人＝次の 60 秒を待たずに読み、開き直す前に覚えへ入れる。
+        _ = DisplayDriver.RefreshAsync(ReportRefreshLimit);
+        if (_settings.FailedGpuVariant is null)
+        {
+            return;
+        }
+
+        if (_settings.HeldAfterFailure())
+        {
+            Status.KeepHeld(_settings.Variant, _settings.GpuName);
+        }
+
+        _settings.FailedGpuVariant = null;
+        _settings.FailedGpuName = null;
+        _store.Save(_settings);
+    }
+
+    /// <summary>報告を作る直前の読み直しの上限。</summary>
+    private static readonly TimeSpan ReportRefreshLimit = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// 報告に載せる事実（〔結果の知らせ方〕と〔報告用のログを保存〕で同じ物）。Windows の記録を 1 度読み直してから組む。
+    /// <b>数が在る回は、数えた回の動かし方で名乗る</b>＝〔適用〕した後で止めると、設定はもう次の形を指している。
+    /// </summary>
+    public async Task<Services.Control.GpuReportFacts> ReportFactsAsync()
+    {
+        await DisplayDriver.RefreshAsync(ReportRefreshLimit).ConfigureAwait(true);
+
+        var variant = _settings.Variant;
+        var counted = string.Equals(Troubles.Variant, variant, StringComparison.Ordinal);
+        var fast = counted ? Troubles.FastPath : Status.FastPathFor(variant);
+        var board = counted ? Troubles.GpuName ?? _settings.GpuName : _settings.GpuName;
+        var trouble = _settings.RadeonFastTrouble is { } known && known.Matches(variant, board) ? known : null;
+        return new Services.Control.GpuReportFacts(
+            fast,
+            counted ? DisplayDriver.Stops : null,
+            counted ? Troubles.Failures : null,
+            counted,
+            Before: fast == false ? trouble : null,
+            Total: fast == true ? trouble : null);
+    }
+
+    /// <summary>
+    /// アプリを閉じる直前＝速い動かし方で動いていた回だけ、最後に見てから今までの停止を覚えへ入れる
+    /// （暗転を見てすぐ閉じる人の 1 回を落とさない）。0.5 秒で切り上げ、何があっても閉じるのを止めない。
+    /// </summary>
+    public void RememberBeforeClose()
+    {
+        if (Troubles.FastPath != true)
+        {
+            return;
+        }
+
+        try
+        {
+            DisplayDriver.ReadBeforeClose(TimeSpan.FromSeconds(0.5));
+        }
+#pragma warning disable CA1031 // 閉じる途中で投げると、後始末（読み上げ側を止める）まで行けない
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+        }
+    }
+
+    /// <summary>
+    /// 起こせなかった事を覚え、使えるようになったら忘れる（<see cref="LauncherSettings.HeldAfterFailure"/>）。
     /// </summary>
     private void RememberExperimentalOutcome(ServerState state)
     {
-        if (state is ServerState.Failed && RadeonGenerations.IsExperimental(_settings.Variant))
+        if (state is ServerState.Failed && LauncherSettings.HoldsAfterFailure(_settings.Variant, _settings.GpuName))
         {
+            // 速い形で走っている間に「安全な動かし方」を〔適用〕した後で落ちた（逆も）＝落ちたのは、次に起こす形では
+            // ない。覚えると、開き直しても自動で起きなくなる。区別の無い世代（null）は今までどおり覚える。
+            var ran = Status.FastPathFor(_settings.Variant);
+            if (ran is not null
+                && ran != ServerEnvironment.FastPathOn(_settings.Variant, _settings.RadeonSafeMode))
+            {
+                return;
+            }
+
             if (!_settings.HeldAfterFailure())
             {
                 _settings.FailedGpuVariant = _settings.Variant;
@@ -660,6 +841,33 @@ public sealed class MainViewModel : ObservableObject
     {
         RememberExperimentalOutcome(state);
         Status.ApplyState(state, reason);
+        if (state is ServerState.Ready or ServerState.Warming)
+        {
+            _wasUp = true;
+            _launching = false;
+            DisplayDriver.Watch();
+        }
+        else if (state is ServerState.Starting or ServerState.Listening)
+        {
+            _launching = !_wasUp; // 使えていた後の降格（Listening）は、起動の途中ではない
+        }
+        else if (state is ServerState.Stopped or ServerState.Failed)
+        {
+            // 使えていた個体が落ちた＝応答を返せないので、アクセスの記録には 5xx が出ない。ここで 1 つ数える
+            // （頼まれて止めた回は Stopped へ移るので、ここへは来ない）。
+            if (_wasUp && state is ServerState.Failed)
+            {
+                AddFailure();
+            }
+            else if (_launching && state is ServerState.Failed)
+            {
+                RememberFastTrouble(DateTimeOffset.Now, startFailures: 1);
+            }
+
+            _wasUp = false;
+            _launching = false;
+            _ = DisplayDriver.EndAsync();
+        }
 
         // 起こした個体が台帳に居る間は「停止」を押せる（Failed でも＝是正・2026-09-05）。
         Status.HasProcess = AppServices.Server.ProcessId is not null;
@@ -715,7 +923,14 @@ public sealed class MainViewModel : ObservableObject
     }
 
     /// <summary>stderr の 1 行（同上）。</summary>
-    public void AppendLog(string? line) => Status.AppendLog(line);
+    public void AppendLog(string? line)
+    {
+        Status.AppendLog(line);
+        if (ServerLogParser.IsSynthesisFailure(line))
+        {
+            AddFailure();
+        }
+    }
 
     /// <summary>
     /// 起動（下の 1 本）を、準備の段階に「起こしている」と出しながら回す。
@@ -966,6 +1181,8 @@ public sealed class MainViewModel : ObservableObject
 
         Status.BeginRun(_settings);
         var variant = _settings.Variant;
+
+        BeginCounting(variant, resolvedGpu?.Name ?? _settings.GpuName);
 
         // 組み立ては 1 箇所（ServerLaunchPlan）に寄せる＝門の入力 3 つを窓が落とさない。
         var request = ServerLaunchPlan.Build(

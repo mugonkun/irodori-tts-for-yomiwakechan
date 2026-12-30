@@ -121,7 +121,7 @@ public partial class MainWindow : Window
 
         // 〔報告用のログを保存〕は〔ログを開く〕とは**別の仕事**である（是正・段 C の検分）＝
         // 記録を 1 檔にまとめ、その檔の路を画面へ返す（v2-spec.md §2-6・v2-copy.md §8）。
-        AboutPage.SaveLogRequested += (_, e) => e.Path = SaveReportLog();
+        AboutPage.SaveLogAsync = SaveReportLogAsync;
         AboutPage.OpenReportFolderRequested += (_, e) => SelectInExplorer(e.Path);
 
         // アプリ内更新（裁定 160・2026-09-24）＝**配線はここ 1 箇所**である。
@@ -171,6 +171,10 @@ public partial class MainWindow : Window
         // **下限に届かない変種で保存されている機体を取得へ連れて行く**（裁定 126 ⑽）＝
         // 判断も文言も ViewModel の側に在り、窓は求めに応じて 1 枚開くだけである。
         _model.WizardRequested += OnWizardRequested;
+
+        // 記録を読むのは別の糸＝読めなかった 1 行は画面の糸へ渡す。
+        _model.DisplayDriver.Source = new Services.WindowsDisplayDriverStops(
+            line => Dispatcher.BeginInvoke(() => _model.AppendLog(line)));
 
         AppServices.Server.StateChanged += OnServerStateChanged;
         AppServices.Server.LogLine += OnServerLogLine;
@@ -517,8 +521,9 @@ public partial class MainWindow : Window
     /// 板の名前・世代・ドライバの版・動かし方・状態と理由・記録の終わりの数行を、クリップボードへ写す。
     /// <b>利用者名の入った絶対パスは畳む</b>。
     /// </summary>
-    private string? CopyGpuReport()
+    private async System.Threading.Tasks.Task<string?> CopyGpuReport()
     {
+        var facts = await _model.ReportFactsAsync().ConfigureAwait(true);
         var picker = _model.GpuPicker;
         var entry = picker.Selected is { RunsOnCpuFast: true }
             ? null
@@ -526,7 +531,8 @@ public partial class MainWindow : Window
                     ?? picker.Rows.Select(static r => r.Entry).FirstOrDefault(static e => e is { Current: true });
         var snapshot = AppServices.Control?.Snapshot();
         var text = Services.Control.GpuReport.Short(
-            AppVersion.Display, entry, AppServices.Settings.Variant, snapshot, _model.Status.FullLogLines);
+            AppVersion.Display, entry, AppServices.Settings.Variant, snapshot, _model.Status.FullLogLines,
+            facts);
 
         try
         {
@@ -793,6 +799,7 @@ public partial class MainWindow : Window
         }
 
         _player.Stop();
+        _model.RememberBeforeClose();
 
         // 発話テストの 2 欄を残す。書くのは別の糸＝書き終わりは App.OnExit が上限つきで待つ。
         App.PendingSettingsSave = _model.Try.SaveCaptionsAsync();
@@ -805,6 +812,7 @@ public partial class MainWindow : Window
             closing.Tracker.Changed -= OnControlChanged;
         }
 
+        _model.DisplayDriver.Close();
         AppServices.Server.StateChanged -= OnServerStateChanged;
         AppServices.Server.LogLine -= OnServerLogLine;
         AppServices.Server.StatusSampled -= OnStatusSampled;
@@ -847,7 +855,9 @@ public partial class MainWindow : Window
         if (AppServices.Settings.HeldAfterFailure())
         {
             // 試作の板で前回起こせなかった＝開くたびに同じ事故を繰り返さない。帯が理由と〔もう一度試す〕を出す。
-            _model.AppendLog(ViewModels.BandText.HeldAfterFailureHint);
+            _model.AppendLog(ViewModels.BandText.HeldAfterFailureLine(
+                AppServices.Settings.Variant,
+                ServerEnvironment.FastPathOn(AppServices.Settings.Variant, AppServices.Settings.RadeonSafeMode)));
             return;
         }
 
@@ -1136,8 +1146,9 @@ public partial class MainWindow : Window
     /// （X の @yomiwakechan＝裁定 131）。まとめられなければ null。
     /// </para>
     /// </summary>
-    private string? SaveReportLog()
+    private async System.Threading.Tasks.Task<string?> SaveReportLogAsync()
     {
+        var facts = await _model.ReportFactsAsync().ConfigureAwait(true);
         try
         {
             var dir = AppServices.Paths.LogDir;
@@ -1167,6 +1178,12 @@ public partial class MainWindow : Window
             using (var writer = new StreamWriter(target, append: false, new UTF8Encoding(false)))
             {
                 writer.WriteLine("# " + AboutViewModel.VersionText(_flavor));
+                foreach (var line in Services.Control.GpuReport.FileHeader(
+                             AppServices.Settings.Variant, AppServices.Control?.Snapshot(), facts))
+                {
+                    writer.WriteLine(line);
+                }
+
                 foreach (var source in sources)
                 {
                     writer.WriteLine();

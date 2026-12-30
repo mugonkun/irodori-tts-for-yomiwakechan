@@ -199,6 +199,22 @@
                      Text="{x:Static vm:UiStrings.GpuPressureSlow}"
                      Visibility="{Binding Status.GpuPressureVisible, Converter={StaticResource BoolToVis}}" />
 
+          <!--
+            画面のドライバが止まった記録が在る間の知らせ（v2.2.2・gfx1151 以外の Radeon の、速い動かし方の時だけ）。
+            読み上げは止めない・押す物も無い＝次の手（安全な動かし方・結果の知らせ方）は字で言う。
+          -->
+          <Border Padding="6,2" Background="#FFF6D6"
+                  Visibility="{Binding Status.DisplayDriverNoticeVisible, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+              <TextBlock TextWrapping="Wrap" FontWeight="Bold"
+                         AutomationProperties.AutomationId="MainBandDisplayDriverText"
+                         Text="{x:Static vm:BandText.DisplayDriverHeadline}" />
+              <TextBlock TextWrapping="Wrap"
+                         AutomationProperties.AutomationId="MainBandDisplayDriverReasonText"
+                         Text="{Binding Status.DisplayDriverReasonText, Mode=OneWay}" />
+            </StackPanel>
+          </Border>
+
           <!-- 再開が済んだ案内＝閉じられる薄い 1 段（読み分けちゃん2 がまた呼び始めたら消える）。 -->
           <DockPanel Visibility="{Binding Status.WakeHintVisible, Converter={StaticResource BoolToVis}}">
             <Button DockPanel.Dock="Right" Margin="8,0,8,0" Padding="6,0" VerticalAlignment="Top"

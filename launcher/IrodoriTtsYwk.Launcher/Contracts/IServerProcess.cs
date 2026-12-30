@@ -239,6 +239,28 @@ public static class ServerLogParser
         return false;
     }
 
+    /// <summary>
+    /// 読み上げの失敗の 1 行か（<b>純関数</b>）＝<c>POST /v1/audio/speech</c> に 5xx を返した uvicorn の access log。
+    /// 混雑の 503 は数えない（状態番号の見方は、読み上げ側の <c>_is_synthesis_failure</c> と同じ）。
+    /// <b>流し読み（SSE）の途中の失敗は数えない</b>＝応答の頭は 200 で送り終えているので、この行には 200 と出る
+    /// （読み上げ側は、それも失敗に数える）。
+    /// </summary>
+    public static bool IsSynthesisFailure(string? line)
+    {
+        const string Marker = "\"POST /v1/audio/speech HTTP/";
+        var at = line?.IndexOf(Marker, StringComparison.Ordinal) ?? -1;
+        if (at < 0)
+        {
+            return false;
+        }
+
+        var close = line!.IndexOf("\" ", at + Marker.Length, StringComparison.Ordinal);
+        return close >= 0
+               && line.Length >= close + 5
+               && int.TryParse(line.AsSpan(close + 2, 3), out var status)
+               && status is >= 500 and not 503;
+    }
+
     /// <summary>ログに残す形（長い行は畳む）。</summary>
     public static string ForLog(string? line)
     {

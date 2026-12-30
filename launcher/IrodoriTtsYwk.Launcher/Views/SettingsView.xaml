@@ -231,6 +231,20 @@
               <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsCpuFastThreadsNote}" />
             </StackPanel>
 
+            <!--
+              速い動かし方が既定の世代（gfx1151 以外の Radeon）を選んでいる間だけの 1 行（v2.2.2）＝v2.2.1 と同じ形に戻す。
+              その間だけ詳細は 10 行になる（上限 12 行）。
+            -->
+            <StackPanel Visibility="{Binding IsRadeonFastPath, Converter={StaticResource BoolToVis}}">
+              <CheckBox Margin="0,14,0,0" FontWeight="Bold"
+                        Content="{x:Static vm:UiStrings.SettingsRadeonSafeModeCheck}"
+                        AutomationProperties.AutomationId="SettingsRadeonSafeModeCheck"
+                        IsChecked="{Binding RadeonSafeMode, Mode=TwoWay}" />
+              <TextBlock Style="{StaticResource Note}"
+                         AutomationProperties.AutomationId="SettingsRadeonSafeModeNoteText"
+                         Text="{x:Static vm:UiStrings.SettingsRadeonSafeModeNote}" />
+            </StackPanel>
+
             <!-- 4＝声の下ごしらえ -->
             <StackPanel Visibility="{Binding GpuFieldsVisible, Converter={StaticResource BoolToVis}}">
               <TextBlock Text="{x:Static vm:UiStrings.SettingsPrecomputeLabel}" Style="{StaticResource Head}" />

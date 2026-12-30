@@ -144,9 +144,10 @@ public sealed class StatusViewModel : ObservableObject
     /// <param name="CpuFastThreads">起こしたときのスレッド数（CPU（高速）の回だけ、設定と突き合わせる）。</param>
     /// <param name="CpuFastDecoder">同・復号器。</param>
     /// <param name="CpuFastFixCaptionVoice">同・人物像の声を固定するか。</param>
+    /// <param name="RadeonSafeMode">同・安全な動かし方か（gfx1151 以外の Radeon の回だけ、設定と突き合わせる）。</param>
     private sealed record RunningSettings(
         string Variant, int Port, string? GpuName, string? GpuUuid, bool PrecomputeOnStart,
-        int CpuFastThreads, string CpuFastDecoder, bool CpuFastFixCaptionVoice);
+        int CpuFastThreads, string CpuFastDecoder, bool CpuFastFixCaptionVoice, bool RadeonSafeMode);
 
     /// <summary>
     /// CPU で動かしているか（走っている個体、無ければ設定）＝GPU の話しか当てはまらない字と欄を替える。
@@ -822,7 +823,7 @@ public sealed class StatusViewModel : ObservableObject
             RuntimeLoaded: _runtimeLoaded,
             UserStopped: _userStopped,
             AutoStartDisabled: _desired is not null && !_desired.AutoStartServer,
-            HeldAfterFailure: _desired is not null && _desired.HeldAfterFailure(),
+            HeldAfterFailure: IsHeld,
             DriverVersion: _driverVersion,
             Variant: _running?.Variant ?? _desired?.Variant,
             AlternativeVariant: _alternativeVariant,
@@ -837,7 +838,8 @@ public sealed class StatusViewModel : ObservableObject
             ControlState: _controlState,
             Resuming: _resuming,
             AudioBroken: _audioBroken,
-            SwitchingWithCpu: _switchingWithCpu);
+            SwitchingWithCpu: _switchingWithCpu,
+            OfferRadeonSafeMode: CanOfferSafeMode);
 
         var next = BandText.For(State, Reason, context);
         if (!Equals(_band, next))
@@ -857,6 +859,11 @@ public sealed class StatusViewModel : ObservableObject
         BandHostText = BandText.HostLine(State, _hostFieldPresent, _hostSeen, _hostBusy, IsControlBusy);
         RaisePropertyChanged(nameof(ReasonVisible));
         RaisePropertyChanged(nameof(GpuPressureVisible));
+        RaisePropertyChanged(nameof(DisplayDriverNoticeVisible));
+        if (_displayStops.Count > 0)
+        {
+            RaisePropertyChanged(nameof(DisplayDriverReasonText)); // 日をまたぐと、同じ物に月日が付く
+        }
     }
 
     /// <summary>
@@ -890,7 +897,8 @@ public sealed class StatusViewModel : ObservableObject
             settings.EffectivePrecomputeOnStart(),
             settings.CpuFastThreads,
             settings.CpuFastDecoder,
-            settings.CpuFastFixCaptionVoice);
+            settings.CpuFastFixCaptionVoice,
+            settings.RadeonSafeMode);
         Repaint();
     }
 
@@ -974,6 +982,7 @@ public sealed class StatusViewModel : ObservableObject
             || running.Port != settings.Port
             || !string.Equals(running.GpuUuid ?? string.Empty, settings.GpuUuid ?? string.Empty,
                 StringComparison.OrdinalIgnoreCase)
+            || (RadeonGenerations.IsFastPath(running.Variant) && running.RadeonSafeMode != settings.RadeonSafeMode)
             || (RuntimeVariants.IsCpuFast(running.Variant)
                 && (running.CpuFastThreads != settings.CpuFastThreads
                     || running.CpuFastFixCaptionVoice != settings.CpuFastFixCaptionVoice
@@ -1033,6 +1042,7 @@ public sealed class StatusViewModel : ObservableObject
         else
         {
             _userStopped = false;
+            _held = null;
         }
 
         // **止められた札は走行が終わるところで下ろす**（是正・検分 low 3／medium 8）＝
@@ -1118,6 +1128,68 @@ public sealed class StatusViewModel : ObservableObject
         && !SleepConfirmOpen
         && !WakeHintVisible;
 
+    // ---- 速い動かし方と、画面のドライバが止まった記録（司令官の指示 2026-12-30） ----
+
+    private IReadOnlyList<Services.DisplayDriverStop> _displayStops = [];
+
+    /// <summary>
+    /// その動かし方が、いま速い方か（真＝速い・偽＝安全・null＝その区別の無い動かし方）。走っている間は<b>起こした時</b>の
+    /// 値＝設定を替えただけの回に、まだ効いていない方を名乗らない。
+    /// </summary>
+    public bool? FastPathFor(string? variant)
+    {
+        if (!RadeonGenerations.IsFastPath(variant))
+        {
+            return null;
+        }
+
+        var safe = _running is { } running && string.Equals(running.Variant, variant, StringComparison.Ordinal)
+            ? running.RadeonSafeMode
+            : _desired?.RadeonSafeMode == true;
+        return ServerEnvironment.FastPathOn(variant, safe);
+    }
+
+    /// <summary>画面のドライバが止まった記録を受ける（<see cref="Services.DisplayDriverWatch"/>・null＝読めていない）。</summary>
+    public void ApplyDisplayDriverStops(IReadOnlyList<Services.DisplayDriverStop>? stops)
+    {
+        _displayStops = stops ?? [];
+        RaisePropertyChanged(nameof(DisplayDriverReasonText));
+        RaisePropertyChanged(nameof(DisplayDriverNoticeVisible));
+    }
+
+    /// <summary>速い動かし方で動いていて（起こす所で）、「安全な動かし方」をまだ選んでいないか。</summary>
+    private bool CanOfferSafeMode =>
+        _desired is { RadeonSafeMode: false } && FastPathFor(_running?.Variant ?? _desired.Variant) == true;
+
+    /// <summary>
+    /// 自動で起こさなかった事を、止まっている間は言い続ける（〔適用〕で失敗の覚えを消した後も、
+    /// 〔もう一度試す〕が消えて「準備しています…」のまま待たせる形にしない）。
+    /// </summary>
+    public void KeepHeld(string variant, string? gpuName) => _held = (variant, gpuName);
+
+    private (string Variant, string? GpuName)? _held;
+
+    private bool IsHeld =>
+        _desired is not null
+        && (_desired.HeldAfterFailure() || (_held is { } held && held == (_desired.Variant, _desired.GpuName)));
+
+    /// <summary>黄色の知らせの理由の字。</summary>
+    public string DisplayDriverReasonText =>
+        _displayStops.Count == 0 ? string.Empty : BandText.DisplayDriverWhy(_displayStops.Count, _displayStops[^1].At, Clock());
+
+    /// <summary>
+    /// 黄色の知らせを出すか＝速い動かし方で動いていて、安全な動かし方をまだ選んでいない間だけ。
+    /// <b>落ちた回にも出す</b>＝ドライバが止まると読み上げ側も落ちやすく、その回にこそ要る。
+    /// 同じ場所を使う物（休止の確かめ・再開の案内）が出ている間は譲る。
+    /// </summary>
+    public bool DisplayDriverNoticeVisible =>
+        _displayStops.Count > 0
+        && CanOfferSafeMode
+        && State is ServerState.Ready or ServerState.Warming or ServerState.Failed
+        && !IsControlBusy
+        && !SleepConfirmOpen
+        && !WakeHintVisible;
+
     /// <summary>再開が済んだ案内を出しているか（緑の名乗りの下・閉じられる）。</summary>
     public bool WakeHintVisible
     {
@@ -1127,6 +1199,7 @@ public sealed class StatusViewModel : ObservableObject
             if (SetProperty(ref _wakeHintVisible, value))
             {
                 RaisePropertyChanged(nameof(GpuPressureVisible));
+                RaisePropertyChanged(nameof(DisplayDriverNoticeVisible));
             }
         }
     }
@@ -1225,6 +1298,7 @@ public sealed class StatusViewModel : ObservableObject
                 RaisePropertyChanged(nameof(SleepConfirmText));
                 RaisePropertyChanged(nameof(ReasonVisible));
                 RaisePropertyChanged(nameof(GpuPressureVisible));
+                RaisePropertyChanged(nameof(DisplayDriverNoticeVisible));
             }
         }
     }
@@ -1359,7 +1433,6 @@ public sealed class StatusViewModel : ObservableObject
         _log.Append(line);
         LogText = _log.Text;
         AppendFullLog(line);
-
         if (LogSink is not { } sink || string.IsNullOrWhiteSpace(line))
         {
             return;
