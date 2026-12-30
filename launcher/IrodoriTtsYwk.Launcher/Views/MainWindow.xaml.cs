@@ -404,7 +404,7 @@ public partial class MainWindow : Window
                      && _lastControlState != state
                      && _model.GpuPicker.CpuFastRowIsStale(_model.Status.RunsOnCpu))
             {
-                // CPU（高速）の準備が済んで使えるようになった＝「はじめに、動かすための一式の取得が要ります」と
+                // CPU（高速）の準備が済んで使えるようになった＝「はじめに、ダウンロードが要ります」と
                 // 〔準備して切り替える〕のままの行を引き直す（板は数え直さない＝行の中身は置き場を見て決まる）。
                 _ = RefreshGpuPickerAsync(refresh: false);
             }

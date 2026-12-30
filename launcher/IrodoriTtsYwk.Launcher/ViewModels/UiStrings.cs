@@ -176,7 +176,7 @@ public static class UiStrings
     public const string GpuPickerUnverifiedSuffix = "　— 動作は未確認";
 
     /// <summary>部品を取得すれば使える板の添え書き。</summary>
-    public const string GpuPickerNeedsAcquisitionSuffix = "　— はじめに、動かすための一式の取得が要ります";
+    public const string GpuPickerNeedsAcquisitionSuffix = "　— はじめに、ダウンロードが要ります";
 
     /// <summary>終わりの行「CPU（高速）」の添え書き（司令官の裁定 2026-12-29）。</summary>
     public const string GpuPickerCpuSuffix = "　— GPU は使いません";

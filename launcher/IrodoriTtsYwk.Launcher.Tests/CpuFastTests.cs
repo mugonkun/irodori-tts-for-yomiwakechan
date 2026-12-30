@@ -665,7 +665,7 @@ public sealed class CpuFastTests : IDisposable
     [Fact]
     public async System.Threading.Tasks.Task 準備が済んだCPU高速の行は_引き直すまで取得が要るのまま_引き直すと直る()
     {
-        // 読み分けちゃん2 に起こされて、押さずに最後まで通った回＝窓が開いた時の行は「取得が要ります」。
+        // 読み分けちゃん2 に起こされて、押さずに最後まで通った回＝窓が開いた時の行は「ダウンロードが要ります」。
         var ready = false;
         var vm = new GpuPickerViewModel();
         vm.Attach(

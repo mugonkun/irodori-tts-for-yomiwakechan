@@ -172,7 +172,7 @@ public sealed class GpuPickerTests
         Assert.Equal("gfx1100", navi31.Arch);
         Assert.Equal("rocm-gfx1100", navi31.Variant);
         Assert.True(GpuPickerViewModel.IsExperimental(navi31));
-        Assert.Equal("AMD Radeon RX 7900 XTX（24 GB）（試作・動作未確認）　— はじめに、動かすための一式の取得が要ります", GpuPickerViewModel.LabelFor(navi31));
+        Assert.Equal("AMD Radeon RX 7900 XTX（24 GB）（試作・動作未確認）　— はじめに、ダウンロードが要ります", GpuPickerViewModel.LabelFor(navi31));
 
         // 表に無い世代（RX 6500 XT）＝まだ用意が無い（当て推量で落とさせない）。
         var old = list.Single(g => g.Name.Contains("6500", StringComparison.Ordinal));
@@ -295,7 +295,7 @@ public sealed class GpuPickerTests
             "RX 7900（24 GB）（試作・動作未確認）",
             GpuPickerViewModel.LabelFor(Board("RX 7900", 24 * GiB, vendor: "amd", verified: false)));
         Assert.Contains(
-            "取得が要ります",
+            "ダウンロードが要ります",
             GpuPickerViewModel.LabelFor(Board("RTX 3090", 24 * GiB, usable: false, reasonCode: ControlContract.GpuRuntimeNotInstalled)),
             StringComparison.Ordinal);
         Assert.EndsWith(
@@ -580,7 +580,7 @@ public sealed class GpuPickerTests
         await vm.RefreshAsync();
         vm.ApplyControl(ControlContract.StateReady, "id-A", "id-A");
         vm.Selected = vm.Rows[^1];
-        Assert.Contains("取得が要ります", vm.Selected.Label, StringComparison.Ordinal);
+        Assert.Contains("ダウンロードが要ります", vm.Selected.Label, StringComparison.Ordinal);
         Assert.Equal(UiStrings.GpuPickerAcquireButton, vm.SwitchText);
         Assert.Contains("必要な物をダウンロードします。", vm.SelectedNote, StringComparison.Ordinal);
         await vm.SwitchCommand.ExecuteAsync();

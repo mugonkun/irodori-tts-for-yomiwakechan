@@ -669,7 +669,7 @@ public sealed class RadeonFastPathTests(ITestOutputHelper output) : IDisposable
         // 取得の前から「動作は未確認」と言う（8050S の字は変えない）。
         var absent = Board("AMD Radeon RX 7600 XT", "gfx1102", usable: false);
         Assert.Equal(
-            "AMD Radeon RX 7600 XT（8 GB）　— 動作は未確認　— はじめに、動かすための一式の取得が要ります",
+            "AMD Radeon RX 7600 XT（8 GB）　— 動作は未確認　— はじめに、ダウンロードが要ります",
             GpuPickerViewModel.LabelFor(absent));
         Assert.DoesNotContain(
             UiStrings.GpuPickerUnverifiedSuffix,
