@@ -782,8 +782,8 @@ public sealed class Decision137WizardTests : IDisposable
 
         // 取得の段＝揃っているかの判定・台帳・空き容量の 3 つとも `Task.Run` の中。
         Assert.Equal(2, Occurrences(source, "await Task.Run(RuntimeLooksSound).ConfigureAwait(true)"));
-        Assert.Contains("var value = TryPlan(_paths, _variant, _skipVcRedist, out var why);", source, StringComparison.Ordinal);
-        Assert.Contains("await Task.Run(() => FreeBytes(_paths.DataDir)).ConfigureAwait(true)", source, StringComparison.Ordinal);
+        Assert.Matches(@"await Task\s+\.Run\(\(\) =>\s+\{[^}]*var value = TryPlan\(\s*_paths, _variant, _skipVcRedist, out var why", source);
+        Assert.Contains("await Task.Run(() => FreeBytesReader(_paths.DataDir)).ConfigureAwait(true)", source, StringComparison.Ordinal);
 
         // 展開の段＝台帳読み。
         Assert.Contains("await Task\n            .Run(() => ReadLedgerFile<LedgerFile>(", source.Replace("\r\n", "\n"), StringComparison.Ordinal);

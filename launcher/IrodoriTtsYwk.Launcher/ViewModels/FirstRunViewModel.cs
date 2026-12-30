@@ -126,6 +126,18 @@ public sealed class FirstRunViewModel : ObservableObject
     private bool _lastStepOk = true;
     private bool _skipVcRedist;
 
+    /// <summary>この回に実際に落とす物（<b>null＝調べられなかった</b>）。始めた後は、始めた時の答えのまま。</summary>
+    private AcquisitionNeed? _need;
+
+    /// <summary>始めた後で、在るはずの声のデータを本当に落とし始めた（壊れていた回）。</summary>
+    private bool _modelsFetched;
+
+    /// <summary>いま落としている物を名乗る題（落としていない間は null）。</summary>
+    private string? _downloadTitle;
+
+    /// <summary>Windows の板の一覧（まだ見ていない・読めない回は null）。</summary>
+    private IReadOnlyList<GpuAdapterInfo>? _adapters;
+
     /// <summary>ダウンロードの段の数え役（2 檔を並べて落とす報せを 1 本に足す）。</summary>
     private TransferMeter? _meter;
 
@@ -137,6 +149,12 @@ public sealed class FirstRunViewModel : ObservableObject
 
     /// <summary>取得のために開いた回か（〔はじめの準備をやり直す〕は偽）。</summary>
     private readonly bool _openedForAcquisition;
+
+    /// <summary>開いた時の、設定の板の名（動かし方だけを替えた設定では、前の板の名のことが在る）。</summary>
+    private readonly string? _openedBoard;
+
+    /// <summary>いま Microsoft の部品を通している間か（題と 1 行を、GPU の部品と取り違えない）。</summary>
+    private bool _windowsPartsPhase;
 
     /// <summary>
     /// 押さずに始めるかを、まだ決めていない（<see cref="TryAutoContinueAsync"/> が決める）。この間は口へ
@@ -240,6 +258,7 @@ public sealed class FirstRunViewModel : ObservableObject
         var ledgerNames = ReleaseFlavors.LedgerNames(paths.LedgerDir);
         Flavor = ReleaseFlavors.Detect(ledgerNames);
         VariantChoices = AppServices.RuntimeChoices(paths);
+        _openedBoard = settings.GpuName;
         _variant = VariantChoices.Contains(settings.Variant, StringComparer.Ordinal)
             ? settings.Variant
             : VariantChoices[0];
@@ -399,11 +418,12 @@ public sealed class FirstRunViewModel : ObservableObject
 
     /// <summary>働く段に入った（全体の進みは、画面の棒と同じ重み）。</summary>
     private void PublishStage(
-        string stage, FirstRunStep step, TransferMeter? meter = null, string? label = null, int? stallSeconds = null)
+        string stage, FirstRunStep step, TransferMeter? meter = null, string? label = null, int? stallSeconds = null,
+        string? stageLabel = null)
     {
         var shares = RunShares;
         _preparation?.BeginStage(
-            stage, fraction => shares.Overall(step, fraction), meter, label, stallSeconds);
+            stage, fraction => shares.Overall(step, fraction), meter, label, stallSeconds, stageLabel);
     }
 
     private FirstRunProgress.Shares RunShares => _shares ?? FirstRunProgress.Shares.For(_variant);
@@ -414,7 +434,7 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </summary>
     private Action DownloadStage(
         string stage, FirstRunStep step, TransferMeter meter, Func<string> label, int? stallSeconds, bool hasWork,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<string>? stageLabel = null)
     {
         var entered = false;
         var gate = new object();
@@ -426,7 +446,7 @@ public sealed class FirstRunViewModel : ObservableObject
                 if (!entered && !cancellationToken.IsCancellationRequested)
                 {
                     entered = true;
-                    PublishStage(stage, step, meter, label(), stallSeconds);
+                    PublishStage(stage, step, meter, label(), stallSeconds, stageLabel?.Invoke());
                 }
             }
         }
@@ -641,6 +661,24 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </summary>
     public async Task RefreshDriverAsync(CancellationToken cancellationToken = default)
     {
+        if (GpuAdapters is { } adapters && _adapters is null)
+        {
+            try
+            {
+                _adapters = await Task.Run(adapters, cancellationToken).ConfigureAwait(true);
+                RaisePropertyChanged(nameof(PlanText));
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+#pragma warning disable CA1031 // 名を言えないだけ＝準備は止めない
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+            }
+        }
+
         if (DriverProbeAsync is not { } probe)
         {
             return;
@@ -912,6 +950,15 @@ public sealed class FirstRunViewModel : ObservableObject
             NextCommand.RaiseCanExecuteChanged();
             BackCommand.RaiseCanExecuteChanged();
 
+            // 題は段ごとに決め直す。始める前の画面へ戻った回は、落とす物も見直す（途中まで落とした分を引く）。
+            SetDownloadTitle(null);
+            RaisePropertyChanged(nameof(ModelsReusedVisible));
+            if (_step is FirstRunStep.Variant)
+            {
+                RefreshNeed();
+                RefreshSizeText();
+            }
+
             // 段を出たら秒は刻まない（決裁 137 ⒞）＝止まった画面に古い秒が居座らない。
             // 刻みを持つのは<b>待たせる 3 段</b>だけ（モデル・確認・起動の確認）。
             if (_step is not (FirstRunStep.Models or FirstRunStep.Warmup or FirstRunStep.Start))
@@ -971,17 +1018,155 @@ public sealed class FirstRunViewModel : ObservableObject
     public static string TrailTitle(FirstRunStep step) => step switch
     {
         FirstRunStep.Notices => "通知",
-        FirstRunStep.Variant => "変種",
-        FirstRunStep.Download => "取得（実行系）",
+        FirstRunStep.Variant => "動かし方",
+        FirstRunStep.Download => "動かすための部品",
         FirstRunStep.Install => "展開",
-        FirstRunStep.Models => "取得（モデル）",
+        FirstRunStep.Models => "声のデータ",
         FirstRunStep.Warmup => "新しいファイルの確認",
         FirstRunStep.Start => "起動の確認",
         FirstRunStep.Done => "完了",
         _ => step.ToString(),
     };
 
-    public string StepTitle => Title(Step);
+    /// <summary>画面の題。<b>落としている間は、落としている物を名乗る</b>（v2.2.3）。</summary>
+    public string StepTitle => _downloadTitle ?? Title(Step);
+
+    private void SetDownloadTitle(string? title)
+    {
+        if (!string.Equals(_downloadTitle, title, StringComparison.Ordinal))
+        {
+            _downloadTitle = title;
+            RaisePropertyChanged(nameof(StepTitle));
+        }
+    }
+
+    // ---- この回に何を落とすか（v2.2.3・字は AcquisitionText） ----------------------
+
+    /// <summary>Windows の板の一覧を読む手（主窓が差す・UI の綱の外で呼ぶ）。</summary>
+    public Func<IReadOnlyList<GpuAdapterInfo>>? GpuAdapters { get; set; }
+
+    /// <summary>これから使う板の名（決められない回は null）。</summary>
+    private string? Board => AcquisitionText.BoardFor(
+        _variant, _adapters,
+        DefaultGpuMatchesVariant() ? _defaultGpu!.Name : null,
+
+        // 設定に残っている名は、板の一覧と突き合わせられる回だけ使う（前の板の名のことが在る）。
+        _adapters is { Count: > 0 } ? _openedBoard : null,
+        _probe.GpuName);
+
+    /// <summary>働いている間の「声のデータは今ある物を使います」を出すか（落とし始めたら引っ込める）。</summary>
+    public bool ModelsReusedVisible => IsWorkStep && _need is { Models: false } && !_modelsFetched;
+
+    private AcquisitionNeed? ComputeNeed() => NeedFor(_paths, _settings, _variant);
+
+    /// <summary>
+    /// その動かし方で、この回に落とす物と、これから要る空きを檔の在否から決める（一覧が読めない回は null・
+    /// <b>檔を見に行く</b>）。
+    /// </summary>
+    public static AcquisitionNeed? NeedFor(AppPaths paths, LauncherSettings settings, string variant)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (TryPlan(paths, variant, skipVcRedist: true, out _) is not { } plan)
+        {
+            return null;
+        }
+
+        var runtime = !RuntimeLooksSound(paths, settings, variant);
+        long runtimeBytes = 0, runtimeDisk = 0;
+        if (runtime)
+        {
+            var requests = FetchPlanner.ToDownloadRequests(plan, paths.DownloadCacheDir);
+            var meter = new TransferMeter();
+            meter.Expect(requests);
+            runtimeBytes = meter.HasWork ? meter.Read().TotalBytes ?? plan.CacheBytes : 0;
+            runtimeDisk = plan.CacheBytes + plan.EstimatedRuntimeBytes
+                - requests.Sum(static r => HeldBytes(r.DestinationPath, r.ExpectedSize ?? 0, r.ExpectedSize ?? 0));
+        }
+
+        var models = Services.Models.AcquisitionCheck.NeedsModelDownload(paths, variant);
+        var modelBytes = !models ? 0
+            : RuntimeVariants.IsCpuFast(variant) ? Services.Models.CpuFastModelFetcher.MissingBytes(paths)
+            : Services.Models.AcquisitionCheck.ModelFiles(paths, variant)?
+                .Where(static f => !f.Present).Sum(static f => f.Size) ?? plan.ModelBytes;
+        return new AcquisitionNeed(
+            runtime, runtimeBytes, models, modelBytes,
+            Everything: runtimeBytes >= plan.CacheBytes && modelBytes >= plan.ModelBytes && runtime && models)
+        {
+            RuntimeDiskBytes = Math.Max(0, runtimeDisk),
+            ModelDiskBytes = !models ? 0 : Math.Max(0, modelBytes - PartialModelBytes(paths, variant, modelBytes)),
+        };
+    }
+
+    /// <summary>もう円盤に在る分（出来上がった檔か、途中まで落ちた <c>.part</c>）。</summary>
+    /// <param name="path">着地先。</param>
+    /// <param name="whole">出来上がった檔の長さ（負＝本名の檔は見ない）。</param>
+    /// <param name="limit">数える上限。</param>
+    private static long HeldBytes(string path, long whole, long limit)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            if (file.Exists && file.Length == whole)
+            {
+                return whole;
+            }
+
+            var part = new FileInfo(path + ".part");
+            return part.Exists ? Math.Min(part.Length, limit) : 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// 途中まで落ちた声のデータの長さ（v5＝<c>.part</c>・v4＝<c>huggingface_hub</c> の <c>*.incomplete</c>）。
+    /// </summary>
+    private static long PartialModelBytes(AppPaths paths, string variant, long missing)
+    {
+        if (RuntimeVariants.IsCpuFast(variant))
+        {
+            // 本名の檔は、足りないと判った物（中身が古い回も在る）＝当てにしない。
+            return HeldBytes(paths.CpuFastModelPath, -1, missing);
+        }
+
+        try
+        {
+            var hub = new DirectoryInfo(
+                Path.Combine(paths.HfHomeDir, Services.Models.AcquisitionCheck.HubSubdirectory));
+            return hub.Exists
+                ? Math.Min(missing, hub.EnumerateFiles("*.incomplete", SearchOption.AllDirectories).Sum(static f => f.Length))
+                : 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>空きを読む手（試験の継ぎ目・既定＝<see cref="FreeBytes"/>）。</summary>
+    public Func<string, long?> FreeBytesReader { get; set; } = FreeBytes;
+
+    /// <summary>始める前の画面の間だけ見直す（始めた後は、始めた時の答えを最後まで使う）。</summary>
+    private void RefreshNeed()
+    {
+        if (Step is not (FirstRunStep.Notices or FirstRunStep.Variant) || _planningRun)
+        {
+            return;
+        }
+
+        _need = ComputeNeed();
+        RaisePropertyChanged(nameof(PlanText));
+        RaisePropertyChanged(nameof(NoticesSummaryText));
+    }
+
+    /// <summary>働く段に入った時の 1 行。落とすと決まっていない間は「ダウンロードしています」と言わない。</summary>
+    private string WorkLine(FirstRunStep step) => step is not FirstRunStep.Download
+        ? PhaseLine(step)
+        : _need is null or { FetchesRuntime: true }
+            ? AcquisitionText.Downloading(_variant, Board)
+            : AcquisitionText.Checking;
 
     /// <summary>
     /// 見せる段の番号（1 起点・<b>完了は番号を持たない</b>＝0）。
@@ -1176,7 +1361,7 @@ public sealed class FirstRunViewModel : ObservableObject
         ? "CPU は GPU の数百分の一の速さです。配信用途では勧めません（試すためだけの選択肢です）。"
         : RuntimeVariants.IsRocm(_variant)
             ? "Radeon（ROCm）で動かします。精度は bf16 に固定されます"
-              + "（Ryzen AI MAX+ 395 ／ Radeon 8060S で確認済み。ほかの Radeon では試していません）。"
+              + "（Radeon 8060S と Radeon RX 7600 で確認済み。ほかの Radeon では試していません）。"
             : "NVIDIA の GPU で動きます。ドライバの版が下限に届いているか下の行を確かめてください。";
 
     /// <summary>CPU（高速）の注記（<see cref="VariantNote"/>）。</summary>
@@ -1478,10 +1663,8 @@ public sealed class FirstRunViewModel : ObservableObject
     }
 
     /// <summary>これから落とす量と時間の 1 行（`v2-copy.md` §2 段 2・<b>純関数</b>）。</summary>
-    public static string PlanLineFor(string? variant) =>
-        "これから" + DownloadSizeFor(variant) + " をダウンロードします。"
-        + (RuntimeVariants.IsCpuFast(variant) ? "数分" : "10 分ほど")
-        + "かかります（回線の速さによります）。";
+    public static string PlanLineFor(string? variant, string? board = null, AcquisitionNeed? need = null) =>
+        AcquisitionText.Plan(variant, board, need);
 
     /// <summary>
     /// <b>なぜ落とすのか</b>の 1 行（`v2-copy.md` §2 段 1 の 3 行目と<b>同じ 1 文</b>）。
@@ -1519,10 +1702,15 @@ public sealed class FirstRunViewModel : ObservableObject
     /// お知らせの段の要約（`v2-copy.md` §2 段 1＝全文は〔全文を見る〕で開く・<b>純関数</b>）。
     /// この段でも、勧めが決まれば量は判っている。
     /// </summary>
-    public static string NoticesSummaryFor(string? variant)
+    public static string NoticesSummaryFor(string? variant, AcquisitionNeed? need = null)
     {
         var fast = RuntimeVariants.IsCpuFast(variant);
-        return NoticesSummaryHead + "（" + DownloadSizeFor(variant) + "・" + (fast ? "数分" : "10 分ほど") + "）。"
+
+        // もう揃っている機体（お知らせの文面だけが新しくなった回）には、量を言わない。
+        var amount = need is { Models: false, FetchesRuntime: false }
+            ? "（このパソコンでは、もう揃っています）"
+            : "（" + AcquisitionText.SizeFor(variant, need) + "・" + AcquisitionText.DurationFor(variant, need) + "）";
+        return NoticesSummaryHead + amount + "。"
             + NoticesSummaryTail + (fast ? NoticesSummaryCpuFastTail : string.Empty);
     }
 
@@ -1545,10 +1733,10 @@ public sealed class FirstRunViewModel : ObservableObject
     /// <summary>お知らせの要約（<see cref="NoticesSummaryFor"/>）。動かし方が決まるまでは、量と時間を言わない。</summary>
     public string NoticesSummaryText => _checking
         ? NoticesSummaryHead + "。" + NoticesSummaryTail
-        : NoticesSummaryFor(_variant);
+        : NoticesSummaryFor(_variant, _need);
 
     /// <summary>これから落とす量と時間の 1 行（<see cref="PlanLineFor"/>）。決まるまでは空。</summary>
-    public string PlanText => _checking ? string.Empty : PlanLineFor(_variant);
+    public string PlanText => _checking ? string.Empty : PlanLineFor(_variant, Board, _need);
 
     /// <summary>量と、それに続く行（なぜ・途中でやめられる）を出すか。</summary>
     public bool PlanVisible => !_checking;
@@ -1656,6 +1844,15 @@ public sealed class FirstRunViewModel : ObservableObject
     public const string FreeSpaceLineCpuFast =
         "ディスクの空きが足りません。準備には空き 約 2 GB が要ります。"
         + "要らないファイルを消してから〔もう一度〕を押してください。";
+
+    /// <summary>
+    /// 空きが足りない回の 1 行（<b>純関数</b>）＝これから要る量（GB に切り上げ）で言う。量が判らない回だけ、決まった字。
+    /// </summary>
+    public static string FreeSpaceLineFor(string? variant, long? neededBytes) => neededBytes is not long bytes
+        ? FreeSpaceLineFor(variant)
+        : "ディスクの空きが足りません。準備には空き 約 "
+          + Math.Max(1, Math.Ceiling(bytes / 1e9)).ToString("0", CultureInfo.InvariantCulture)
+          + " GB が要ります。要らないファイルを消してから〔もう一度〕を押してください。";
 
     /// <summary>空きが足りない回の 1 行を選ぶ（<b>純関数</b>）。</summary>
     public static string FreeSpaceLineFor(string? variant) =>
@@ -2160,14 +2357,17 @@ public sealed class FirstRunViewModel : ObservableObject
         {
             _preparation?.BeginRun();
             _preparation?.CheckNeeds();
-            _shares = await Task.Run(() =>
+            _modelsFetched = false;
+            (_need, _shares) = await Task.Run(() =>
                 {
-                    var runtime = !RuntimeLooksSound();
-                    return FirstRunProgress.Shares.For(
+                    // 一覧が読めない回は、丸ごと落とす前提で進む（断るのは本番の計画）。
+                    var need = ComputeNeed();
+                    return (need, FirstRunProgress.Shares.For(
                         _variant,
-                        download: runtime && RuntimeDownloadNeeded(),
-                        install: runtime,
-                        models: Services.Models.AcquisitionCheck.NeedsModelDownload(_paths, _variant));
+                        download: need?.FetchesRuntime ?? true,
+                        install: need?.Runtime ?? true,
+                        models: need?.Models
+                            ?? Services.Models.AcquisitionCheck.NeedsModelDownload(_paths, _variant)));
                 })
                 .ConfigureAwait(true);
         }
@@ -2190,19 +2390,6 @@ public sealed class FirstRunViewModel : ObservableObject
         return true;
     }
 
-    /// <summary>一式の原檔に、落とす物が在るか（一覧が読めない回は真＝断るのは本番の計画）。</summary>
-    private bool RuntimeDownloadNeeded()
-    {
-        if (TryPlan(_paths, _variant, skipVcRedist: true, out _) is not { } plan)
-        {
-            return true;
-        }
-
-        var meter = new TransferMeter();
-        meter.Expect(FetchPlanner.ToDownloadRequests(plan, _paths.DownloadCacheDir));
-        return meter.HasWork;
-    }
-
     /// <summary>
     /// <paramref name="from"/> の段から<b>成功する限り自動で</b>進める（裁定 94 ⑴）。
     /// <para>
@@ -2221,7 +2408,7 @@ public sealed class FirstRunViewModel : ObservableObject
             if (IsWorkStep)
             {
                 // 「いま何をしているか」の 1 行は段ごとに言い直す（`v2-copy.md` §2 段 3）。
-                PhaseText = PhaseLine(step);
+                PhaseText = WorkLine(step);
 
                 // 同じ段を「もう一度」で撃ち直しても行は重ねない（是正・便 D（3）の 3 巡目）。
                 // **記録は内輪の 8 段の名のまま**（画面の題は 4 つに畳んだ＝`Title`）。
@@ -2242,7 +2429,7 @@ public sealed class FirstRunViewModel : ObservableObject
                 // 起動の確認まで通った＝初回取得は終わり（ここで初めて焼く）。
                 _settings.FirstRunCompleted = true;
                 _store.Save(_settings);
-                Record("初回取得が終わりました。");
+                Record("準備が終わりました。");
 
                 // **うまく行った後に、前の失敗の字を残さない**（実機で見つけた・2026-12-24）＝
                 // 起動の確認をやり直して通った回、最後の「使えます。」の画面に、やり直す前の
@@ -2505,6 +2692,7 @@ public sealed class FirstRunViewModel : ObservableObject
 
     private void UpdateVariantNotes()
     {
+        RefreshNeed();
         PublishWaiting();
         RaisePropertyChanged(nameof(VariantDisplayName));
         RaisePropertyChanged(nameof(VariantNote));
@@ -2531,10 +2719,16 @@ public sealed class FirstRunViewModel : ObservableObject
             ? verdict.Message + " " + note
             : verdict.Message;
 
+        RefreshSizeText();
+    }
+
+    /// <summary>「詳細」の中の量の 1 行（今ある物は数えない）。</summary>
+    private void RefreshSizeText()
+    {
         // 「必要な空き」は**実際の空きと突き合わせて**から出す（是正・便 D（3）の 3 巡目）。
         // 突き合わせていなかったころは、空きが足りない機体が 4.8 GiB を落とし切ってから
         // 展開の段で落ちた（インストーラ側の門＝裁定 89 は導入の時点の話で、初回取得は別の日である）。
-        var text = EstimateSizeText(_paths, _variant, _skipVcRedist);
+        var text = EstimateSizeText(_paths, _variant, _skipVcRedist, _need);
         var plan = TryPlan(_paths, _variant, _skipVcRedist, out var planReason);
 
         // 見積りが立たなかった理由は**記録にだけ**残す（是正・段 C の検分）＝
@@ -2546,7 +2740,9 @@ public sealed class FirstRunViewModel : ObservableObject
 
         var shortfall = plan is null
             ? null
-            : FreeSpaceShortfall(plan.EstimatedPeakDiskBytes, FreeBytes(_paths.DataDir));
+            : FreeSpaceShortfall(
+                _need is { } need ? need.DiskBytes + VcBytes(plan) : plan.EstimatedPeakDiskBytes,
+                FreeBytesReader(_paths.DataDir));
         SizeText = shortfall is null ? text : text + "　" + shortfall;
     }
 
@@ -2602,7 +2798,8 @@ public sealed class FirstRunViewModel : ObservableObject
     /// </para>
     /// 台帳が読めなければ「不明」と名乗る（推測の数字を出さない）。
     /// </summary>
-    public static string EstimateSizeText(AppPaths paths, string variant, bool skipVcRedist = false)
+    public static string EstimateSizeText(
+        AppPaths paths, string variant, bool skipVcRedist = false, AcquisitionNeed? need = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentException.ThrowIfNullOrWhiteSpace(variant);
@@ -2625,12 +2822,21 @@ public sealed class FirstRunViewModel : ObservableObject
             .Where(static s => s.Stage is FetchStage.PythonEmbed or FetchStage.Runtime)
             .Sum(static s => s.Bytes);
         var models = plan.ModelBytes;
-        var vc = plan.Steps.Where(static s => s.Stage is FetchStage.VcRedist).Sum(static s => s.Bytes);
+        var vc = VcBytes(plan);
+
+        // この回に落とす物が判っている回は、今ある物を引いた数で言う（空きの判定・断りの字と同じ数）。
+        var summary = need is null
+            ? plan.Summary()
+            : "取得 " + FetchPlanner.FormatBytes(need.Bytes + vc)
+              + "・必要な空き " + FetchPlanner.FormatBytes(need.DiskBytes + vc)
+              + "（展開は" + plan.Expansion.Describe() + "）";
 
         // 内訳の札は利用者の語で綴る（`v2-copy.md` §1-8 の :814-832＝実数は詳細の中に `GiB` のまま）。
-        var text = plan.Summary()
-            + "（" + UiStrings.WizardSizeRuntime + FetchPlanner.FormatBytes(runtime)
-            + UiStrings.WizardSizeModels + FetchPlanner.FormatBytes(models);
+        var text = summary
+            + "（" + UiStrings.WizardSizeRuntime + (need is { FetchesRuntime: false }
+                ? UiStrings.WizardSizeReused : FetchPlanner.FormatBytes(need?.RuntimeBytes ?? runtime))
+            + UiStrings.WizardSizeModels + (need is { Models: false }
+                ? UiStrings.WizardSizeReused : FetchPlanner.FormatBytes(need?.ModelBytes ?? models));
         if (vc > 0)
         {
             text += UiStrings.WizardSizeVcRedist + FetchPlanner.FormatBytes(vc);
@@ -2638,6 +2844,9 @@ public sealed class FirstRunViewModel : ObservableObject
 
         return text + "）";
     }
+
+    private static long VcBytes(FetchPlan plan) =>
+        plan.Steps.Where(static s => s.Stage is FetchStage.VcRedist).Sum(static s => s.Bytes);
 
     /// <summary>
     /// 台帳 4 種から計画を組む（読めない台帳が 1 つでもあれば null）。
@@ -2762,26 +2971,31 @@ public sealed class FirstRunViewModel : ObservableObject
     /// <c>LedgerChanged</c> が偽）。1 つでも欠ければ<b>飛ばさない</b>＝いつも通り取得から通す。
     /// </para>
     /// </summary>
-    public bool RuntimeLooksSound()
+    public bool RuntimeLooksSound() => RuntimeLooksSound(_paths, _settings, _variant);
+
+    /// <summary>同・動かし方を名指して見る（「使う GPU」の、まだ選んでいない行のため）。</summary>
+    public static bool RuntimeLooksSound(AppPaths paths, LauncherSettings settings, string variant)
     {
-        if (_paths.ResolvePythonExe(_variant) is null)
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(settings);
+        if (paths.ResolvePythonExe(variant) is null)
         {
             return false;
         }
 
-        var ledger = ReadLedgerFile<LedgerFile>(_paths.LedgerPath(RuntimeVariants.LedgerName(_variant)));
-        if (!RuntimeStamp.LooksComplete(_paths, ledger, _variant))
+        var ledger = ReadLedgerFile<LedgerFile>(paths.LedgerPath(RuntimeVariants.LedgerName(variant)));
+        if (!RuntimeStamp.LooksComplete(paths, ledger, variant))
         {
             return false;
         }
 
         return !RuntimeStamp.Compare(
-            _settings.RuntimeLedgerFor(_variant),
-            _settings.InstalledAppVersionFor(_variant),
-            RuntimeStamp.LedgerSha256(_paths, _variant),
+            settings.RuntimeLedgerFor(variant),
+            settings.InstalledAppVersionFor(variant),
+            RuntimeStamp.LedgerSha256(paths, variant),
             AppVersion.Display,
             runtimeInstalled: true,
-            _variant).LedgerChanged;
+            variant).LedgerChanged;
     }
 
     /// <summary>飛ばしたことを告げる 1 行（<b>逐語</b>＝Trail に残る・`v2-copy.md` §1-8 の :982）。</summary>
@@ -2836,12 +3050,20 @@ public sealed class FirstRunViewModel : ObservableObject
                 })
                 .ConfigureAwait(true);
 
-            var item = UiStrings.PreparationItemRuntime;
+            var parts = AcquisitionText.Parts(_variant, Board);
+
+            // **GPU の部品に落とす物が在るか**は、ここで決めておく（この後、数え役には Microsoft の部品も入る）。
+            var fetchesRuntime = meter.HasWork;
+            SetDownloadTitle(fetchesRuntime ? AcquisitionText.DownloadTitle(_variant) : null);
+            PhaseText = fetchesRuntime ? AcquisitionText.Downloading(_variant, Board) : AcquisitionText.Checking;
+            var item = parts;
+            var stageLabel = AcquisitionText.StageLabel(_variant, Board);
             var enter = DownloadStage(
-                PreparationStages.DownloadingRuntime, FirstRunStep.Download, meter, () => item, null, meter.HasWork,
-                _cancel.Token);
-            IProgress<DownloadProgress> ui = new Progress<DownloadProgress>(OnDownloadProgress);
-            var progress = new SyncProgress<DownloadProgress>(p =>
+                PreparationStages.DownloadingRuntime, FirstRunStep.Download, meter, () => item, null, fetchesRuntime,
+                _cancel.Token, () => stageLabel);
+            IProgress<DownloadProgress> ui = new Progress<DownloadProgress>(p => OnDownloadProgress(p, windowsParts: false));
+            IProgress<DownloadProgress> windowsUi = new Progress<DownloadProgress>(OnWindowsPartsProgress);
+            void Report(DownloadProgress p, IProgress<DownloadProgress> show)
             {
                 if (p.Phase is DownloadPhase.Downloading)
                 {
@@ -2849,24 +3071,54 @@ public sealed class FirstRunViewModel : ObservableObject
                 }
 
                 _preparation?.Transfer(meter, meter.Report(p));
-                ui.Report(p);
-            });
+                show.Report(p);
+            }
+
+            var progress = new SyncProgress<DownloadProgress>(p => Report(p, ui));
 
             // ⑴ vc_redist＝**判定が先**（在る機体では 1 バイトも落とさない）。
             //    落とした exe を走らせるのもここ＝取得だけして放置しない。
-            var parts = new SyncProgress<DownloadProgress>(p =>
+            var windowsParts = new SyncProgress<DownloadProgress>(p =>
             {
-                item = UiStrings.PreparationItemWindowsParts;
-                _preparation?.SetDownloadLabel(item);
-                progress.Report(p);
+                if (p.Phase is DownloadPhase.Downloading)
+                {
+                    item = UiStrings.PreparationItemWindowsParts;
+                    stageLabel = AcquisitionText.WindowsPartsTitle;
+                    _preparation?.SetDownloadLabel(item, stageLabel);
+                }
+
+                Report(p, windowsUi);
             });
-            if (!await RunVcRedistAsync(parts, _cancel.Token).ConfigureAwait(true))
+            _windowsPartsPhase = true;
+            bool windowsPartsReady;
+            try
+            {
+                windowsPartsReady = await RunVcRedistAsync(windowsParts, _cancel.Token).ConfigureAwait(true);
+            }
+            finally
+            {
+                _windowsPartsPhase = false;
+            }
+
+            if (!windowsPartsReady)
             {
                 return false;
             }
 
-            item = UiStrings.PreparationItemRuntime;
-            _preparation?.SetDownloadLabel(item);
+            // Microsoft の部品が済んだ＝名を GPU の部品へ戻す。落とす物が無い回は、もう「落としています」と言わない。
+            item = parts;
+            stageLabel = AcquisitionText.StageLabel(_variant, Board);
+            SetDownloadTitle(fetchesRuntime ? AcquisitionText.DownloadTitle(_variant) : null);
+            if (fetchesRuntime)
+            {
+                _preparation?.SetDownloadLabel(item, stageLabel);
+            }
+            else
+            {
+                enter = DownloadStage(
+                    PreparationStages.DownloadingRuntime, FirstRunStep.Download, meter, () => item, null, hasWork: false,
+                    _cancel.Token, () => stageLabel);
+            }
 
             // ⑵ python-embed → runtime-<変種>（vc_redist は判定の結果で計画から外れる）。
             // **台帳を読むのも UI の綱の外**（決裁 137 ⒞）。
@@ -2874,7 +3126,9 @@ public sealed class FirstRunViewModel : ObservableObject
                 .Run(() =>
                 {
                     var value = TryPlan(_paths, _variant, _skipVcRedist, out var why);
-                    return (Plan: value, Reason: why);
+
+                    // 要る空きは**いま手元に在る物を引いて**見直す（やり直しの回に、もう落とした分まで空けさせない）。
+                    return (Plan: value, Reason: why, Disk: ComputeNeed()?.DiskBytes);
                 })
                 .ConfigureAwait(true);
             var plan = planned.Plan;
@@ -2895,12 +3149,13 @@ public sealed class FirstRunViewModel : ObservableObject
 
             // **落とし始める前に空きを見る**（是正・便 D（3）の 3 巡目）。
             // 円盤への問い合わせも UI の綱の外（決裁 137 ⒞）。
-            var free = await Task.Run(() => FreeBytes(_paths.DataDir)).ConfigureAwait(true);
-            if (FreeSpaceShortfall(plan.EstimatedPeakDiskBytes, free) is string shortfall)
+            var free = await Task.Run(() => FreeBytesReader(_paths.DataDir)).ConfigureAwait(true);
+            var needed = planned.Disk ?? plan.EstimatedPeakDiskBytes;
+            if (FreeSpaceShortfall(needed, free) is string shortfall)
             {
                 // W3＝E-09 の 3 部品（`v2-copy.md` §3-2）。**実数（GiB）はログと詳細の中だけ**。
                 Fail(
-                    FreeSpaceLineFor(_variant), shortfall + "空けてから「もう一度」を押してください。",
+                    FreeSpaceLineFor(_variant, needed), shortfall + "空けてから「もう一度」を押してください。",
                     PreparationFailures.DiskFull);
                 return false;
             }
@@ -2915,6 +3170,9 @@ public sealed class FirstRunViewModel : ObservableObject
                 return false;
             }
 
+            Record(fetchesRuntime
+                ? AcquisitionText.StartedLog(_variant, Board)
+                : AcquisitionText.RuntimeAlreadyFetched);
             var results = await downloader
                 .DownloadAllAsync(requests, progress, _cancel.Token)
                 .ConfigureAwait(true);
@@ -2925,14 +3183,22 @@ public sealed class FirstRunViewModel : ObservableObject
                 // W4＝⑴ ダウンロードできませんでした。 ⑵ E-10 の 1 文 ⑶〔もう一度〕（続きから）。
                 // **取り手の生の 1 行（HTTP 404・sha256・例外）はログへ**（`v2-copy.md` §3-2 の規則）。
                 Fail(
-                    DownloadFailureLine(failed.Failure, _variant),
+                    DownloadFailureLine(
+                        failed.Failure, _variant,
+                        failed.Failure is DownloadFailureKind.DiskFull
+                            ? await Task.Run(() => ComputeNeed()?.DiskBytes).ConfigureAwait(true)
+                            : null),
                     "取得に失敗しました：" + (failed.FailureReason ?? "理由が分かりません。"),
                     PreparationFailures.For(failed.Failure, PreparationFailures.DownloadFailed));
                 return false;
             }
 
             await SettleDownloadAsync(meter, _cancel.Token).ConfigureAwait(true);
-            Record("実行系を取得しました（" + results.Count.ToString(CultureInfo.InvariantCulture) + " 件）。");
+            if (results.Count(static r => !r.FromCache) is var fetched and > 0)
+            {
+                Record(AcquisitionText.FetchedLog(_variant, fetched));
+            }
+
             return true;
         }
         catch (OperationCanceledException)
@@ -2951,9 +3217,13 @@ public sealed class FirstRunViewModel : ObservableObject
     /// <summary>
     /// 一式を落とせなかった回の 1 行（<b>純関数</b>）。空き切れと壊れた檔を「ネットが切れた」と名乗らない。
     /// </summary>
-    public static string DownloadFailureLine(DownloadFailureKind failure, string? variant) => failure switch
+    /// <param name="failure">訳の種類。</param>
+    /// <param name="variant">動かし方。</param>
+    /// <param name="neededBytes">空き切れの回に、残りに要る空き（判らなければ null）。</param>
+    public static string DownloadFailureLine(
+        DownloadFailureKind failure, string? variant, long? neededBytes = null) => failure switch
     {
-        DownloadFailureKind.DiskFull => FreeSpaceLineFor(variant),
+        DownloadFailureKind.DiskFull => FreeSpaceLineFor(variant, neededBytes),
         DownloadFailureKind.HashMismatch => DownloadFailedLine + InstallFailedWhyLine + ResumeHintLine,
         _ => DownloadFailedLine + DownloadFailedWhyLine + ResumeHintLine,
     };
@@ -2997,7 +3267,7 @@ public sealed class FirstRunViewModel : ObservableObject
         {
             _skipVcRedist = true;
             UacNoticeVisible = false;
-            PhaseText = PhaseLine(FirstRunStep.Download);
+            PhaseText = WorkLine(FirstRunStep.Download);
             return true; // 台帳が無い＝この段は無い
         }
 
@@ -3020,7 +3290,7 @@ public sealed class FirstRunViewModel : ObservableObject
             if (answer == false)
             {
                 UacNoticeVisible = false;
-                PhaseText = PhaseLine(FirstRunStep.Download);
+                PhaseText = WorkLine(FirstRunStep.Download);
                 Record(
                     "Microsoft の部品を入れずに進みました。"
                     + "うまく動かないときは、はじめの準備をやり直してください。",
@@ -3042,7 +3312,7 @@ public sealed class FirstRunViewModel : ObservableObject
         }
 
         UacNoticeVisible = false;
-        PhaseText = PhaseLine(FirstRunStep.Download);
+        PhaseText = WorkLine(FirstRunStep.Download);
         Record(result.Message);
 
         if (!result.Ok)
@@ -3053,7 +3323,18 @@ public sealed class FirstRunViewModel : ObservableObject
         return result.Ok;
     }
 
-    private void OnDownloadProgress(DownloadProgress progress)
+    /// <summary>Microsoft の部品の報せ＝棒の進みは同じ数え役・名乗る物だけがちがう。</summary>
+    private void OnWindowsPartsProgress(DownloadProgress progress)
+    {
+        OnDownloadProgress(progress, windowsParts: true);
+        if (progress.Phase is DownloadPhase.Downloading && _windowsPartsPhase)
+        {
+            SetDownloadTitle(AcquisitionText.WindowsPartsTitle);
+            PhaseText = AcquisitionText.WindowsPartsTitle + "。";
+        }
+    }
+
+    private void OnDownloadProgress(DownloadProgress progress, bool windowsParts)
     {
         // 段の中の進みは 1 本のバーへ合成する（段ごとに 0 へ戻さない＝段 B-3）。
         // **2 檔を足した数で進める**＝報せ 1 通の割合のままだと、棒が檔の間を行き来して戻った。
@@ -3063,7 +3344,12 @@ public sealed class FirstRunViewModel : ObservableObject
         ApplyProgress();
 
         // 画面の 1 行＝いま何をしているか（数は添えない＝`v2-spec.md` §1-3）。
-        PhaseText = PhaseLine(Step);
+        // 揃っていると見た原檔が壊れていて、落とし直しになった回も、ここで名乗り直す。
+        if (!windowsParts && progress.Phase is DownloadPhase.Downloading && Step is FirstRunStep.Download)
+        {
+            SetDownloadTitle(AcquisitionText.DownloadTitle(_variant));
+            PhaseText = AcquisitionText.Downloading(_variant, Board);
+        }
 
         // 速さ・件数・バイト数・回数は詳細の中だけ（`v2-spec.md` §3 段 3）。
         ProgressDetailText = Describe(progress);
@@ -3185,7 +3471,7 @@ public sealed class FirstRunViewModel : ObservableObject
             RuntimeStamp.Burn(_settings, _paths, _variant);
             _store.Save(_settings);
 
-            Record("展開しました（" + result.Files.ToString(CultureInfo.InvariantCulture) + " 檔・"
+            Record("展開しました（" + Count(result.Files) + " 個・"
                 + UiText.Bytes(result.Bytes) + "）。");
             return true;
         }
@@ -3208,6 +3494,9 @@ public sealed class FirstRunViewModel : ObservableObject
     /// 差し替えの口を開けてあるのは、子プロセスの扱いが取得席の管掌だからである。
     /// </summary>
     public Func<IProgress<ModelFetchProgress>, CancellationToken, Task<ModelFetchOutcome>>? ModelFetcher { get; set; }
+
+    /// <summary>声のデータを落としている間の題。</summary>
+    public const string ModelsTitle = "声のデータをダウンロードしています";
 
     private async Task<bool> RunModelsAsync()
     {
@@ -3240,6 +3529,8 @@ public sealed class FirstRunViewModel : ObservableObject
                 .ConfigureAwait(true);
             _modelsChecking = !needed;
             PhaseText = ModelsPhaseLine(LoadingTicker.Seconds, _modelsChecking);
+            SetDownloadTitle(needed ? ModelsTitle : null);
+            var fetched = false; // 1 バイトでも本当に落ちてきたか
 
             var meter = _meter = new TransferMeter(TransferClock);
             var enterStage = DownloadStage(
@@ -3248,6 +3539,7 @@ public sealed class FirstRunViewModel : ObservableObject
             void Enter()
             {
                 _modelsChecking = false; // 画面の 1 行は、次の刻みで替わる
+                fetched = true;
                 enterStage();
             }
 
@@ -3280,7 +3572,19 @@ public sealed class FirstRunViewModel : ObservableObject
             if (ok)
             {
                 await SettleDownloadAsync(meter, _cancel.Token).ConfigureAwait(true);
-                Record("モデルを取得しました。");
+
+                // **推測で言わない**＝落ちてきたのを見た回と、無かった物が揃った回だけ「ダウンロードしました」。
+                if (!fetched && needed)
+                {
+                    fetched = !await Task
+                        .Run(() => Services.Models.AcquisitionCheck.NeedsModelDownload(_paths, _variant))
+                        .ConfigureAwait(true);
+                    Record(fetched ? AcquisitionText.ModelsFetchedLog : AcquisitionText.ModelsReadyLog);
+                }
+                else
+                {
+                    Record(fetched ? AcquisitionText.ModelsFetchedLog : AcquisitionText.ModelsReusedLog);
+                }
 
                 // 「声のデータだけをダウンロードします」は、落とし終えたら残さない（次は確認の段）。
                 if (Message == RuntimeSoundSkipLine)
@@ -3292,8 +3596,11 @@ public sealed class FirstRunViewModel : ObservableObject
             {
                 // W6＝⑴ 声のデータをダウンロードできませんでした。 ⑵ 途中で止まりました。
                 Fail(
-                    outcome.Failure is DownloadFailureKind.DiskFull ? FreeSpaceLineFor(_variant) : ModelsFailedLine,
-                    "モデルの取得に失敗しました。",
+                    outcome.Failure is DownloadFailureKind.DiskFull
+                        ? FreeSpaceLineFor(
+                            _variant, await Task.Run(() => ComputeNeed()?.ModelDiskBytes).ConfigureAwait(true))
+                        : ModelsFailedLine,
+                    "声のデータをダウンロードできませんでした。",
                     PreparationFailures.For(outcome.Failure, PreparationFailures.ModelDownloadFailed));
             }
 
@@ -3328,6 +3635,14 @@ public sealed class FirstRunViewModel : ObservableObject
         if (Step is not FirstRunStep.Models || _cancel?.IsCancellationRequested == true)
         {
             return;
+        }
+
+        // 在るはずの物が壊れていて、落とし始めた回＝題と説明を言い直す。
+        if (!_modelsChecking && !_modelsFetched)
+        {
+            _modelsFetched = true;
+            SetDownloadTitle(ModelsTitle);
+            RaisePropertyChanged(nameof(ModelsReusedVisible));
         }
 
         // バイトの分かる報せは、数え役の数（速さと残りつき）で見せる＝v4 の取り手は残りを言わない。

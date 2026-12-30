@@ -371,7 +371,8 @@ public sealed partial class CpuFastModelTests
         var wheel = new FileInfo(Path.Combine(_paths.DownloadCacheDir, Wheel)).Length;
         var embed = new FileInfo(Path.Combine(_paths.DownloadCacheDir, "python-embed.zip")).Length;
         var runtime = seen.Where(static s => s.Stage == "downloading_runtime").ToArray();
-        Assert.Equal("動かすための一式", runtime[^1].Download!.Label);
+        Assert.Equal("「CPU（高速）」用の部品", runtime[^1].Download!.Label);
+        Assert.Equal("「CPU（高速）」用の部品をダウンロードしています", runtime[^1].Label);
         Assert.Equal(wheel + embed, runtime[^1].Download!.TotalBytes);
         Assert.Contains(runtime, s => s.Download!.DoneBytes > embed && s.Download.DoneBytes < wheel);
         var model = seen.Where(static s => s.Stage == "downloading_model").ToArray();

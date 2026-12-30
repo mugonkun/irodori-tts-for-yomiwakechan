@@ -803,12 +803,12 @@
       "preparation": {
         "active": true,
         "stage": "downloading_runtime",
-        "label": "必要な部品をダウンロードしています",
+        "label": "「Radeon RX 7600」用の ROCm をダウンロードしています",
         "started_at": "2026-12-24T09:00:00Z",
         "stage_since": "2026-12-24T09:00:30Z",
         "overall": 0.03,
         "download": {
-          "label": "動かすための一式",
+          "label": "「AMD Radeon RX 7600」用の ROCm（この GPU を動かすための部品）",
           "done_bytes": 17000000,
           "total_bytes": 28000000,
           "bytes_per_second": 3400000,

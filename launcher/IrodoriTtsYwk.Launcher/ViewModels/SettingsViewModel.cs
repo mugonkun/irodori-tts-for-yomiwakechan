@@ -293,7 +293,7 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>
     /// 編集中の動かし方が CPU（高速）か＝真の間は、GPU・精度・声の下ごしらえの欄を畳み、
-    /// スレッド数・音質・人物像の声の固定の 3 つを出す。
+    /// スレッド数・音質の 2 つを出す。
     /// </summary>
     public bool IsCpuFast => RuntimeVariants.IsCpuFast(_draft.Variant);
 
@@ -350,23 +350,6 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
-    /// <summary>人物像（言葉）と seed だけの声を 1 度作って使い続けるか（既定は切）。</summary>
-    public bool CpuFastFixCaptionVoice
-    {
-        get => _draft.CpuFastFixCaptionVoice;
-        set
-        {
-            if (_draft.CpuFastFixCaptionVoice == value)
-            {
-                return;
-            }
-
-            _draft.CpuFastFixCaptionVoice = value;
-            RaisePropertyChanged();
-            Touch();
-        }
-    }
-
     // ---- gfx1151 以外の Radeon だけの欄 ------------------------------------------------
 
     /// <summary>編集中の動かし方が、速い動かし方が既定の世代（gfx1151 以外の Radeon）か＝真の間だけ、戻す欄を出す。</summary>
@@ -397,7 +380,6 @@ public sealed class SettingsViewModel : ObservableObject
         RaisePropertyChanged(nameof(CpuFastThreadChoices));
         RaisePropertyChanged(nameof(CpuFastThreads));
         RaisePropertyChanged(nameof(CpuFastDecoder));
-        RaisePropertyChanged(nameof(CpuFastFixCaptionVoice));
     }
 
     /// <summary>精度の選択（「（device 連動・既定）」＝載せない）。</summary>

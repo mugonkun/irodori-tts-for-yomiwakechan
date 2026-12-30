@@ -309,7 +309,8 @@ public sealed class LegacyDataMigrationTests : IDisposable
             _root, _root, Path.Combine(Data, "runtime"), Data, false,
             ReleaseFlavor.Cuda, dataDirOverridden: false, legacyDataDir: Legacy);
 
-        var plan = LegacyDataMigration.Run(paths);
+        // この PC に もう一方の版が入っているかに依らせない（入っていると、製品は正しく「写す」を選ぶ）。
+        var plan = LegacyDataMigration.Run(paths, static _ => false);
 
         Assert.Equal(LegacyDataAction.Rename, plan.Action);
         Assert.True(File.Exists(Path.Combine(Data, "settings.json")));
@@ -318,6 +319,27 @@ public sealed class LegacyDataMigrationTests : IDisposable
 
         // 2 度目は何も起きない（1 度だけ）。
         Assert.Equal(LegacyDataAction.None, LegacyDataMigration.Run(paths).Action);
+    }
+
+    [Fact]
+    public void もう一方の版が入っていれば写して旧樹を残す()
+    {
+        SeedLegacy();
+        var paths = new AppPaths(
+            _root, _root, Path.Combine(Data, "runtime"), Data, false,
+            ReleaseFlavor.Cuda, dataDirOverridden: false, legacyDataDir: Legacy);
+
+        var asked = new List<ReleaseFlavor>();
+        var plan = LegacyDataMigration.Run(paths, flavor =>
+        {
+            asked.Add(flavor);
+            return true;
+        });
+
+        Assert.Equal(LegacyDataAction.Copy, plan.Action);
+        Assert.Equal([ReleaseFlavor.Cuda], asked);
+        Assert.True(File.Exists(Path.Combine(Data, "settings.json")));
+        Assert.True(File.Exists(Path.Combine(Legacy, "settings.json")));
     }
 
     [Fact]

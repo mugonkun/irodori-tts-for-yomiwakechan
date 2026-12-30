@@ -123,8 +123,9 @@ public sealed class LauncherSettings
     public string CpuFastDecoder { get; set; } = CpuFastOptions.DefaultDecoder;
 
     /// <summary>
-    /// CPU（高速）で、人物像（言葉）と seed だけで作る声を 1 度作って使い続けるか（<b>既定は切</b>）。
-    /// 入れると、同じ人物像・同じ seed でも今までとは別の声になる＝だから黙って入れない。
+    /// CPU（高速）で、人物像（言葉）と seed だけで作る声を 1 度作って使い続けるか。
+    /// <b>v2.2.3 から効かない</b>（司令官の指示＝固定した後の音質が悪い）＝欄を外したので、入のままの檔が効くと切れなくなる。
+    /// 項目は残す＝檔を読んで書き戻しても値を失わない。
     /// </summary>
     [JsonPropertyName("cpuFastFixCaptionVoice")]
     public bool CpuFastFixCaptionVoice { get; set; }

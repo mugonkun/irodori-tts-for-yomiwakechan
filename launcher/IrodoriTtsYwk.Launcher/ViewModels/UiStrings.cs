@@ -112,9 +112,6 @@ public static class UiStrings
     /// <summary>元の板の名前が判らない回に入れる語。</summary>
     public const string GpuPickerNoBoard = "（なし）";
 
-    /// <summary>押す前の知らせ＝大きい取得が始まる。</summary>
-    public const string GpuPickerAcquireNote = "必要なファイルをダウンロードします（約 1〜3 GB・数分かかります）。";
-
     /// <summary>試作の板を選んでいる間の 2 行。</summary>
     public const string GpuPickerExperimentalNote =
         "開発者の手元に実機がなく、動作を確認できていません。\n"
@@ -179,7 +176,7 @@ public static class UiStrings
     public const string GpuPickerUnverifiedSuffix = "　— 動作は未確認";
 
     /// <summary>部品を取得すれば使える板の添え書き。</summary>
-    public const string GpuPickerNeedsAcquisitionSuffix = "　— はじめに、動かすための一式の取得が要ります";
+    public const string GpuPickerNeedsAcquisitionSuffix = "　— はじめに、ダウンロードが要ります";
 
     /// <summary>終わりの行「CPU（高速）」の添え書き（司令官の裁定 2026-12-29）。</summary>
     public const string GpuPickerCpuSuffix = "　— GPU は使いません";
@@ -226,8 +223,15 @@ public static class UiStrings
     /// <summary>休止中・停止中に選んだ回＝次に動かす時から使う。</summary>
     public const string GpuPickerSavedFormat = "次に動かす時から「{0}」を使います。";
 
-    /// <summary>部品の取得へ進む回（{0}＝板の名前）。</summary>
-    public const string GpuPickerAcquiringFormat = "「{0}」を動かすための一式を取得します。";
+    /// <summary>
+    /// 準備の窓へ進む回（{0}＝板の名前か「CPU（高速）」）。何を落とすかは、決まってから準備の窓と記録が言う
+    /// （<see cref="AcquisitionText"/>）＝ここではまだ、落とす物が在るとも言い切れない。
+    /// </summary>
+    public const string GpuPickerAcquiringFormat = "「{0}」を使う準備を始めます。";
+
+    /// <summary>外した設定を入にしていた人への記録の 1 行（v2.2.3）。</summary>
+    public const string CpuFastFixCaptionVoiceRetired =
+        "「人物像の声を固定する」の設定は、この版で外しました（切として動きます）。";
 
     /// <summary>はじめの準備で、試作の世代の Radeon を動かす回に続ける 2 文。</summary>
     public const string WizardExperimentalNote =
@@ -595,7 +599,7 @@ public static class UiStrings
 
     /// <summary>詳細 2 行目の註（押す前に代金を告げる）。</summary>
     public const string SettingsVariantNote =
-        "変えると、動かすための一式を 5 GB 前後ダウンロードし直します（10 分ほど）。";
+        "変えると、その動かし方に要る物のうち、まだ無い物をダウンロードします（約 1〜6 GB・数分〜10 分ほど）。";
 
     /// <summary>詳細 2 行目の註（CPU（高速）を選んでいる回＝落とす量がちがう）。</summary>
     public const string SettingsVariantNoteCpuFast =
@@ -630,15 +634,6 @@ public static class UiStrings
     /// <summary>その註。</summary>
     public const string SettingsCpuFastQualityNote =
         "音質優先にすると、読み始めるまでの時間がのびます。";
-
-    /// <summary>CPU（高速）だけ＝人物像（言葉）で作る声を固定するか。</summary>
-    public const string SettingsCpuFastFixCaptionVoiceCheck = "人物像の声を固定する";
-
-    /// <summary>その註（代金＝初回の数秒と、声が今までと変わる事を、押す前に告げる）。</summary>
-    public const string SettingsCpuFastFixCaptionVoiceNote =
-        "「人物像」の言葉だけで作る声を、はじめに 1 度作って使い続けます。文ごとに別の人の声になったり、"
-        + "こもったりしにくくなります。声ごとに、最初の 1 回だけ、数秒から十数秒長くかかります。"
-        + "入れると、今までとは別の声になります。音声ファイルから作った声は変わりません。";
 
     /// <summary>gfx1151 以外の Radeon だけ＝v2.2.1 までの遅い形に戻す（司令官の指示 2026-12-30）。</summary>
     public const string SettingsRadeonSafeModeCheck = "安全な動かし方にする（遅くなります）";
@@ -832,6 +827,7 @@ public static class UiStrings
 
     public const string PreparationWaitingUser = "操作を待っています";
 
+    /// <summary>何の部品かを言えない回だけの字（ふだんは <see cref="AcquisitionText.StageLabel"/>）。</summary>
     public const string PreparationDownloadingRuntime = "必要な部品をダウンロードしています";
 
     public const string PreparationInstalling = "ダウンロードしたファイルを使えるようにしています";
@@ -858,9 +854,7 @@ public static class UiStrings
 
     public const string PreparationCancelled = "準備を中断しました";
 
-    /// <summary>落としている物の短い名。</summary>
-    public const string PreparationItemRuntime = "動かすための一式";
-
+    /// <summary>落としている物の短い名（動かすための部品は <see cref="AcquisitionText.Parts"/>）。</summary>
     public const string PreparationItemModels = "声のデータ";
 
     public const string PreparationItemWindowsParts = "Microsoft の部品";
@@ -1471,6 +1465,9 @@ public static class UiStrings
 
     /// <summary>内訳の 2 つ目＝声のデータ。</summary>
     public const string WizardSizeModels = "・声のデータ ";
+
+    /// <summary>内訳のうち、もう在るので落とさない物。</summary>
+    public const string WizardSizeReused = "（今ある物を使います）";
 
     /// <summary>内訳の 3 つ目＝Microsoft の部品（要る機体だけ）。</summary>
     public const string WizardSizeVcRedist = "・Microsoft の部品 ";

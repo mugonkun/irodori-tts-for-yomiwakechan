@@ -33,7 +33,7 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
   一度すませば、次からはすぐ使えます。「CPU（高速）」で使うときは約 1.8 GB です。
 - **必要なもの**＝Windows 11 / 10（64 ビット）・NVIDIA か AMD のグラフィックス（無ければ、AVX2 に対応した CPU）・空き 12 GB ほど（「CPU（高速）」だけなら 2 GB ほど）・
   はじめの準備のときだけネット接続。入れ終わったあとにこのアプリが使うのは約 8 GB です。
-- この版の案内＝[`docs/release-notes/v2.2.2.md`](docs/release-notes/v2.2.2.md)。
+- この版の案内＝[`docs/release-notes/v2.2.3.md`](docs/release-notes/v2.2.3.md)。
 
 ---
 

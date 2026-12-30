@@ -258,6 +258,11 @@
         <TextBlock Margin="0,10,0,0" TextWrapping="Wrap"
                    AutomationProperties.AutomationId="FirstRunPhaseText"
                    Text="{Binding PhaseText, Mode=OneWay}" />
+        <!-- 声のデータが もう在る回だけ＝部品のダウンロードを、声のデータのダウンロードと取り違えさせない（v2.2.3）。 -->
+        <TextBlock Margin="0,10,0,0" TextWrapping="Wrap"
+                   AutomationProperties.AutomationId="FirstRunModelsReusedText"
+                   Visibility="{Binding ModelsReusedVisible, Converter={StaticResource BoolToVis}}"
+                   Text="{x:Static vm:AcquisitionText.ModelsReused}" />
         <TextBlock Margin="0,14,0,0" TextWrapping="Wrap" Foreground="#555555"
                    Text="{Binding WaitText, Mode=OneWay}" />
         <!-- Windows の許可の窓が出る直前だけ（憲章 §4-9） -->

@@ -52,6 +52,21 @@ public sealed class RadeonTroubleFlowTests : IDisposable
         TestArchives.Remove(_root);
     }
 
+    /// <summary>環境変数を差し替えて、終わりに戻す（この名を読むのは、この組と直列の組だけ）。</summary>
+    private sealed class EnvironmentScope : IDisposable
+    {
+        private readonly string _name;
+        private readonly string? _before;
+
+        public EnvironmentScope(string name, string? value)
+        {
+            (_name, _before) = (name, Environment.GetEnvironmentVariable(name));
+            Environment.SetEnvironmentVariable(name, value);
+        }
+
+        public void Dispose() => Environment.SetEnvironmentVariable(_name, _before);
+    }
+
     private sealed class FakeStops : IDisplayDriverStopSource
     {
         private readonly List<DisplayDriverStop> _log = [];
@@ -134,10 +149,47 @@ public sealed class RadeonTroubleFlowTests : IDisposable
         return main;
     }
 
+    /// <summary>v2.2.3 で外した設定を入にしていた人＝CPU（高速）で起こした回に 1 度だけ、切で動くと残す。</summary>
+    [Theory]
+    [InlineData(true, null, 1)]
+    [InlineData(false, null, 0)]
+    [InlineData(true, "1", 0)] // 環境変数で本当に効いている回に「切として動きます」と言わない
+    public async Task 外した人物像の声の固定は_入の人にだけ1度知らせる(bool on, string? environment, int lines)
+    {
+        using var scope = new EnvironmentScope("YWK_CPU_FAST_FIX_CAPTION_VOICE", environment);
+        const string CpuFast = RuntimeVariants.CpuFast;
+        var paths = new AppPaths(
+            _paths.InstallDir, _paths.AppDir, _paths.RuntimeRoot, _paths.DataDir, developerMode: true) { HasAvx2 = true };
+        Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, CpuFast));
+        File.WriteAllBytes(Path.Combine(paths.RuntimeRoot, CpuFast, AppPaths.PythonExeName), []);
+        foreach (var file in new[] { paths.CpuFastExePath, paths.CpuFastModelPath })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllBytes(file, [1]);
+        }
+
+        AppServices.Server = new FakeServer();
+        AppServices.GpuEnumerator = null;
+        var main = new MainViewModel(
+            paths, new LauncherSettings { Variant = CpuFast, FirstRunCompleted = true, CpuFastFixCaptionVoice = on }, _store,
+            new CorrectionThreeTree.SilentPlayer());
+        Assert.True(await main.StartServerAsync());
+        Assert.True(await main.StartServerAsync());
+        Assert.Equal(lines, main.Status.FullLogLines.Count(static l => l.EndsWith(
+            "「人物像の声を固定する」の設定は、この版で外しました（切として動きます）。", StringComparison.Ordinal)));
+    }
+
     private static async Task RunAsync(MainViewModel main, ServerState up = ServerState.Ready)
     {
         Assert.True(await main.StartServerAsync());
         main.ApplyServerState(up, null);
+
+        // **はじめの読みが済んでから返る**＝試験には画面の糸が無いので、続けて記録を足して読み直すと、2 つの読みが
+        // 別の糸で同時に足し込み、混んだ機体で数が狂う（本物の画面では 1 本の糸に並ぶ）。
+        if (main.DisplayDriver.Source is not null && RuntimeVariants.IsRocm(main.Troubles.Variant!))
+        {
+            await Until(() => main.DisplayDriver.Stops is not null);
+        }
     }
 
     private static async Task Until(Func<bool> condition)

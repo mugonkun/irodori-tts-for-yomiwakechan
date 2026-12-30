@@ -111,7 +111,7 @@ public sealed record ModelFetchEvent
     public string ForUi() => Event switch
     {
         ModelFetchEvents.Plan => string.Create(CultureInfo.InvariantCulture,
-            $"モデル {TotalFiles ?? 0} 檔（{FetchPlanner.FormatBytes(TotalBytes ?? 0)}）を取得する。"),
+            $"声のデータ {TotalFiles ?? 0} 個（{FetchPlanner.FormatBytes(TotalBytes ?? 0)}）を確かめます。"),
         ModelFetchEvents.FileStart => (Repo ?? "?") + " / " + (Path ?? "?"),
 
         // **`progress` にも言葉を持たせる**（是正・検分）＝この欄が無かったころは
@@ -124,8 +124,8 @@ public sealed record ModelFetchEvent
         ModelFetchEvents.FileMissing => (Path ?? "?") + " がキャッシュに無い",
         ModelFetchEvents.RefsMain => (Repo ?? "?") + " の refs/main を pin した commit に向けた",
         ModelFetchEvents.RefsBad => (Repo ?? "?") + " の refs/main が合わない",
-        ModelFetchEvents.Error => "モデル取得が失敗した（" + (Stage ?? "?") + "）：" + (Message ?? string.Empty),
-        ModelFetchEvents.Done => Ok == true ? "モデルの取得が終わった。" : "モデルの取得が失敗した。",
+        ModelFetchEvents.Error => "声のデータを用意できませんでした（" + (Stage ?? "?") + "）：" + (Message ?? string.Empty),
+        ModelFetchEvents.Done => Ok == true ? "声のデータの用意ができました。" : "声のデータを用意できませんでした。",
         _ => Event,
     };
 
@@ -323,12 +323,12 @@ public static class ModelFetchExitCodes
     /// <summary>UI に出す理由 1 行（<b>純関数</b>）。</summary>
     public static string Describe(int exitCode, string? lastError) => exitCode switch
     {
-        Ok => "モデルの取得が終わった。",
-        VerificationFailed => "モデルの検証に落ちた（取り直しが要る）。" + Tail(lastError),
-        DownloadFailed => "モデルを取得できなかった（通信か保存先を確かめてください）。" + Tail(lastError),
-        BadArguments => "モデル取得の呼び出しが誤っている（台帳か保存先の指定）。" + Tail(lastError),
+        Ok => "声のデータの用意ができました。",
+        VerificationFailed => "声のデータが壊れていました（取り直しが要ります）。" + Tail(lastError),
+        DownloadFailed => "声のデータをダウンロードできませんでした（通信か保存先を確かめてください）。" + Tail(lastError),
+        BadArguments => "声のデータを取る呼び出しが誤っています（一覧か保存先の指定）。" + Tail(lastError),
         _ => string.Create(CultureInfo.InvariantCulture,
-            $"モデル取得が終了コード {exitCode} で止まった。") + Tail(lastError),
+            $"声のデータの用意が終了コード {exitCode} で止まりました。") + Tail(lastError),
     };
 
     private static string Tail(string? message) =>

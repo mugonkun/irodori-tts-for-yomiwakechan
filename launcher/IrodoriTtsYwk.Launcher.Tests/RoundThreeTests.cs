@@ -261,11 +261,11 @@ public sealed class RoundThreeWizardTests : IDisposable
 
         var trail = string.Join("\n", vm.Trail);
         Assert.Contains("通知に同意しました。", trail, StringComparison.Ordinal);
-        Assert.Contains("― 取得（実行系）", trail, StringComparison.Ordinal);
+        Assert.Contains("― 動かすための部品", trail, StringComparison.Ordinal);
         Assert.Contains("― 展開", trail, StringComparison.Ordinal);
-        Assert.Contains("― 取得（モデル）", trail, StringComparison.Ordinal);
+        Assert.Contains("― 声のデータ", trail, StringComparison.Ordinal);
         Assert.Contains("― 起動の確認", trail, StringComparison.Ordinal);
-        Assert.Contains("初回取得が終わりました。", trail, StringComparison.Ordinal);
+        Assert.Contains("準備が終わりました。", trail, StringComparison.Ordinal);
     }
 
     [Fact]

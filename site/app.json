@@ -1,20 +1,20 @@
 {
   "v": 1,
   "name": "irodori-tts-ywk",
-  "version": "v2.2.2",
-  "builtAt": "2026-12-30T08:46:32Z",
+  "version": "v2.2.3",
+  "builtAt": "2026-12-30T10:17:13Z",
   "pageUrl": "https://mugonkun.github.io/irodori-tts-for-yomiwakechan/",
-  "note": "v2.2.2: Radeon RX 9000/7000/6000 and RX 5700/5600 XT now run the fast way by default (audio decoding on the GPU too); Radeon RX 7600 verified on real hardware; a 'safe mode' setting to go back; the app watches for display-driver resets and the result summary carries trouble counts and the Radeon driver version",
+  "note": "v2.2.3: the preparation window and the log now say what is being downloaded (e.g. the ROCm parts for the GPU you added, not the voice data) and how much for that run; the 'fix the described voice' setting for CPU (fast) is removed",
   "installers": {
     "cuda": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.2.2/irodori-tts-ywk-setup-v2.2.2-cuda.exe",
-      "sha256": "52e33ce88295eb09fc60f305d5bfc578dfee408f954745ef37a3496b81a73080",
-      "sizeBytes": 58252464
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.2.3/irodori-tts-ywk-setup-v2.2.3-cuda.exe",
+      "sha256": "b7489aa491666cababf1f872a355e8bb63086ceb05b8d6523542ced3b3c3f006",
+      "sizeBytes": 58243874
     },
     "radeon": {
-      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.2.2/irodori-tts-ywk-setup-v2.2.2-radeon.exe",
-      "sha256": "f01f234e461233ad2821f21ec00751437fbdc2920a6e2e7c83d3ed6b0a85a65f",
-      "sizeBytes": 58252467
+      "url": "https://github.com/mugonkun/irodori-tts-for-yomiwakechan/releases/download/v2.2.3/irodori-tts-ywk-setup-v2.2.3-radeon.exe",
+      "sha256": "0059c855f62119475e3ac260959c0942ffb1e200d4da77265f48bdd965786085",
+      "sizeBytes": 58243872
     }
   }
 }

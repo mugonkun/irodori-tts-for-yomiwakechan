@@ -55,7 +55,7 @@
 | `YWK_CPU_FAST_MODEL` | `.gguf` の絶対パス | 終了コード 2・1 行 |
 | `YWK_CPU_FAST_THREADS` | 使うスレッド数（1 以上） | `min(8, max(2, os.cpu_count() // 2))` |
 | `YWK_CPU_FAST_DECODER` | `original`／`w768-48k`／`w384-48k` | `w768-48k`（既定・聴いてから見直す） |
-| `YWK_CPU_FAST_FIX_CAPTION_VOICE` | `1`／`true`＝キャプションの声を固定する（§10・v2.2.1） | 切 |
+| `YWK_CPU_FAST_FIX_CAPTION_VOICE` | `1`／`true`＝キャプションの声を固定する（§10・v2.2.1）。**v2.2.3 からランチャは設定の値から渡さない**＝親の環境に在る回だけ通る | 切 |
 
 `IRODORI_MODEL_DEVICE`／`IRODORI_CODEC_DEVICE` は `cpu`。精度の環境変数は載せない（子は int8 固定）。
 
@@ -199,6 +199,10 @@
 7. ~~版の番号~~ → 裁定 9 で v2.2.0。
 
 ## 10. キャプションの声の固定（v2.2.1・既定は切）
+
+**v2.2.3 から、アプリの設定では入れられない**＝固定した後の音質が悪いと聴いて分かったので、欄を外した。ランチャは設定の値
+（`cpuFastFixCaptionVoice`）から `YWK_CPU_FAST_FIX_CAPTION_VOICE` を渡さない。親の環境に在る回だけ、そのまま通る（開発の確かめ用）。
+読み上げ側の作りは残してある＝以下はその設計である。
 
 ### 10-1 なぜ
 

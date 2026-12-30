@@ -669,7 +669,7 @@ public sealed class RadeonFastPathTests(ITestOutputHelper output) : IDisposable
         // 取得の前から「動作は未確認」と言う（8050S の字は変えない）。
         var absent = Board("AMD Radeon RX 7600 XT", "gfx1102", usable: false);
         Assert.Equal(
-            "AMD Radeon RX 7600 XT（8 GB）　— 動作は未確認　— はじめに、動かすための一式の取得が要ります",
+            "AMD Radeon RX 7600 XT（8 GB）　— 動作は未確認　— はじめに、ダウンロードが要ります",
             GpuPickerViewModel.LabelFor(absent));
         Assert.DoesNotContain(
             UiStrings.GpuPickerUnverifiedSuffix,
@@ -727,6 +727,32 @@ public sealed class RadeonFastPathEnvironmentTests
         var env = With(Aotriton, "0", "rocm-gfx1102");
         Assert.False(env.ContainsKey(Aotriton)); // 載せない＝子は親の 0 を継ぐ
         Assert.Equal("cuda:0", env[ServerEnvironment.CodecDevice]);
+    }
+
+    /// <summary>
+    /// 人物像の声の固定＝親の環境に在る回は、ランチャは触らない（子が親の値を継ぐ・開発の確かめ用）。
+    /// 起こす形（<c>ProcessStartInfo</c>）まで見る。
+    /// </summary>
+    [Fact]
+    public void 人物像の声の固定は親の環境の値がそのまま子へ届く()
+    {
+        const string Name = "YWK_CPU_FAST_FIX_CAPTION_VOICE";
+        Assert.False(With(Name, "1", RuntimeVariants.CpuFast).ContainsKey(Name));
+        Environment.SetEnvironmentVariable(Name, "1");
+        try
+        {
+            // 本番の組み立てを通す＝ランチャが消しても上書きしてもいない。
+            var paths = new AppPaths(@"C:\app", @"C:\app", @"C:\data\runtime", @"C:\data", developerMode: false);
+            var settings = new LauncherSettings { Variant = RuntimeVariants.CpuFast, CpuFastFixCaptionVoice = false };
+            var request = new ServerStartRequest(
+                @"C:\x\python.exe", @"C:\x", "127.0.0.1", 18197, ServerEnvironment.Build(settings, paths, null),
+                TimeSpan.FromSeconds(1));
+            Assert.Equal("1", Services.Server.ServerProcess.BuildStartInfo(request).Environment[Name]);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(Name, null);
+        }
     }
 
     [Theory]

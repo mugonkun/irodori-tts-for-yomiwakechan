@@ -191,7 +191,7 @@ public sealed class ModelFetchEventTests
         Assert.Equal(ModelFetchEvents.Plan, e!.Event);
         Assert.Equal(22, e.TotalFiles);
         Assert.Equal(3_570_982_039L, e.TotalBytes);
-        Assert.Contains("22 檔", e.ForUi(), StringComparison.Ordinal);
+        Assert.Contains("声のデータ 22 個", e.ForUi(), StringComparison.Ordinal);
     }
 
     [Fact]

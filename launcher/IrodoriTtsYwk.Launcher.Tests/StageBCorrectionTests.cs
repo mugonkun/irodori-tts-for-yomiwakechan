@@ -169,8 +169,7 @@ public sealed class StageBCorrectionTests : IDisposable
         Assert.False(vm.LastStepOk);
 
         // 台本の 2 つの錨（`probe/d-launch-probe.ps1`）＝題＋段番号＋この 1 行。
-        Assert.Equal(FirstRunViewModel.PhaseLine(FirstRunStep.Download), vm.PhaseText);
-        Assert.Contains("必要な部品", vm.PhaseText, StringComparison.Ordinal);
+        Assert.Equal("CPU 用の部品をダウンロードしています。", vm.PhaseText);
         Assert.DoesNotContain("Microsoft", vm.PhaseText, StringComparison.Ordinal);
 
         // 画面の 1 行は W2（⑴＋⑵）＝**檔名は出さない**。
@@ -234,7 +233,7 @@ public sealed class StageBCorrectionTests : IDisposable
         Assert.Contains(vm.Trail, line => string.Equals(line, chosen, StringComparison.Ordinal));
         Assert.Contains(log, line => string.Equals(line, chosen, StringComparison.Ordinal));
         Assert.DoesNotContain(vm.Trail, line => line.Contains("変種＝", StringComparison.Ordinal));
-        Assert.Contains(log, line => line.Contains("初回取得が終わりました。", StringComparison.Ordinal));
+        Assert.Contains(log, line => line.Contains("準備が終わりました。", StringComparison.Ordinal));
 
         // 画面には出ない（1 つでも漏れたら憲章 §6-1 の隠す語が利用者の目に入る）。
         foreach (var word in new[] { "変種", "初回取得", "実行系", "展開しました", "GiB", "便 D" })
