@@ -22,8 +22,10 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
 | **知らせる** | X の [@yomiwakechan](https://x.com/yomiwakechan) |
 
 - NVIDIA の GeForce RTX でも、AMD の Radeon でも、同じ 1 つのアプリで動きます（v2.1.0 から）。2 つ入っている
-  パソコンでは、使う方を画面で選べます。Radeon で動作を確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S だけで、
-  RX 9000／7000／6000 シリーズと RX 5700／5600 XT は試作（実機で未確認）です＝[`docs/radeon-generations.md`](docs/radeon-generations.md)。
+  パソコンでは、使う方を画面で選べます。Radeon で動作を確かめられているのは Ryzen AI MAX+ 395 ／ Radeon 8060S と
+  Radeon RX 7600（v2.2.2 から）だけで、そのほかの RX 9000／7000／6000 シリーズと RX 5700／5600 XT は試作（実機で未確認）です
+  ＝[`docs/radeon-generations.md`](docs/radeon-generations.md)。これらの世代は、v2.2.2 から速い動かし方がはじめの設定です
+  （不具合が出たら、「設定」→「詳細（上級者向け）」の「安全な動かし方にする」で前の形に戻せます）。
 - **グラフィックスが無いパソコンや、グラフィックスでうまく動かないパソコンでは、「CPU（高速）」で読み上げられます**
   （v2.2.0 から・AVX2 に対応した CPU が要ります）。声のデータが別の物なので、声の感じや絵文字の効き方は、グラフィックスで動かすときと同じではありません。
 - **はじめて開いたときに、動かすための一式（約 5〜6 GB）をダウンロードします**（10 分ほど）。
@@ -98,7 +100,7 @@ Python も pip も、黒い画面も要りません。同梱の声か、自分�
    - `vc_redist.x64.exe`（Microsoft 公式・≈25 MB）＝torch が `msvcp140.dll` を要求するため必須。
 4. **動かし方はアプリが決める**（`decisions.md` 130 Q1＝はじめの準備の道の上に選ぶ段は無い）＝
    ドライバ 580 以上なら cu130・528.33 以上 580 未満なら cu126・Radeon は世代に合う ROCm 用の一式
-   （`ledger/runtime-rocm-gfx*.json`・確かめたのは gfx1151 だけで、ほかは試作）。GPU が無ければ、CPU が AVX2 を
+   （`ledger/runtime-rocm-gfx*.json`・確かめたのは gfx1151 と gfx1102 の RX 7600 だけで、ほかは試作）。GPU が無ければ、CPU が AVX2 を
    持つとき cpu-fast（「CPU（高速）」・`docs/design/cpu-fast.md`・`decisions.md` 173-2）、持たないとき cpu。
    決めた結果は 1 行で告げる。あとから変える口は 2 つ＝主窓の「使う GPU」（GPU と「CPU（高速）」・v2.2.1 でゲージの上へ移した）と、
    設定 › 詳細 › 動かし方（`decisions.md` 126 の「動かし方にだけ残す」から変わった）。
