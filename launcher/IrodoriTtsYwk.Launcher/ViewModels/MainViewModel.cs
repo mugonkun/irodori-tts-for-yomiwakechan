@@ -56,7 +56,7 @@ public sealed class MainViewModel : ObservableObject
     /// （司令官の指示 2026-09-24＝共有メモリは判定の材料に使わない）。
     /// 設定頁の「おすすめ」と、初期設定で敷く上限の両方がここを引く。
     /// </summary>
-    private readonly Services.Gpu.IGpuAdapterInfoSource _gpuAdapters = new Services.Gpu.DxgiGpuAdapters();
+    private readonly Services.Gpu.IGpuAdapterInfoSource _gpuAdapters;
 
     /// <summary>
     /// 取得キャッシュを<b>実際に消したか</b>（1 回の起動で 1 度だけ「消す」）。
@@ -101,13 +101,15 @@ public sealed class MainViewModel : ObservableObject
     /// （渡されなければ <c>/ywk/status</c> を読まないだけで、画面は動く）。
     /// </param>
     /// <param name="detachWrapper">個体が止まったら口を閉じる手。</param>
+    /// <param name="gpuAdapters">Windows の板の一覧（null＝実物・試験は偽物を差す）。</param>
     public MainViewModel(
         AppPaths paths,
         LauncherSettings settings,
         ISettingsStore store,
         IAudioPlayer player,
         Func<Uri, IWrapperClient>? attachWrapper = null,
-        Action? detachWrapper = null)
+        Action? detachWrapper = null,
+        Services.Gpu.IGpuAdapterInfoSource? gpuAdapters = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(settings);
@@ -119,6 +121,7 @@ public sealed class MainViewModel : ObservableObject
         _store = store;
         _attachWrapper = attachWrapper;
         _detachWrapper = detachWrapper;
+        _gpuAdapters = gpuAdapters ?? new Services.Gpu.DxgiGpuAdapters();
 
         Status = new StatusViewModel(
             () => StartServerAsync(CancellationToken.None),
@@ -141,6 +144,7 @@ public sealed class MainViewModel : ObservableObject
         }
 
         Status.ApplySettings(settings);
+        GpuPicker.NeedOf = NeedOf;
 
         // 画面のドライバが止まった回が増えた＝記録に 1 行・知らせの字を新しい数に。
         DisplayDriver.Increased += (_, _) =>
@@ -448,6 +452,7 @@ public sealed class MainViewModel : ObservableObject
         // 有効な機体では、5 GB を落とし終えても部品が読み込めない。落としてから言わない。
         vm.SmartAppControl = AppServices.SmartAppControl;
         vm.SettleTime = FirstRunViewModel.DefaultSettleTime;
+        vm.GpuAdapters = _gpuAdapters.Adapters;
 
         // **ウィザードの行も同じ檔へ落とす**（裁定 126 の C（1）・是正・検分）＝切符の元は
         // 清潔導入で、そこで詰まる回（取得・展開・モデル）は状態帯を 1 度も通らない＝
@@ -646,6 +651,49 @@ public sealed class MainViewModel : ObservableObject
             .ConfigureAwait(false);
         LogFile.Append(result.Message);
         return result;
+    }
+
+    private bool _retiredSettingNoted;
+
+    /// <summary>
+    /// 外した設定を入にしていた人へ、開き直しごとに 1 度だけ、切として動く事を記録に残す
+    /// （親の環境が同じ名を持つ回は、本当に効いているので言わない）。
+    /// </summary>
+    private void NoteRetiredSettings(string variant)
+    {
+        if (_retiredSettingNoted
+            || !_settings.CpuFastFixCaptionVoice
+            || !RuntimeVariants.IsCpuFast(variant)
+            || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(ServerEnvironment.CpuFastFixCaptionVoice)))
+        {
+            return;
+        }
+
+        _retiredSettingNoted = true;
+        Status.AppendLog(UiStrings.CpuFastFixCaptionVoiceRetired);
+    }
+
+    /// <summary>
+    /// 「使う GPU」のその行に切り替えると、何をどれだけ落とすか＝<b>切り替えた後に準備の窓が見るのと同じ物</b>を先に見る。
+    /// </summary>
+    private (string Variant, AcquisitionNeed? Need) NeedOf(GpuPickRow row)
+    {
+        var variant = row.Entry switch
+        {
+            null => RuntimeVariants.CpuFast,
+            { Vendor: "nvidia" } board => CudaFor(board.DriverVersion ?? Settings.KnownDriverVersion),
+            { } board => board.Variant ?? RadeonGenerations.ForArch(board.Arch)?.Variant ?? RuntimeVariants.RocmGfx1151,
+        };
+        return (variant, FirstRunViewModel.NeedFor(_paths, _settings, variant));
+    }
+
+    /// <summary>その版のドライバで選ばれる RTX 用の動かし方（切り替えの時と同じ決め方）。</summary>
+    private string CudaFor(string? driverVersion)
+    {
+        var cuda = AppServices.RuntimeChoices(_paths).Where(static v => RuntimeVariants.IsCuda(v)).ToArray();
+        return cuda.Length == 0
+            ? RuntimeVariants.Cu130
+            : VariantRecommendation.Recommend(cuda, new DriverProbe(driverVersion, 1, Probed: true));
     }
 
     // ---- 不具合の数と、その覚え（司令官の指示 2026-12-30） ----------------------
@@ -1183,6 +1231,7 @@ public sealed class MainViewModel : ObservableObject
         var variant = _settings.Variant;
 
         BeginCounting(variant, resolvedGpu?.Name ?? _settings.GpuName);
+        NoteRetiredSettings(variant);
 
         // 組み立ては 1 箇所（ServerLaunchPlan）に寄せる＝門の入力 3 つを窓が落とさない。
         var request = ServerLaunchPlan.Build(
@@ -1670,6 +1719,10 @@ public sealed class MainViewModel : ObservableObject
         Preparation.BeginStage(PreparationStages.CheckingFiles);
         try
         {
+            // 板の一覧が読めない回は、名を言わない＝動かし方だけを替えた設定には、前の板の名が残っている。
+            var adapters = await Task.Run(_gpuAdapters.Adapters).ConfigureAwait(true);
+            _rebuildBoard = AcquisitionText.BoardFor(
+                _settings.Variant, adapters, adapters.Count > 0 ? _settings.GpuName : null);
             if (await RebuildRuntimeCoreAsync(cancel.Token).ConfigureAwait(true))
             {
                 if (RuntimeVariants.IsCpuFast(_settings.Variant))
@@ -1698,6 +1751,9 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>入れ直している部品が動かす板の名（決められなければ null）。</summary>
+    private string? _rebuildBoard;
+
     /// <summary>入れ直しが途中で止まった。</summary>
     private void RebuildFailed(string code)
     {
@@ -1714,7 +1770,11 @@ public sealed class MainViewModel : ObservableObject
     {
         var meter = new TransferMeter();
         meter.Expect(expected); // 足りない檔だけが並ぶ（MissingCacheRequests が見た後）＝見に行くのは数檔
-        Preparation.BeginStage(stage, meter: meter, downloadLabel: label);
+        Preparation.BeginStage(
+            stage, meter: meter, downloadLabel: label,
+            label: stage == PreparationStages.DownloadingRuntime
+                ? AcquisitionText.StageLabel(_settings.Variant, _rebuildBoard)
+                : null);
         return new SyncProgress<DownloadProgress>(p =>
         {
             Preparation.Transfer(meter, meter.Report(p));
@@ -1854,7 +1914,8 @@ public sealed class MainViewModel : ObservableObject
                 .DownloadAllAsync(
                     missing,
                     RebuildDownload(
-                        PreparationStages.DownloadingRuntime, UiStrings.PreparationItemRuntime, missing, progress),
+                        PreparationStages.DownloadingRuntime,
+                        AcquisitionText.Parts(_settings.Variant, _rebuildBoard), missing, progress),
                     cancellationToken)
                 .ConfigureAwait(true);
 
@@ -1990,7 +2051,8 @@ public sealed class MainViewModel : ObservableObject
                 .DownloadAllAsync(
                     missing,
                     RebuildDownload(
-                        PreparationStages.DownloadingRuntime, UiStrings.PreparationItemRuntime, missing, progress),
+                        PreparationStages.DownloadingRuntime,
+                        AcquisitionText.Parts(_settings.Variant, _rebuildBoard), missing, progress),
                     cancellationToken)
                 .ConfigureAwait(true);
             if (results.FirstOrDefault(static r => !r.Ok) is { } failed)

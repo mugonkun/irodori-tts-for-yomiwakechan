@@ -1467,7 +1467,11 @@ public sealed class ControlEndpointTests
         rig.Prep.BeginRun();
         var runtime = new TransferMeter(() => rig.Now);
         runtime.Expect([new DownloadRequest("u", null, "a.zip", "00", 11_000_000, "a"), new DownloadRequest("u", null, "b.whl", "00", 17_000_000, "b")]);
-        rig.Prep.BeginStage(PreparationStages.DownloadingRuntime, f => 0.05 * f, runtime, "動かすための一式");
+        const string Board = "AMD Radeon RX 7600"; // 字は本番と同じ口（AcquisitionText）で作る
+        rig.Prep.BeginStage(
+            PreparationStages.DownloadingRuntime, f => 0.05 * f, runtime,
+            ViewModels.AcquisitionText.Parts("rocm-gfx1102", Board),
+            label: ViewModels.AcquisitionText.StageLabel("rocm-gfx1102", Board));
         foreach (var (file, bytes) in new[] { ("a.zip", 0L), ("b.whl", 0L), ("a.zip", 5_000_000L), ("b.whl", 6_000_000L), ("a.zip", 8_000_000L), ("a.zip", 11_000_000L) })
         {
             Pass(1);

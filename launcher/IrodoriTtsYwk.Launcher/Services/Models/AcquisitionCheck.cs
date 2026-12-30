@@ -98,12 +98,12 @@ public static class AcquisitionCheck
         var parts = new List<string>(2);
         if (!runtimeReady)
         {
-            parts.Add("実行系（変種 " + RuntimeVariants.DisplayName(variant) + "）");
+            parts.Add("動かすための部品（" + RuntimeVariants.DisplayName(variant) + "）");
         }
 
         if (!modelsReady)
         {
-            parts.Add("モデル " + Describe(missing));
+            parts.Add("声のデータ " + Describe(missing));
         }
 
         return new AcquisitionState(

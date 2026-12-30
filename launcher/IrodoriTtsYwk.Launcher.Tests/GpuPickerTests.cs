@@ -391,7 +391,8 @@ public sealed class GpuPickerTests
         Assert.False(vm.ReportVisible);
 
         vm.Selected = vm.Rows.Single(r => r.Name == "RTX 3090");
-        Assert.Equal(UiStrings.GpuPickerAcquireNote, vm.SelectedNote);
+        Assert.Equal(
+            "必要な物をダウンロードします。", vm.SelectedNote);
         Assert.False(vm.SelectedIsExperimental);
 
         vm.Selected = vm.Rows.Single(r => r.Name == "RX 7900 XT");
@@ -399,7 +400,7 @@ public sealed class GpuPickerTests
         Assert.True(vm.ReportVisible);
         Assert.Contains("動作を確認できていません", vm.SelectedNote, StringComparison.Ordinal);
         Assert.Contains("結果をお知らせ", vm.SelectedNote, StringComparison.Ordinal);
-        Assert.Contains(UiStrings.GpuPickerAcquireNote, vm.SelectedNote, StringComparison.Ordinal);
+        Assert.Contains("必要な物をダウンロードします。", vm.SelectedNote, StringComparison.Ordinal);
 
         vm.ReportCommand.Execute(null);
         Assert.Equal("コピーしました", vm.Message);
@@ -581,7 +582,7 @@ public sealed class GpuPickerTests
         vm.Selected = vm.Rows[^1];
         Assert.Contains("取得が要ります", vm.Selected.Label, StringComparison.Ordinal);
         Assert.Equal(UiStrings.GpuPickerAcquireButton, vm.SwitchText);
-        Assert.Contains(UiStrings.GpuPickerAcquireNote, vm.SelectedNote, StringComparison.Ordinal);
+        Assert.Contains("必要な物をダウンロードします。", vm.SelectedNote, StringComparison.Ordinal);
         await vm.SwitchCommand.ExecuteAsync();
         Assert.True(Assert.Single(switched).NeedsAcquisition);
 

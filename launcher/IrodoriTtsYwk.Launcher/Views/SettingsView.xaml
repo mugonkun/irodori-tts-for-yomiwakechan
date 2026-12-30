@@ -206,9 +206,9 @@
             </StackPanel>
 
             <!--
-              3 と 4 の代わり（CPU（高速）を選んでいる間だけ）＝音質と速さの 3 択・人物像の声の固定・使うスレッドの数。
-              足すのは 3 行、同じ間だけ畳むのも 3 行（上の 3・4 と下の「GPU メモリの上限」）＝
-              どちらの間も詳細は 9 行のまま（上限 12 行）。
+              3 と 4 の代わり（CPU（高速）を選んでいる間だけ）＝音質と速さの 3 択・使うスレッドの数。
+              足すのは 2 行、同じ間だけ畳むのは 3 行（上の 3・4 と下の「GPU メモリの上限」）＝
+              その間の詳細は 8 行（上限 12 行）。人物像の声の固定は v2.2.3 で外した。
             -->
             <StackPanel Visibility="{Binding IsCpuFast, Converter={StaticResource BoolToVis}}">
               <TextBlock Text="{x:Static vm:UiStrings.SettingsCpuFastQualityLabel}" Style="{StaticResource Head}" />
@@ -217,12 +217,6 @@
                         SelectedValuePath="Value" DisplayMemberPath="Label"
                         SelectedValue="{Binding CpuFastDecoder, Mode=TwoWay}" />
               <TextBlock Style="{StaticResource Note}" Text="{x:Static vm:UiStrings.SettingsCpuFastQualityNote}" />
-              <CheckBox Margin="0,14,0,0" FontWeight="Bold"
-                        Content="{x:Static vm:UiStrings.SettingsCpuFastFixCaptionVoiceCheck}"
-                        AutomationProperties.AutomationId="SettingsCpuFastFixCaptionVoiceCheck"
-                        IsChecked="{Binding CpuFastFixCaptionVoice, Mode=TwoWay}" />
-              <TextBlock Style="{StaticResource Note}"
-                         Text="{x:Static vm:UiStrings.SettingsCpuFastFixCaptionVoiceNote}" />
               <TextBlock Text="{x:Static vm:UiStrings.SettingsCpuFastThreadsLabel}" Style="{StaticResource Head}" />
               <ComboBox AutomationProperties.AutomationId="SettingsCpuFastThreadsCombo"
                         ItemsSource="{Binding CpuFastThreadChoices}"

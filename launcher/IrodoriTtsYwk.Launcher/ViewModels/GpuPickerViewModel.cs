@@ -281,11 +281,43 @@ public sealed class GpuPickerViewModel : ObservableObject
 
             if (row.NeedsAcquisition)
             {
-                lines.Add(UiStrings.GpuPickerAcquireNote);
+                lines.Add(AcquireNote(row));
             }
 
             return lines.Count == 0 ? UiStrings.GpuPickerNote : string.Join("\n", lines);
         }
+    }
+
+    /// <summary>
+    /// その行に切り替えると、何をどれだけ落とすか（主窓の側が差す・檔を見に行くので画面の糸の外で呼ぶ）。
+    /// 差さっていない・答えられない回は、名も量も言い切らない。
+    /// </summary>
+    public Func<GpuPickRow, (string Variant, AcquisitionNeed? Need)>? NeedOf { get; set; }
+
+    /// <summary>行ごとの註（一覧を読み直した時に作る）。</summary>
+    private Dictionary<string, string> _acquireNotes = [];
+
+    private string AcquireNote(GpuPickRow row) =>
+        _acquireNotes.TryGetValue(row.Id, out var note) ? note : AcquisitionText.PickerNote(null, null, null);
+
+    private static Dictionary<string, string> NotesFor(
+        IEnumerable<GpuPickRow> rows, Func<GpuPickRow, (string Variant, AcquisitionNeed? Need)> needOf)
+    {
+        var notes = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var row in rows.Where(static r => r.NeedsAcquisition))
+        {
+            try
+            {
+                var (variant, need) = needOf(row);
+                notes[row.Id] = AcquisitionText.PickerNote(variant, row.Entry?.Name, need);
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                // 量を言えないだけ＝一覧は出す
+            }
+        }
+
+        return notes;
     }
 
     /// <summary>試作の板か（<b>純関数</b>）＝使える（か、取得すれば使える）が、実機で確かめていない世代。</summary>
@@ -399,19 +431,27 @@ public sealed class GpuPickerViewModel : ObservableObject
             return;
         }
 
-        // 仮に選んだ CPU（高速）は引き継がない＝板が見えた回に、利用者が選んだ物と取り違えない。
-        var keep = _cpuFastPresumed ? null : _selected?.Id;
-        Rows.Clear();
-        foreach (var entry in entries)
-        {
-            Rows.Add(GpuPickRow.ForGpu(entry));
-        }
+        var rows = entries.Select(GpuPickRow.ForGpu).ToList();
 
         // CPU（高速）は**いつも終わりに 1 行**（板の並びには混ぜない）。
         var cpuFast = _cpuFast?.Invoke();
         if (cpuFast is not null)
         {
-            Rows.Add(GpuPickRow.ForCpuFast(cpuFast));
+            rows.Add(GpuPickRow.ForCpuFast(cpuFast));
+        }
+
+        // 押す前に言う量＝檔の在否から（画面の糸の外で見て、行を並べる前に済ませる）。
+        if (NeedOf is { } needOf)
+        {
+            _acquireNotes = await Task.Run(() => NotesFor(rows, needOf)).ConfigureAwait(true);
+        }
+
+        // 仮に選んだ CPU（高速）は引き継がない＝板が見えた回に、利用者が選んだ物と取り違えない。
+        var keep = _cpuFastPresumed ? null : _selected?.Id;
+        Rows.Clear();
+        foreach (var row in rows)
+        {
+            Rows.Add(row);
         }
 
         _currentId = entries.FirstOrDefault(static e => e.Current)?.Id ?? _currentId;

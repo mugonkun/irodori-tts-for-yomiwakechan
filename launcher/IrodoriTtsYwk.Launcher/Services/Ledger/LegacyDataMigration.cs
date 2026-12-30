@@ -138,7 +138,12 @@ public static class LegacyDataMigration
     /// 実際に移す（<b>投げない</b>＝失敗したら移送しなかったことにして新しい樹で始める）。
     /// 戻り＝この回に起きたこと。
     /// </summary>
-    public static LegacyDataPlan Run(AppPaths paths)
+    /// <param name="paths">置き場。</param>
+    /// <param name="otherFlavorInstalled">
+    /// もう一方の版が入っているかを答える手（null＝<see cref="OtherFlavorInstalled"/>＝この PC の登録簿を読む。
+    /// 試験は偽物を差す＝試験を回す PC に何が入っているかで結果が変わらないように）。
+    /// </param>
+    public static LegacyDataPlan Run(AppPaths paths, Func<ReleaseFlavor, bool>? otherFlavorInstalled = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
 
@@ -162,7 +167,7 @@ public static class LegacyDataMigration
                 legacyExists: true,
                 dataTreeHasFiles: HasAnyFile(paths.DataDir),
                 sameVolume: SameVolume(legacy, paths.DataDir),
-                otherFlavorNeedsLegacy: OtherFlavorInstalled(paths.Flavor),
+                otherFlavorNeedsLegacy: (otherFlavorInstalled ?? OtherFlavorInstalled)(paths.Flavor),
                 flavorDetermined: paths.FlavorDetermined);
         }
         catch (IOException)

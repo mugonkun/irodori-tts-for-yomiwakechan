@@ -1627,8 +1627,8 @@ public sealed class FirstRunViewModelTests : IDisposable
         }
 
         // 記録の側は内輪の 7 つのまま（詳細の中・ログ）。
-        Assert.Equal("取得（実行系）", FirstRunViewModel.TrailTitle(FirstRunStep.Download));
-        Assert.Equal("取得（モデル）", FirstRunViewModel.TrailTitle(FirstRunStep.Models));
+        Assert.Equal("動かすための部品", FirstRunViewModel.TrailTitle(FirstRunStep.Download));
+        Assert.Equal("声のデータ", FirstRunViewModel.TrailTitle(FirstRunStep.Models));
     }
 
     [Fact]

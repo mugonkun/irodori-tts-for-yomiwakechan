@@ -201,14 +201,15 @@ public sealed class CpuFastTests : IDisposable
         Assert.Equal("w768-48k", env[ServerEnvironment.CpuFastDecoder]);
     }
 
+    /// <summary>欄を外した（v2.2.3）＝入のまま残っている檔でも効かせない。子は親の環境だけを継ぐ。</summary>
     [Theory]
-    [InlineData(false, "0")]
-    [InlineData(true, "1")]
-    public void 人物像の声の固定は入切のどちらも載せる(bool on, string expected)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 人物像の声の固定は設定が入でも載せない(bool on)
     {
         var env = ServerEnvironment.Build(
             new LauncherSettings { Variant = Fast, CpuFastFixCaptionVoice = on }, Paths(), null);
-        Assert.Equal(expected, env["YWK_CPU_FAST_FIX_CAPTION_VOICE"]);
+        Assert.DoesNotContain("YWK_CPU_FAST_FIX_CAPTION_VOICE", env.Keys);
     }
 
     [Theory]
@@ -351,43 +352,18 @@ public sealed class CpuFastTests : IDisposable
         Assert.Equal("original", vm.Draft.CpuFastDecoder);
     }
 
+    /// <summary>欄は無くても、設定の頁の〔適用〕で檔の値を失わない。</summary>
     [Fact]
-    public void 人物像の声の固定は適用で檔へ書かれ_取り消しで戻る()
+    public void 人物像の声の固定の値は適用しても檔に残る()
     {
-        var live = new LauncherSettings { Variant = Fast };
+        var live = new LauncherSettings { Variant = Fast, CpuFastFixCaptionVoice = true };
         var store = new JsonSettingsStore(Path.Combine(_root, "s.json"));
-        var vm = new SettingsViewModel(live, store, FullTree(), null, new DriverRequirement()); // 一式が揃った樹でないと適用が断る
-        Assert.False(vm.CpuFastFixCaptionVoice);
-
-        vm.CpuFastFixCaptionVoice = true;
-        Assert.True(vm.IsDirty);
-        Assert.False(live.CpuFastFixCaptionVoice); // 適用するまで本物は動かない
+        var vm = new SettingsViewModel(live, store, FullTree(), null, new DriverRequirement());
+        vm.CpuFastThreads = 4;
         vm.Apply();
+        Assert.Equal(UiStrings.SettingsSaved, vm.Message);
         Assert.True(live.CpuFastFixCaptionVoice);
-        Assert.True(vm.CpuFastFixCaptionVoice);
         Assert.True(store.Load().CpuFastFixCaptionVoice);
-
-        vm.CpuFastFixCaptionVoice = false;
-        var raised = new List<string?>();
-        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
-        vm.Revert();
-        Assert.True(vm.CpuFastFixCaptionVoice);
-        Assert.Contains(nameof(vm.CpuFastFixCaptionVoice), raised);
-    }
-
-    [Theory]
-    [InlineData(Fast, true)]
-    [InlineData("cu130", false)] // 読まれない動かし方では「次に開いたときから」を出さない
-    public void 人物像の声の固定を走行中に替えると次から効くと告げる(string variant, bool pending)
-    {
-        var vm = new StatusViewModel(NoOp, NoOp);
-        var running = new LauncherSettings { Variant = variant };
-        vm.ApplySettings(running);
-        vm.BeginRun(running);
-        Assert.Null(vm.SettingsPendingText);
-
-        vm.ApplySettings(new LauncherSettings { Variant = variant, CpuFastFixCaptionVoice = true });
-        Assert.Equal(pending ? UiStrings.SettingsPending : null, vm.SettingsPendingText);
     }
 
     private sealed class ThrowingEnumerator : IGpuEnumerator
@@ -543,7 +519,7 @@ public sealed class CpuFastTests : IDisposable
         Assert.Equal(
             VariantRecommendation.NoGpuNote, VariantRecommendation.ProbeNote(new DriverProbe(null, 0, true), "cpu"));
         Assert.Equal(
-            "これから約 3.8 GB をダウンロードします。10 分ほどかかります（回線の速さによります）。",
+            "これから、CPU 用の部品と声のデータ、合わせて約 3.8 GB をダウンロードします。10 分ほどかかります（回線の速さによります）。",
             FirstRunViewModel.PlanLineFor("cpu"));
     }
 

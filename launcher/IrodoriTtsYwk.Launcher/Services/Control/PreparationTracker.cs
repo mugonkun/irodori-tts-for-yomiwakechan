@@ -263,7 +263,16 @@ public sealed class PreparationTracker
             PreparationStages.CheckingFiles, stallSeconds: stallSeconds, label: UiStrings.PreparationCheckingNeeds);
     }
 
-    public void SetDownloadLabel(string label) => Write(() => _downloadLabel = label);
+    /// <summary>落としている物が、段の途中で替わった（<paramref name="stageLabel"/>＝この間の短い文）。</summary>
+    public void SetDownloadLabel(string label, string? stageLabel) => Write(() =>
+    {
+        // 段がまだ・もう「落としている」でない回に、ほかの段の名を書き換えない。
+        if (_own == Own.Working && _ownStage is PreparationStages.DownloadingRuntime)
+        {
+            _downloadLabel = label;
+            _ownLabel = stageLabel;
+        }
+    });
 
     /// <summary>数え役が 1 通受けた。<paramref name="moved"/>＝本当に進んだか。</summary>
     public void Transfer(TransferMeter meter, bool moved)

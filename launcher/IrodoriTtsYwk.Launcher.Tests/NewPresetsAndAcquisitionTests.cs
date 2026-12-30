@@ -442,7 +442,7 @@ public sealed class AcquisitionCheckTests : IDisposable
         Assert.False(state.RuntimeReady);
         Assert.True(state.ModelsReady);
         Assert.False(state.Ready);
-        Assert.Contains("実行系", state.Summary, StringComparison.Ordinal);
+        Assert.Contains("動かすための部品（", state.Summary, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -574,7 +574,7 @@ public sealed class AcquisitionGuidanceTests : IDisposable
 
         Assert.False(main.NeedsFirstRun);
         Assert.True(main.NeedsAcquisition);
-        Assert.Contains("モデル", main.AcquisitionSummary, StringComparison.Ordinal);
+        Assert.Contains("声のデータ ", main.AcquisitionSummary, StringComparison.Ordinal);
         Assert.Contains(
             UiStrings.AcquisitionRestart,
             MainViewModel.AcquisitionNotice(main.AcquisitionSummary),
